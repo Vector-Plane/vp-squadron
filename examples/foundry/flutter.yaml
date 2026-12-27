@@ -1,0 +1,10 @@
+name: field_client
+workload: flutter
+intent: Start a Flutter client for an internal web directory
+users: [Operators]
+features: [Accessible title page]
+constraints: [Web build, No identity integration yet]
+priorities: [accessibility]
+acceptance: [Flutter analysis is clean, Web bundle builds offline]
+overlay:
+  title: Field Client

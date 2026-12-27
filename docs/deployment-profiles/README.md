@@ -1,0 +1,52 @@
+# First run and operating profiles
+
+Use a trusted Linux x64 host and Node 24.14 through 24.x. Run the reviewed executable directly, or follow the [private installation guide](../install-update-uninstall/README.md). An operator can run project commands without a user setup. In that case repository defaults apply. A bare invocation needs a terminal for both input and output. In CI it returns guidance and exit 2. Help and version do not load the project.
+
+## Interactive path
+
+Run `squadron` in an authorized directory. Choose Quick, Advanced, a reviewed YAML import or Offline. Remote is explicitly unavailable. Exit before choosing a local mode to leave no draft. Selecting a mode starts a recoverable local draft. Enter keeps the displayed value. Advanced settings use a short workspace alias and five numbers separated by spaces. Enter `back` to revise, `cancel` to pause or `apply` to confirm the reviewed changes. Operator settings do not authorize billing, credentials, provider sessions or migration.
+
+The console shows the current directory and registered project. Choose 1 for aliases, 2 to inspect or preview adoption, 3 for diagnostics and 4 for recovery. Choose q to exit. Type `scan` to inspect an unregistered product, `adopt` to initialize it and `register` after reviewing the private mapping. Open each intended product directory explicitly. Selection only changes a preference. Empty targets still need a reviewed [Foundry plan](../foundry.md). Existing instructions, application sources and sibling harnesses remain under your control.
+
+The wizard uses plain text and accepts keyboard input without color codes. A second bare invocation opens the console. Run `squadron setup` to reconfigure. A pending checkpoint offers resume, review or confirmed restart. A crash during APPLYING requires reconciliation. An unchanged baseline allows the approved write, a matching installed digest finalizes the receipt and a divergent file blocks recovery. Restart never discards the journal. Manual editing during setup is unsupported.
+
+## Declarative path
+
+Run these commands from the reviewed checkout, adjusting the executable path. They change operator settings only on execution.
+
+```sh
+squadron profiles list
+squadron config validate --config examples/setup/offline.yaml
+squadron config plan --config examples/setup/offline.yaml
+squadron setup --non-interactive --config examples/setup/offline.yaml --execute
+squadron config show
+squadron deployment plan
+squadron doctor --json
+```
+
+Use `config apply --config FILE.yaml --execute` for a reviewed change. Preview `config restore` before adding `--execute` to return to the previous validated settings when available. Keep a protected external copy. If settings are malformed, inspect `doctor`, preserve the original and restore a known good file manually. Recovery of project history uses [a separate backup](../data-governance/README.md). Config validation rejects unknown keys, invalid aliases, duplicate keys, unsafe tags and unsupported profiles. Never enter a secret.
+
+| Profile | Effective scope |
+| --- | --- |
+| STANDALONE | Local SQLite and foreground loopback services. Documentation starts offline. A reviewed setting plus explicit online command and project authorization are all necessary for publisher requests. |
+| OFFLINE | Local operation, no remote documentation. Local loopback remains available. No OS firewall or control of unrelated programs. |
+| CI_CD | Isolated local runner with declarative setup, no listeners, host configuration or plugin activation. Set CI and isolate all four user directories. |
+| LOCAL_TEAM, SELF_HOSTED, ENTERPRISE, DISTRIBUTED | Blocked. Require verified identity, authorization, transport, storage and recovery boundaries beyond this build. |
+
+[Profiles](../../config/operations/profiles.yaml) and [settings](../../schemas/setup.schema.json) are versioned independently of project records. Project denies accumulate. The lower parallel, attempt and wall-clock ceilings govern Maestro. Retention defines a review interval. No files are automatically purged. Before changing profiles pause active work and review mission, plugin and skill pins. Restart any running service. Policy changes can invalidate approvals and require replanning. Never edit historic locks.
+
+## Locations and operation
+
+Linux uses absolute XDG base directories with these fallbacks. Each location has a private Squadron subdirectory. Use trusted parents outside source trees, directory mode 0700 and settings mode 0600.
+
+| Default | Contents |
+| --- | --- |
+| ~/.config/squadron | settings.yaml |
+| ~/.local/state/squadron | setup journal and draft projections |
+| ~/.local/share/squadron | Operator registry, distribution, backups and exports |
+| ~/.cache/squadron | Reserved cache location |
+| Project root | .squadron and runbook, separate per project |
+
+`start` runs the authenticated [Control Center](../interoperability/README.md) in the foreground. Stop with Ctrl+C in that same terminal. `status` runs read-only diagnostics. A pairing file alone cannot prove liveness. Check port availability at bind. No autostart, remote listener, signal-by-PID or global installation occurs. The Project view shows workspace membership by alias for the bound project. Diagnostics includes local setup, release guidance, space, retention and backup receipts. Validate actual files before restoring.
+
+Windows, WSL, macOS and container profiles have no measured installer support. No paid provider, telemetry backend, update channel or secret storage is required. Restore and storage remain scoped to a trusted local operator. Review the [community release policy](../../GOVERNANCE.md) before distribution.

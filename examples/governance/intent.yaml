@@ -1,0 +1,28 @@
+version: 1
+mission: assurance
+objective: Inspect local changes before any deployment
+actors: [operator]
+environment: local
+constraints: [No private data transfer]
+nonGoals: [Deployment]
+decisions: [Who may change the public contract]
+evidencePlan: [Compare inventory with the pinned baseline]
+requirements:
+  - id: service
+    type: functional
+    classification: EXPLICIT
+    risk: medium
+    acceptance: Identify consumers of a changed public type
+    oracle: Inspect static imports
+    files: [contract.ts]
+    tasks: [inventory]
+    scenarios: [assurance-case-1]
+  - id: rollout
+    type: rule
+    classification: ASSUMPTION
+    risk: critical
+    acceptance: Permit cross-component rollout
+    oracle: null
+    files: []
+    tasks: []
+    scenarios: []

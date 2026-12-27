@@ -1,0 +1,20 @@
+apiVersion: squadron/v3
+kind: Page
+metadata:
+  id: start
+  version: 1
+  createdAt: 2026-12-27T14:08:22.986Z
+  owner: docs
+  classification: PUBLIC
+  provenance: squadron-guide
+spec:
+  title: Getting started
+  section: Adoption
+  summary: Try a disposable project first.
+  paragraphs:
+    - Select Node 24 and install the locked dependencies from a reviewed checkout. Build
+      the CLI and inspect its help. Use the dry run to check the target directory before
+      initialization.
+    - Preserve the product’s instructions. Inspect the inventory for missing modules,
+      unsupported languages and generated files before planning changes.
+  revision: 3.0.0

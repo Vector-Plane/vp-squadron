@@ -1,0 +1,4 @@
+revision: 3.0.0
+aggregates: true
+approved: ["npm:typescript", "npm:node", "npm:yaml", "npm:ajv", "npm:npm"]
+governance: true

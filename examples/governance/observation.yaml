@@ -1,0 +1,33 @@
+parallel: 2
+tasks:
+  - id: assurance-baseline
+    action: inventory
+    acceptance: Count matches the reviewed discovery inventory
+    technology: node
+    component: "."
+    topic: createServer
+    depends: []
+    writes: []
+  - id: skills-observation
+    action: digest
+    acceptance: Pinned source fingerprint remains unchanged after skill discovery
+    depends: [assurance-baseline]
+    writes: []
+  - id: plugins-observation
+    action: inventory
+    acceptance: Plugin registration leaves the eligible source count unchanged
+    depends: [assurance-baseline]
+    writes: []
+  - id: hosts-observation
+    action: digest
+    acceptance: Local host inspection preserves the project source fingerprint
+    depends: [skills-observation, plugins-observation]
+    writes: []
+loop:
+  kind: regression
+  maxAttempts: 2
+  maxNoProgress: 2
+  deadlineMs: 60000
+  costBudget: 2
+  exit: Match observed source metadata
+  cleanup: Release local observer lease

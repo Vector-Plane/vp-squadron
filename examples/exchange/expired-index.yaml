@@ -1,0 +1,7 @@
+apiVersion: squadron.exchange/v1
+kind: ExchangeIndex
+origin: example
+sequence: 1
+expires: "2020-01-01T00:00:00.000Z"
+releases: []
+revoked: []

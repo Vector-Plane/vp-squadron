@@ -1,0 +1,37 @@
+apiVersion: squadron/v3
+kind: Page
+metadata:
+  id: architecture
+  version: 1
+  createdAt: 2026-12-27T14:08:22.990Z
+  owner: docs
+  classification: PUBLIC
+  provenance: squadron-guide
+spec:
+  title: Architecture
+  section: System design
+  summary: The operator runs the coordinator on the same machine as the product.
+  paragraphs:
+    - In the system context, the engineer supplies a scoped objective and receives a
+      structured runbook. The coordinator owns the event stream. A separate HTTP client
+      records behavior through the exposed API.
+    - The reporting process accepts reviewed pages only. Static navigation and full-text
+      search run locally in the browser.
+  revision: 3.0.0
+  graph:
+    nodes:
+      - id: client
+        label: Sibling harness
+      - id: api
+        label: Control API
+      - id: obs
+        label: Observation files
+      - id: verify
+        label: Evidence evaluator
+    edges:
+      - from: client
+        to: api
+      - from: client
+        to: obs
+      - from: obs
+        to: verify

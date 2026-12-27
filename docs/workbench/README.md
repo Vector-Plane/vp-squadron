@@ -1,0 +1,81 @@
+# Local Workbench v1
+
+This is a private, Linux-tested development interface for a single trusted operator. Open the Workbench only in a reviewed checkout. Anyone with the active pairing file can obtain operator access. Do not attach the key to a ticket or send it to a guest. Review the journal before resuming a suspended mission.
+
+## Start or recover
+
+Use Node 24.22.2 and npm 11.19.1. Build from the source root with the two checked-in lockfiles. Dependency installation requires access to approved packages or a populated local cache. Runtime operation requires no provider, hosted account or remote service.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm --prefix apps/workbench ci --ignore-scripts --no-audit --no-fund
+npm run build
+npm run build:ui
+CLI="$PWD/dist/cli/index.js"
+node "$CLI" doctor --json
+node "$CLI" ui --local
+```
+
+Use an initialized project as the working directory for the last two commands. A new project needs reviewed adoption through setup or explicit init. A reviewed existing portable runbook without a local database needs `runbook restore --execute` in a fresh workspace. Do not initialize over existing history. See [operations](../operations/README.md).
+
+Open [the local Workbench](http://127.0.0.1:4350) and select `.squadron/workbench.key` from the project directory. Show hidden files with Ctrl+H on Linux. The older [Control Center](http://127.0.0.1:4320) uses its own `.squadron/center.key`. Sign out to close the paired session. Stop the owning foreground process with Ctrl+C. The service removes the unchanged key it owns. On abrupt exit inspect the prior PID and socket, preserve changed files, and reconcile any orphan key with the operator before restarting. A second project needs a separate working directory and port. The project menu shows authorized workspace membership. It does not redirect commands into another repository.
+
+## Keyboard and views
+
+Open the [task room](http://127.0.0.1:4350/#squad-room) after pairing. Use Full screen to expand the workspace and Esc to return. Browsers without native fullscreen can expand within the tab. Use Grid list to inspect tasks with the keyboard. The globe changes language. The adjacent icon selects the theme. Search, project details and confirmation open on the side or at the bottom on a phone. See the [interaction contract](interaction.md).
+
+## Operating contract
+
+- Only `GET /api/health` and generic assets are public on loopback. Pair with `POST /api/pair`. The browser sends a short JSON object with the local key over the same origin. The service checks Host, Origin, loopback address, request budget and the action header. The session expires after 30 minutes. The application keeps its token in memory and sends it using the `Bearer` scheme. All API responses specify no-store.
+- Use Ctrl+K or Cmd+K for page, specification, task and source search. Use Settings for compact layout or reduced navigation. Profiles prioritize presentation. They grant no additional access. Presentation mode is still a local owner session. Avoid projecting confidential content. Layout changes are session-local. The bell lists current gates and interrupted missions.
+- `GET /api/workbench` projects allowed views and a snapshot sequence. The shell polls every eight seconds after a response. A page can receive an acknowledged update before the shell refreshes. Use the local sequence of that operation. A missing connection marks the last snapshot stale. A policy failure or expired session requires pairing again. Refreshing never retries a write.
+- `GET /api/replay?after=0` reads up to 100 redacted events. Future cursors return 409. Timeline controls move only the playback cursor. `squadron events replay --after 0` uses the same reader. There is no direct record or file API.
+- `POST /api/action` reuses Maestro operations. Request IDs and sequence guard against duplicate or stale actions. Review a pending operation before retry. Generic runbook append cannot replace managed records. Web policy restrictions accumulate with user and project settings. A changed profile requires restart. Prior releases can have a different policy hash. Preserve earlier binaries and backups, restore only under a matching reviewed policy in isolation and plan migration separately.
+- Sharing is absent by default. For a **synthetic disposable project only**, use `ui --live` and the paired owner controls while the independently built loopback relay and guest UI run on ports 8787 and 8789. Preview the count fields, scope, maximum viewers and lifetime, then explicitly start. Deliver the invitation and code separately. The challenge authenticates an invited connection. It establishes no named identity. Owner sign-out or expiry ends the room. Stop sharing and close the service after testing. Remote commands, production, private data and public hosting are blocked. Do not infer audited end-to-end security from development channel tests. See the independent relay repository for its deployment blockers and provider metadata limitations.
+
+## Surfaces and ownership
+
+Review the UI SDK exported as `@vectorplane/squadron/ui-sdk`, [surface schema](../../schemas/workbench-surface.schema.json) and [registry](../../config/ui). The build pins every local manifest by digest. New bundled routes require code review, a schema-valid manifest, the permission check, route dependency order, a matching pin and browser observations. Components cannot open a shell, select an arbitrary script or relax the API's policy. Community visual bundles remain unavailable. A UI surface has no plugin execution privileges. The canonical plugin engine retains responsibility for activation and quarantine.
+
+| Route | Source, role and flow | Limit or recovery |
+| --- | --- | --- |
+| #overview | Local operator inspects missions, checkpoints, gates and event tail. Confirm eligible run, resume or handoff. | Re-read the journal after a conflict. Rearrange, hide or widen sections using buttons. |
+| #pipeline and #agile | [Planning](../planning/README.md) owns versioned work items and sprints. Create, edit, move, import reviewed JSON and inspect prerequisites, capacity and recorded measurements. | Lists and buttons are keyboard alternatives. Formal verification needs independent evidence. No tracker sync. |
+| #squad-room | Latest task records supply stations and roles. Rotate, zoom, reset, select a station, expand the scene or switch to the grid list. | At most 12 stations per page. A task is not proof of a different agent or ongoing work. The same session can own several tasks. No invented meetings or elapsed time. |
+| #architecture | Mission task links and decision metadata with owner and dependencies. | Accessible dependency table only. No automatic C4 drift verdict. |
+| #knowledge and #docs | Version coverage, document source metadata, SPEC, ADR and build records. | Publication remains an independent explicit operation. |
+| #observatory and #engineering-lab | Authorized host metadata, local sessions, harness and evidence records. | Installation does not imply authorization or availability. No browser-triggered external runs. |
+| #sentinel and #git | Policy evidence, approvals and read-only counts via Git adapter. | No raw patches or mutating Git controls. Missing Git is reported. |
+| #academy | Profile prerequisites and recorded extensions. | Minimum grades are requirements. No automatic graduation. |
+| #infrastructure and #finops | Platform, workspace membership and local ceilings. | Unreported tokens and money are unknown. No provisioner. |
+| #replay | Local read-only history and cursor selection. | Gap indicators and scoped refresh. No execution on seek. |
+| #exchange | Local [Exchange](../exchange/README.md) metadata, package details, permission requests, source, trust, registry status and author command preview. | Verify and plan from the terminal. No browser installation, telemetry, ratings or public index. |
+| #settings and #sharing | Local display settings, recovery receipts, authorized preview and owner controls. | Guest access is a different application. No automatic pairing or login. |
+| /gallery/, /downloads/, /exchange/ | Static examples, source instructions and public catalog availability. | No project queries, tracking or unverified release links. Gallery is synthetic. |
+
+## Design and implementation notes
+
+The project [baseline](../../DESIGN.md) records source ownership and measured values. The kit generator reads local token data. Run `node packages/workbench-kit/generate.mjs` from the root only when intentionally updating the kit after review. Preserve the official mark, compare hashes across distributions and bump the kit before exchanging a new tarball. Shell navigation uses the bundled surface list. Static entry pages hold no project model. The 3D module imports Three on demand. Original geometry, keyboard selection, on-demand rendering, bounded pixel ratio and small-scene shadow limits avoid continuous GPU activity. No external models or textures. Colors supplement visible status text.
+
+| Decision | Pattern and reason | Rejected alternative |
+| --- | --- | --- |
+| Operator API | Facade over existing state and permission proxy per command | Duplicate local scheduler |
+| Planning | Commands and explicit state transitions bind versioned decisions | Browser-authoritative board moves |
+| Exchange | Filesystem adapter, resolver and staged trust checks reuse canonical engines | Self-declared publisher authority |
+| Visual registry | Composite navigation and lazy static adapters keep data IO separate | Importing user scripts at runtime |
+| Live | Per-service lifecycle, room mediator and isolated connection states | Persistent project server |
+| Delivery | Native package adapters wrap the same verified tree and block promotion | Treating a local checksum as publisher identity |
+
+See [source ledger](references.md), [independent observations](verification.md), [release engineering](../release-engineering/README.md) and [accessibility evidence](delivery.md). Complete assistive technology evaluation, visual comparison with a sanctioned running dashboard, hardware performance, external host access, signing and independent security approval remain pending.
+
+## Watch an observer work
+
+Use a fresh, initialized disposable project. From the source root, set `CLI="$PWD/dist/cli/index.js"` and copy [room-watch.yaml](../../examples/workbench/room-watch.yaml) to the disposable directory before discovery. In that directory run the following commands. Leave the server running.
+
+```sh
+node "$CLI" discover
+node "$CLI" mission plan --mission room-watch --file room-watch.yaml
+node "$CLI" ui --local --port 4377
+```
+
+Pair the browser with this instance and open [the room](http://127.0.0.1:4377/#squad-room). In a second terminal in the same disposable directory with the same absolute CLI path run `node "$CLI" mission run --mission room-watch`. The two timed observation windows last 15 seconds each. All five stations belong to one local observer session. A moving dial denotes a confirmed operation. No AI provider runs. Once complete, retain the result and use a new mission ID for another observation. Rebuild and restart the local service when updating from an older snapshot API.

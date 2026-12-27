@@ -1,0 +1,12 @@
+name: flight_board
+workload: web-api
+intent: Show operators the readiness of their local service
+users: [Operations team]
+features: [Readiness page, HTTP service probes]
+constraints: [One process, No external database]
+team: Small operations team
+priorities: [low-cost, low-latency, accessibility]
+acceptance: [GET readiness reflects the listener, Client retries on request]
+overlay:
+  title: Flight Board
+  port: 4319

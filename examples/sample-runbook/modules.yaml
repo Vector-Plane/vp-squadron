@@ -1,0 +1,20 @@
+apiVersion: squadron/v3
+kind: Page
+metadata:
+  id: modules
+  version: 1
+  createdAt: 2026-12-27T14:08:22.993Z
+  owner: docs
+  classification: PUBLIC
+  provenance: squadron-guide
+spec:
+  title: Modules and contracts
+  section: Reference
+  summary: Discovery maps source files. Routing filters candidates. Scheduling checks
+    prerequisites.
+  paragraphs:
+    - A runbook record identifies its kind, schema, version, owner and origin. Writers
+      must preserve prior decisions and event order.
+    - Treat the HTTP response status, timing and correlation data as observations. The
+      verifier checks the evidence against a versioned rule before assigning a result.
+  revision: 3.0.0

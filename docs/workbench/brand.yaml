@@ -1,0 +1,59 @@
+apiVersion: squadron/v3
+kind: VisualBaseline
+id: squadron.official.workbench
+version: 1.0.0
+checked: "2026-12-27"
+source:
+  repository: vectorplane-dashboard
+  revision: eca380f8b51b0dcfeb3007177cb1cdb8b6af2384
+  references: [DESIGN.MD, app/globals.css, components/shell, components/ui]
+symbol:
+  path: public/vectorplane-mark.png
+  width: 1254
+  height: 1254
+  sha256: 6659cd20e2cc9bfd6465fa674af02f18c5be8b90404f83b79c6caaae6019da31
+  rights: VectorPlane
+  approved: [official-local-interface, official-live-interface, bundled-symbol]
+  otherRedistribution: REVIEW_REQUIRED
+tokens:
+  package: "@vectorplane/workbench-kit"
+  version: 1.0.0
+  source: packages/workbench-kit/tokens.json
+  modes: [light, dark, contrast]
+  fallback: system
+  lineage: "The historical purple alias maps to cyan in both source themes."
+  highContrast: PROVISIONAL
+  measuredLayoutPx: {sidebar: 224, header: 73, contentInset: 34, controlRadius: 7}
+typography:
+  local: [DM Sans Variable, Manrope Variable]
+  source: Fontsource
+  version: 5.3.0
+  license: OFL-1.1
+  live: system
+assets:
+  icons: original-inline-strokes
+  room: original-procedural-geometry
+  externalFetches: false
+  customThemes: BLOCKED
+observations:
+  tool: Chromium
+  mode: reduced-motion
+  loginWidths: [320, 360, 390, 768, 1024, 1280, 1440, 1920]
+  fullNavigationWidths: [320, 1440]
+  subsetWidths: [390, 768]
+  target: WCAG-2.2-AA
+  visualParity: NOT_VERIFIED
+  screenReader: NOT_EXECUTED
+  independentQualification: BLOCKED
+interactionRevision:
+  version: 2
+  date: "2026-12-27"
+  approvedPlacement: VectorPlane trademark footer
+  productTitle: Squadron
+  controlRadiusPx: 4
+  drawerBreakpointPx: 680
+  pageSizes: {default: 12, overview: 6, boardLane: 6, room: 12}
+  views: [inline-3d, expanded-3d, grid-list]
+  languageControl: globe
+  themeControl: [system, light, dark, contrast]
+  referenceDecisions: interaction.md

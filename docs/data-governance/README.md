@@ -1,0 +1,77 @@
+# Project data, retention and recovery
+
+## Scope and trust
+
+Use these commands from an authorized parent directory on a single-user Linux machine. Each project owns its event journal and reviewed YAML projections. The private per-user Squadron data directory stores `backups/ID.yaml` and `exports/ID.yaml` separately from the projects. Keep both under the same trusted operator. Use IDs of 1–48 lowercase letters, digits or hyphens, starting with a letter or digit. A fresh ID creates a fresh file. Existing files and projects are preserved.
+
+The CLI checks the project policy, including scoped denies, and current profile. Bulk operations require the applicable data action, all contributing read capabilities and `handoff.export`. Source snapshots require `backup.restore` too. The data directory and its children must be private to the current OS user. Only regular, single-link files are accepted. Bundle size is limited to 16,000,000 bytes. Each directory has a preflight budget of 128 files and 128 MiB. Concurrent projects can race this check. There is no outbound transfer. Do not place the directory under a project, a shared writable parent or a synchronized folder.
+
+Permissions provide local access control. The format is plaintext. Protect the host and media independently. Never store credentials, transcripts, identifying data or restricted material in the journal. Parsing and pattern filters have limits. The adapter refuses a backup containing RESTRICTED journal records. Source code, external artifact bytes, package binaries, the control pairing key, native sessions, setup, workspace registrations and live leases are outside the snapshot. Back up approved source and external artifacts separately.
+
+## Inventory and retention
+
+```sh
+squadron data inventory --target app
+squadron data retention --target app --execute
+```
+
+The inventory counts event versions by purpose and classification, including historical versions. Backup and transfer counts refer to receipts. Run verification to check whether a specific file is present and intact. Without `--execute`, these views are previews. Execution records private Operation entries and policy decisions in the project journal.
+
+The user profile sets the review interval. A project can shorten it per class and place classes on hold. For example, a reviewed `app/.squadron/policies/data.yaml` may contain the following settings.
+
+```yaml
+version: 1
+windows:
+  snapshots: 14
+  exports: 7
+  sessions: 21
+holds: [audit, evidence]
+requireEncryption: false
+```
+
+[Data policy schema](../../schemas/data-policy.schema.json) also supports knowledge and the quoted wildcard `"*"` for holds. A hold keeps due records out of the ordinary review queue. The CLI reports counts including `retainedByHold` and performs no deletion. Review the recorded dependencies, retention holds and remaining copies separately before any externally managed archive or cleanup. There is no scheduled job, remote key service, secure erase or multi-tenant isolation. Setting `requireEncryption` to true blocks bundle operations and report persistence until an approved encrypted adapter is available.
+
+## Snapshot drill
+
+Start with an adopted project. Pause running missions and sessions, then drain active plugin bindings. Unrecognized project config or policy files need separate review. Review the journal and destination. Keep the SHA-256 from creation in an independent trusted record. The digest binds the exact bytes and has no publisher signature.
+
+```sh
+squadron backup create --target app --id before-change --dry-run
+squadron backup create --target app --id before-change --execute
+squadron backup verify --target app --id before-change
+mkdir recovered
+squadron backup restore --target recovered --id before-change --dry-run
+squadron backup restore --target recovered --id before-change --execute --digest "$SNAPSHOT_SHA256"
+squadron runbook validate --target recovered
+```
+
+Set `SNAPSHOT_SHA256` from the trusted creation receipt. Never rely on a digest supplied alongside an untrusted download. The [bundle schema](../../schemas/data-lifecycle.schema.json) fixes the format and permitted policy sections. Snapshot creation takes the project lease, checks projection consistency, records the event sequence and head, embeds the pre-receipt journal and known governance, skills, documentation, Foundry and data policies, and pins the distribution metadata, schemas and catalogs. The event history includes the recorded locks, source revisions, artifact hashes and checkpoints. Verification checks the creation receipt, source history prefix, effective policy, schema, ownership, canonical YAML, digest chain and trace references. A different release or changed effective profile can require a reviewed migration.
+
+Recovery requires an empty disposable destination and independently trusted digest. It replays data, preserves project identity and checks the reconstructed projections. It appends a decision and recovery receipt after the captured head. `replayMs` measures validation and reconstruction through the post-replay check. It excludes manual reconciliation, receipt projection and application recovery. `eventsSinceSnapshot` in verification includes the creation receipt. Two copies can carry the same project identity. Keep one authoritative writer and avoid registering both.
+
+An empty destination cannot independently observe source-side revocations after capture. Reconcile current policy, holds, revocations, locks, pending effects, workspace revision and artifact bytes before enabling work. Application files and referenced external evidence can still be missing. No activation, automatic resume or approval is implied by recovery. A crash can leave a partial file or partially initialized directory. Preserve the interrupted output for inspection. Retry only into a new empty target or fresh ID after reconciling the prior receipt.
+
+## Scoped transfer
+
+```sh
+squadron export --target app --id docs-review --scope public --execute
+squadron import --target recipient --id docs-review --dry-run
+squadron import --target recipient --id docs-review --digest "$TRANSFER_SHA256" --execute
+```
+
+Set `TRANSFER_SHA256` from the trusted export receipt. Both projects must already be adopted. The default `summary` selection contains the count of allowlisted public pages. The `public` selection also contains page IDs, versions, titles and summaries. The renderer validates explicit PUBLIC copies and their allowlist. Review the text before export. No source path, registry, script, approval, private graph or policy is transferred. Import validates the projection again, records a PRIVATE selection for review and never registers public pages. An identical repeat is unchanged. A different digest under the same ID is a conflict.
+
+### Verification context
+
+The implementation uses the existing Journal replay and lease rules. The offline `dx-lifecycle` documentation query for Node 24.22.2 found the local `DatabaseSync` signature on 2026-12-27. This checks local symbol availability only. The [Node SQLite reference](https://nodejs.org/api/sqlite.html) and [file system reference](https://nodejs.org/docs/latest-v24.x/api/fs.html) describe the underlying APIs. The module observations apply to disposable Linux x64 projects and the tested build. Cross-platform permissions, hostile same-user races, distributed storage and signed artifacts remain unverified.
+
+### Observed module behavior
+
+On 2026-12-27, direct TypeScript module builds ran on Node 24.22.2 under Linux x64. These are local observations pending independent acceptance. HTTP and native model recovery are outside this drill.
+
+| Scope | Observation |
+| --- | --- |
+| DX-13 | An audit hold and seven-day window appeared in the retention report. A RESTRICTED entry blocked snapshot creation. An explicit scoped handoff denial left no file. |
+| DX-14 | A 43,970-byte owner-only snapshot replayed all 26 captured events in 818 ms. The restored journal reached sequence 28 with the new decision and receipt. Byte changes, symlinks, nonempty targets, wrong project and missing or mismatched pins were rejected. |
+| DX-14 profile | A bound offline profile recovered 21 events in 855 ms. Changing its attempt ceiling blocked recovery before destination writes. The preview left the source database hash unchanged. |
+| DX-15 | An allowlisted page summary reached another project as a private record. A private marker was absent. Duplicate import returned UNCHANGED. Added script fields and HTML in summaries were refused. |

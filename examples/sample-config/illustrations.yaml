@@ -1,0 +1,14 @@
+version: 1
+profiles:
+  - id: illustration-local
+    adapter: host
+    residency: local
+    tools: [typescript]
+    capabilities: [inventory]
+    availability: UNKNOWN
+  - id: illustration-network
+    adapter: api
+    residency: remote
+    tools: []
+    capabilities: [review]
+    availability: BLOCKED

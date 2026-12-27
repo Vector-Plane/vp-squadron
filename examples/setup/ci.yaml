@@ -1,0 +1,13 @@
+version: 1
+profile: CI_CD
+workspace: pipeline
+integration: manual
+storage: local
+port: 4320
+documentation: offline
+retentionDays: 30
+parallel: 2
+attempts: 16
+wallMs: 300000
+paid: false
+telemetry: false

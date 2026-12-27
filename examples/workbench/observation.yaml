@@ -1,0 +1,33 @@
+parallel: 2
+tasks:
+  - id: wb-inventory
+    action: inventory
+    acceptance: Count matches the reviewed discovery inventory
+    technology: node
+    component: "."
+    topic: createServer
+    depends: []
+    writes: []
+  - id: wb-design-map
+    action: digest
+    acceptance: Pinned source fingerprint remains unchanged after visual review
+    depends: [wb-inventory]
+    writes: []
+  - id: wb-contract-map
+    action: inventory
+    acceptance: Local profile resolution leaves the eligible source count unchanged
+    depends: [wb-inventory]
+    writes: []
+  - id: wb-handoff-map
+    action: digest
+    acceptance: Workspace inspection preserves the project source fingerprint
+    depends: [wb-design-map, wb-contract-map]
+    writes: []
+loop:
+  kind: regression
+  maxAttempts: 2
+  maxNoProgress: 2
+  deadlineMs: 60000
+  costBudget: 2
+  exit: Match observed source metadata
+  cleanup: Release local observer lease

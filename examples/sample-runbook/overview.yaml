@@ -1,0 +1,42 @@
+apiVersion: squadron/v3
+kind: Page
+metadata:
+  id: overview
+  version: 1
+  createdAt: 2026-12-27T14:08:22.942Z
+  owner: docs
+  classification: PUBLIC
+  provenance: squadron-guide
+spec:
+  title: Mission lifecycle
+  section: Overview
+  summary: Squadron keeps a project record that another engineer can use to pick up an
+    interrupted mission.
+  paragraphs:
+    - Start with one authorized product. Record the baseline, the scope of the change
+      and how an independent reviewer can verify it. Assign work only after resolving
+      overlapping edits.
+    - An operator can follow the public guide without access to the private journal.
+      Each section links back to a reviewed page ID and revision.
+  revision: 3.0.0
+  graph:
+    nodes:
+      - id: operator
+        label: Engineer
+      - id: cli
+        label: Squadron CLI
+      - id: store
+        label: SQLite journal
+      - id: book
+        label: YAML runbook
+      - id: site
+        label: Static guide
+    edges:
+      - from: operator
+        to: cli
+      - from: cli
+        to: store
+      - from: store
+        to: book
+      - from: book
+        to: site

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "registries": [
+    {
+      "origin": "example",
+      "namespaces": [
+        "example"
+      ],
+      "keys": [
+        "MCowBQYDK2VwAyEAZFTaV1dLQPDQZDG7HSWTJhoECh19ex9ScwYDyINS+4Y=",
+        "MCowBQYDK2VwAyEAMBQxadE9GKn6wOWNh6aRSvcojuzmMFTl1HCN18U/t5E="
+      ],
+      "threshold": 2
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+parallel: 1
+tasks:
+  - {id: inventory, action: inventory, depends: [], writes: [], acceptance: Check source count}
+  - {id: interval, action: wait, ms: 15000, depends: [inventory], writes: [], acceptance: Observe the stability window}
+  - {id: verify, action: digest, depends: [interval], writes: [], acceptance: Check the first snapshot}
+  - {id: monitor, action: wait, ms: 15000, depends: [verify], writes: [], acceptance: Observe a second stability window}
+  - {id: digest, action: digest, depends: [monitor], writes: [], acceptance: Confirm no source change}

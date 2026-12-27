@@ -1,0 +1,101 @@
+# Engineering assurance and operational governance
+
+[Delivery evidence](delivery.md) · [Master protocol](../../SQUADRON.md) · [CLI reference](../../README.md) · Decision records (`runbook/architecture/decisions/`)
+
+## From intent to an observation
+
+```mermaid
+flowchart LR
+  I[Structured intent] --> S[Requirements and decisions]
+  S --> D[Maestro DAG]
+  W[Discovery and document locks] --> G[Impact graph]
+  S --> G
+  G --> P[Simulation]
+  D --> P
+  P --> R[Policy and capability checks]
+  L[Skill and plugin pins] --> R
+  R --> B[Lease and reservation]
+  B --> O[Local observation]
+  O --> J[Journal and checkpoint]
+  J --> V[Independent review]
+  V --> Q[Release proposal]
+  J --> Y[YAML and private handoff]
+  Y --> A[Reviewed public copies]
+```
+
+The graph of evidence can contain cycles. Only the execution DAG imposes scheduling order. The CLI accepts a bounded [intent contract](../../schemas/intent.schema.json). A human or authorized host classifies statements before ingestion. The runtime does no free-text inference. The [example](../../examples/governance/intent.yaml) mixes a concrete observation with an unresolved critical assumption. Run it in a disposable adopted project with contract.ts, a consumer, and that file copied as intent.yaml. Commands below assume the built CLI is available as squadron.
+
+```sh
+squadron intent inspect --file intent.yaml
+squadron intent inspect --file intent.yaml --execute
+squadron mission simulate --mission assurance --dry-run
+squadron requirements validate
+squadron graph export --execute
+squadron trace explain --id file:contract.ts
+squadron impact plan --path contract.ts
+```
+
+The critical assumption blocks dispatch. Missing oracles, ambiguous links, unmapped sources and missing verified evidence require investigation. A changed submission creates a proposal referring to the original intent and affected tasks. It cannot rewrite the original requirements. Obtain independent approval for scope changes and assign a new mission ID. The current host has no trusted decision-owner adapter. Historical approvals and evidence cannot be inferred from a proposed change.
+
+Impact uses TypeScript discovery, declared relationships and the reverse closure of current and previous edges. Changed or removed nodes can still expose prior consumers. The report separates direct change, potential impact, unresolved paths, recommended review level and regression scope. A broad review is appropriate for shared contracts or identity signals. Runtime dispatch, unseen clients and external dependencies require additional observations. Treat every imported record as private, untrusted data.
+
+## Policies and intervention
+
+The [versioned defaults](../../config/governance/policy.yaml) are copied only when absent. Edit the authorized product's .squadron/policies/governance.yaml under maintainer review. The [schema](../../schemas/governance-policy.schema.json) bounds limits. The runtime also validates exact capability names, namespace wildcards such as plugin.* and the global wildcard. Unknown names invalidate the bundle. Scoped restrictions accumulate, including when a caller cannot establish a narrower scope. Core prohibitions cannot be relaxed through these files. The operator must protect the installation, policy directory and database with OS access control. Enforcement covers this runtime's mediated commands. It cannot confine unrelated native tools or people sharing its account.
+
+| Decision | Owner | Evidence and intervention |
+| --- | --- | --- |
+| Critical ambiguity | Product decision owner | State the alternative behaviors and impacts. Review a change and replan |
+| Broad contract, privacy or authorization impact | Project owner and qualified security or architecture reviewer | Inspect graph gaps, affected consumers, isolation and external evidence |
+| Local reversible action | Authorized operator | Preview the scoped change, confirm limits and inspect the resulting receipt |
+| Staging, committing or release | Authorized human principal | Bind purpose, scope, digest, policy and expiry. Verify required attribution and independent gates |
+| External egress, destructive effects, production or paid services | Responsible owner with explicit platform permission | Block unsupported adapters. Require exact target, cost limits, recovery and separate authorization |
+
+```sh
+squadron tools list
+squadron tools inspect --id workspace.read
+squadron policy explain --action git.commit
+squadron tools authorize --action network.send
+squadron tools invoke --action workspace.read --path contract.ts --execute
+squadron tools invoke --action report.write --path contract.ts --execute
+squadron approval status
+```
+
+Only the two generic gateway operations above are callable through tools invoke. They use bounded files from the pinned discovery inventory. The read returns a digest and byte count. The write records that metadata in the journal. Other registered actions require their dedicated adapter. Authorization queries cannot issue grants. Use approval revoke --id ID to preview a local deny receipt, then add --execute to record it when authorized. Revocation confers no privileges. A trusted embedding can use the exported governance and trusted-commit contracts with external Ed25519 public keys, a single-use grant, and an operator-controlled callback. No signing key, trusted authority or committer is installed by default. Review [Git limitations](../skill-engine/README.md) before integration.
+
+## Scheduling and operations
+
+```sh
+squadron budget forecast --dry-run
+squadron mission simulate --dry-run
+squadron mission plan --mission localcheck
+squadron mission run --mission localcheck
+squadron budget status --mission localcheck
+squadron observe timeline --after 0
+squadron observe trace --mission localcheck
+squadron checkpoint list --mission localcheck
+```
+
+Simulation computes waves, equal-weight critical path, overlapping write sets, local eligibility, missing version evidence, minimum timer duration and attempt ranges. Durations exclude unknown parser and provider time. No network, charge or scheduling occurs in simulation. Revalidate at use. The local controller bounds parallelism, attempt count, task deadlines and elapsed time including interruption after the initial reservation. Charges are attempt units. A reserved identifier can be reconciled, a settled identifier cannot be reserved again. Exhaustion blocks further useful work. Synchronous filesystem calls are cooperative and can exceed a deadline before control returns. Token costs, tenant fairness, CPU and memory quotas, provider pricing and billable usage are unavailable.
+
+The local timeline exposes bounded journal pages, decision and attempt identifiers, elapsed samples and histogram buckets. Continue with --after using the last displayed sequence. Review missing links before drawing conclusions. An interrupted operation needs lease expiry, inspection of source and outputs, and reconciliation before resume. Do not replay effects. Initial engineering targets are zero uncorrelated assignments, one checkpoint per completed wave and local recovery within two minutes for a small disposable mission. These targets are unproven for general workloads. Back up the journal and matching source and artifacts. Protect history under project retention policy. There is no external telemetry sink or automated deletion.
+
+## Trust, proposals and publication
+
+```sh
+squadron trust inventory --execute
+squadron trust sbom
+squadron provenance record --id candidate --path contract.ts --execute
+squadron provenance verify --id candidate
+squadron release propose --id candidate --version 1.0.0 --execute
+squadron release readiness --id candidate
+squadron conformance catalog
+squadron conformance run --execute
+squadron conformance report
+```
+
+The inventory reuses the technology graph. The CycloneDX 1.6 JSON projection explicitly marks incomplete composition. Treat inferred components, license metadata and provenance as leads for review. No advisory scan, signature, builder identity, SLSA level or legal conclusion is implied. Byte verification and workspace freshness are separate. A changed digest rejects the proposal. A matching unsigned artifact still lacks verified acceptance and deployment authority. Review compatibility, rollback and monitoring independently. There is no deploy or destructive rollback action.
+
+The [catalog](../../config/governance/conformance.yaml) groups protocol invariants. Running it validates relationships and snapshots relevant records as NOT_EXECUTED or INCONCLUSIVE. Separate observations and independent assessment supply scoped verdicts. A successful structural validation can still report approval BLOCKED. Exit 1 denotes invalid input or a runtime error. Exit 2 covers explicit negative or unavailable outcomes, including requests for approval. Inspect nested statuses even after exit 0.
+
+Review the [public policy](../../examples/governance/public.yaml) before running docs project --file examples/governance/public.yaml --execute in this checkout. It enables four additional reviewed summaries and public technology aggregates. Run docs build and inspect the result locally. This cannot publish software, private catalog entries or raw evidence.

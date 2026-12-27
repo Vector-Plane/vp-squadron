@@ -1,0 +1,10 @@
+parallel: 1
+tasks:
+  - id: check-foundry
+    depends: []
+    writes: []
+    action: inventory
+    acceptance: Eligible file count matches the pinned inventory
+    component: "."
+    technology: node
+    topic: createServer

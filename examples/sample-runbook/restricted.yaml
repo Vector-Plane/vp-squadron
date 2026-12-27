@@ -1,0 +1,16 @@
+apiVersion: squadron/v3
+kind: Page
+metadata:
+  id: restricted
+  version: 1
+  createdAt: 2026-12-27T14:08:23.020Z
+  owner: docs
+  classification: PRIVATE
+  provenance: squadron-guide
+spec:
+  title: PRIVATE_SAMPLE_MARKER
+  summary: Restricted example
+  section: Private
+  paragraphs:
+    - For the local operator only.
+  revision: 3.0.0

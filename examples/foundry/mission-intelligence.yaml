@@ -1,0 +1,11 @@
+parallel: 1
+tasks:
+  - id: check-intelligence
+    depends: []
+    writes: []
+    action: digest
+    acceptance: Source fingerprint matches the planned snapshot
+    component: "."
+    technology: typescript
+    version: 5.9.3
+    topic: createSourceFile

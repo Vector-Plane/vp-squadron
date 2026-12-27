@@ -1,0 +1,18 @@
+apiVersion: squadron/v3
+kind: Page
+metadata:
+  id: decisions
+  version: 1
+  createdAt: 2026-12-27T14:08:23.012Z
+  owner: docs
+  classification: PUBLIC
+  provenance: squadron-guide
+spec:
+  title: Design decisions
+  section: ADR · Runtime
+  summary: The proposed design keeps execution history in SQLite and portable records in YAML.
+  paragraphs:
+    - A shared database would add a service dependency. File locking alone makes
+      competing writers harder to reconcile. The local design assumes a single machine.
+    - The maintainer must review the decision before accepting it.
+  revision: 3.0.0

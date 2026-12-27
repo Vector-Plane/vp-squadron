@@ -1,0 +1,19 @@
+apiVersion: squadron/v3
+kind: Page
+metadata:
+  id: coverage
+  version: 1
+  createdAt: 2026-12-27T14:08:23.015Z
+  owner: docs
+  classification: PUBLIC
+  provenance: squadron-guide
+spec:
+  title: Coverage and findings
+  section: Quality
+  summary: Use HTTP evidence for the behaviors that the application exposes over HTTP.
+  paragraphs:
+    - A transport failure leaves the business outcome uncertain. Browser layout,
+      infrastructure faults and other protocols require separate observations.
+    - Keep detailed findings restricted. This guide makes no release or security
+      assurance.
+  revision: 3.0.0

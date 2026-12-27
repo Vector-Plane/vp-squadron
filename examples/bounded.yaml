@@ -1,0 +1,8 @@
+parallel: 2
+tasks:
+  - id: bounded
+    depends: []
+    action: inventory
+    acceptance: Deliberate unsatisfied condition for bounded retry
+    expected: impossible
+    writes: [summary]

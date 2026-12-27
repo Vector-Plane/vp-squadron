@@ -1,0 +1,23 @@
+apiVersion: squadron/v3
+kind: Publication
+metadata:
+  id: guide
+  version: 1
+  createdAt: 2026-12-27T14:08:23.022Z
+  owner: docs
+  classification: PUBLIC
+  provenance: squadron-guide
+spec:
+  title: Squadron field guide
+  revision: 3.0.0
+  pages:
+    - overview
+    - start
+    - architecture
+    - modules
+    - specifications
+    - decisions
+    - progress
+    - coverage
+    - recovery
+    - releases

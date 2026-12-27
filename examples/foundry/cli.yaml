@@ -1,0 +1,8 @@
+name: field_tool
+workload: cli
+intent: Establish a local administrative utility
+users: [Operators]
+features: [Version output, Help text]
+constraints: [No external runtime services]
+priorities: [offline]
+acceptance: [Version matches package metadata, Unsupported flag fails]

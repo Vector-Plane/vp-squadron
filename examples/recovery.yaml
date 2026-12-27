@@ -1,0 +1,21 @@
+parallel: 2
+tasks:
+  - id: first
+    action: inventory
+    acceptance: Count matches snapshot
+    depends: []
+    writes: [report]
+  - id: pause
+    action: wait
+    ms: 3500
+    acceptance: Delay completes
+    depends: [first]
+    writes: [report/summary]
+loop:
+  kind: recovery
+  maxAttempts: 3
+  maxNoProgress: 2
+  deadlineMs: 60000
+  costBudget: 3
+  exit: timer fired
+  cleanup: release local lease
