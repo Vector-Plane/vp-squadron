@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, lstatSync } from "node:fs";
 import semver from "semver";
 import { check, digest, pkg, safe } from "../policies/files.js";
 import { load, type Data } from "../domain/record.js";
-import type { Journal } from "../storage/journal.js";
+import type { ProjectView } from "../domain/journal.js";
 import {
   definePlugin,
   validates,
@@ -62,7 +62,7 @@ export function activePath(id: string) {
 export function revokedPath(id: string, version: string) {
   return "plugins/revocations/" + hash([id, version]) + ".yaml";
 }
-export function projectPath(db: Journal, source: string) {
+export function projectPath(db: ProjectView, source: string) {
   check(
     /^\.squadron\/plugins\/(private|community|local)\/[a-z0-9][a-z0-9.-]{0,98}$/.test(
       source,
@@ -147,7 +147,7 @@ export function inspect(
   if (pin && !trusted) add("Pinned package integrity or ownership conflict");
   return { manifest, digest, path, origin, installed, trusted, issues };
 }
-export function scan(db: Journal) {
+export function scan(db: ProjectView) {
   const pins = trust();
   const packages = new Map<string, Package>();
   const rejected: { origin: Origin; reference: string; reason: string }[] = [];
@@ -300,7 +300,7 @@ export function dependencies(c: Catalog, p: Package) {
     eligible: [...selected.values()].every((p) => p.trusted && p.installed),
   };
 }
-export function lock(db: Journal, c: Catalog, p: Package) {
+export function lock(db: ProjectView, c: Catalog, p: Package) {
   const { entries, eligible } = dependencies(c, p);
   check(
     eligible,
@@ -339,7 +339,7 @@ export function lock(db: Journal, c: Catalog, p: Package) {
   check(validates.lock(result), "Invalid plugin lock");
   return result;
 }
-export function registered(db: Journal) {
+export function registered(db: ProjectView) {
   return [...db.records.values()]
     .filter(
       (r) =>
@@ -349,7 +349,7 @@ export function registered(db: Journal) {
     )
     .map((x) => x.spec);
 }
-export function pluginPin(db: Journal) {
+export function pluginPin(db: ProjectView) {
   const c = scan(db),
     locks: Data[] = [],
     blocked: string[] = [];
@@ -374,7 +374,7 @@ export function pluginPin(db: Journal) {
     blocked,
   };
 }
-export function listing(db: Journal, c: Catalog) {
+export function listing(db: ProjectView, c: Catalog) {
   const active = registered(db);
   const plugins: Data[] = [];
   for (const p of c.packages.values()) {
@@ -430,6 +430,6 @@ export function listing(db: Journal, c: Catalog) {
   }
   return { plugins, rejected: c.rejected };
 }
-export function pluginInventory(db: Journal) {
+export function pluginInventory(db: ProjectView) {
   return listing(db, scan(db));
 }

@@ -1,0 +1,313 @@
+import { parseArgs } from "node:util";
+import { check, id } from "../policies/files.js";
+
+const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
+  ["mission plan", ["file", "dry-run", "plan", "execute"]],
+  ["mission simulate", ["file", "dry-run", "plan"]],
+  ["mission run", ["execute"]],
+  ["mission resume", ["execute"]],
+  ["mission pause", ["execute"]],
+  ["mission status", []],
+  ["checkpoint list", []],
+]);
+
+function validMissionArgs(
+  raw: string,
+  flags: Record<string, string | boolean | undefined>,
+) {
+  const extra = missionOptions.get(raw);
+  if (
+    !extra ||
+    (flags.plan && flags["dry-run"]) ||
+    (flags.execute && (flags.plan || flags["dry-run"]))
+  )
+    return false;
+  const allowed = new Set([
+    "target",
+    "profile",
+    "json",
+    "offline",
+    "non-interactive",
+    "mission",
+    ...extra,
+  ]);
+  if (
+    Object.keys(flags).some((k) => !allowed.has(k)) ||
+    Object.values(flags).some(
+      (value) => typeof value === "string" && !value.trim(),
+    )
+  )
+    return false;
+  try {
+    return id(String(flags.mission ?? "demo")).length <= 32;
+  } catch {
+    return false;
+  }
+}
+
+const options: Record<string, { type: "boolean" | "string" }> = {};
+for (const k of [
+  "help",
+  "preview",
+  "optimize",
+  "consensus",
+  "quick",
+  "local",
+  "live",
+  "plan",
+  "all",
+  "step",
+  "non-interactive",
+  "json",
+  "dry-run",
+  "execute",
+  "incremental",
+  "illustrate",
+  "critical",
+  "sample",
+  "strict",
+  "offline",
+  "online",
+  "force",
+])
+  options[k] = { type: "boolean" };
+for (const k of [
+  "workspace",
+  "agent",
+  "origin",
+  "kind",
+  "channel",
+  "config",
+  "digest",
+  "sha256",
+  "confirm",
+  "profile",
+  "target",
+  "component",
+  "technology",
+  "version",
+  "topic",
+  "task",
+  "legacy",
+  "destination",
+  "contract",
+  "path",
+  "intent",
+  "source",
+  "type",
+  "capability",
+  "action",
+  "environment",
+  "after",
+  "id",
+  "mission",
+  "role",
+  "scope",
+  "domain",
+  "effort",
+  "budget",
+  "exclude",
+  "port",
+  "file",
+  "run-id",
+])
+  options[k] = { type: "string" };
+
+export function parseInvocation(argv: string[]) {
+  function rejectArguments(reason: string) {
+    // A failed parse can contain arbitrary private input. Never surface the
+    // parser's message or write a CLI refusal into an MCP response stream.
+    if (argv.includes("mcp") && argv.includes("serve"))
+      throw Error("MCP startup refused. Check arguments and project scope.");
+    return { status: "BLOCKED" as const, reason };
+  }
+  const parse = () =>
+    parseArgs({ args: argv, allowPositionals: true, options, tokens: true });
+  let parsed: ReturnType<typeof parse>;
+  try {
+    parsed = parse();
+  } catch {
+    return rejectArguments(
+      "Invalid arguments. Use --help or -- before a question beginning with a dash.",
+    );
+  }
+  const { values: v, positionals, tokens } = parsed;
+  const asking = positionals[0] === "ask";
+  if (
+    !asking &&
+    ["preview", "optimize", "consensus", "agent"].some((key) =>
+      Object.hasOwn(v, key),
+    )
+  )
+    return rejectArguments("ASK flags require the ask command.");
+  const raw = asking ? "ask" : positionals.join(" ");
+  const duplicateOption =
+    tokens.filter((t) => t.kind === "option").length !== Object.keys(v).length;
+
+  if (
+    /^(mission|checkpoint)\b/.test(raw) &&
+    (positionals.length !== 2 || duplicateOption || !validMissionArgs(raw, v))
+  ) {
+    return {
+      status: "BLOCKED" as const,
+      reason: "Use the documented mission and checkpoint arguments once.",
+    };
+  }
+  if (raw === "setup" || raw.startsWith("config ") || !raw) {
+    const allowed = new Set(["non-interactive", "json", "dry-run", "plan"]);
+    if (!raw) allowed.add("target");
+    if (["setup", "config apply", "config restore"].includes(raw))
+      allowed.add("execute");
+    if (
+      ["setup", "config apply", "config plan", "config validate"].includes(raw)
+    )
+      allowed.add("config");
+    if (["setup", "config apply", "config plan"].includes(raw))
+      allowed.add("quick");
+    if (
+      duplicateOption ||
+      Object.keys(v).some((key) => !allowed.has(key)) ||
+      (v.config !== undefined && (!String(v.config).trim() || v.quick)) ||
+      (v.target !== undefined && !String(v.target).trim())
+    )
+      return rejectArguments(
+        "Use each documented setup or config option once. Choose a profile in the wizard or a reviewed --config file.",
+      );
+  }
+  // Reserve reader namespaces before resolving paths or opening the writer.
+  // A misplaced question may have been consumed as an option value.
+  const readerCommand =
+    asking ||
+    [
+      "agents capabilities",
+      "architecture fitness",
+      "kernel status",
+      "runtime status",
+      "mcp serve",
+      "session list",
+    ].includes(raw);
+  const first = tokens.find((t) => t.kind === "positional")?.index ?? Infinity;
+  // A leading string option can swallow the verb and expose the remaining
+  // words as an unrelated command. Use --name=value for ambiguous values.
+  if (
+    !readerCommand &&
+    tokens.some(
+      (t) =>
+        t.kind === "option" &&
+        t.index < first &&
+        t.inlineValue === false &&
+        (missionOptions.has(t.value + " " + raw) ||
+          [
+            "exchange",
+            "runtime",
+            "ask",
+            "agents",
+            "architecture",
+            "kernel",
+            "mcp",
+            "session",
+            "setup",
+            "config",
+          ].includes(t.value)),
+    )
+  )
+    return rejectArguments(
+      "Use --name=value before a command for ambiguous values.",
+    );
+  if (
+    readerCommand ||
+    (/^runtime\b/.test(raw) && !/^runtime (list|health)$/.test(raw)) ||
+    (raw !== "agents list" &&
+      /^(ask|agents|architecture|kernel|mcp)\b/.test(raw)) ||
+    (/^session\b/.test(raw) &&
+      !/^session (export-handoff|resume|cancel)$/.test(raw))
+  ) {
+    const allowed = ["target", "offline", "json", "non-interactive"];
+    if (asking)
+      allowed.push("preview", "agent", "optimize", "consensus", "budget");
+    if (raw === "mcp serve") allowed.push("profile");
+    if (raw === "session list")
+      allowed.push("profile", "mission", "dry-run", "plan");
+    if (
+      !readerCommand ||
+      positionals.length !== 2 ||
+      duplicateOption ||
+      (v.target !== undefined && !String(v.target).trim()) ||
+      Object.keys(v).some((flag) => !allowed.includes(flag))
+    )
+      return rejectArguments("Use the documented read-only arguments.");
+  }
+  if (v.plan) v["dry-run"] = true;
+  check(!(v.live && v.local), "Choose one UI mode");
+  const isExchange = positionals[0] === "exchange";
+  const prefix =
+    isExchange && ["registry", "pack"].includes(positionals[1]) ? 3 : 2;
+  const command = ["ui", "start"].includes(raw)
+    ? "control-center start"
+    : isExchange
+      ? positionals.slice(0, prefix).join(" ")
+      : raw;
+  const exchangeRead =
+    isExchange &&
+    /^exchange (search|info|list|audit|doctor|outdated|validate|registry list|pack export)$/.test(
+      command,
+    );
+  if (isExchange) {
+    const term = positionals[prefix];
+    if (
+      duplicateOption ||
+      positionals.length > prefix + 1 ||
+      (term !== undefined && (!term.trim() || v.id !== undefined)) ||
+      Object.values(v).some(
+        (value) => typeof value === "string" && !value.trim(),
+      )
+    )
+      return rejectArguments(
+        "Supply one package selector and each Exchange option once.",
+      );
+    if (exchangeRead) {
+      const allowed = new Set([
+        "target",
+        "offline",
+        "json",
+        "non-interactive",
+        "plan",
+        "dry-run",
+      ]);
+      if (/^exchange (search|info|list|outdated)$/.test(command))
+        for (const filter of ["kind", "origin", "channel"]) allowed.add(filter);
+      if (/^exchange (search|info|validate)$/.test(command)) allowed.add("id");
+      if (command === "exchange validate") {
+        allowed.add("all");
+        allowed.add("channel");
+      }
+      const selector = term ?? v.id;
+      if (
+        (selector !== undefined && (!allowed.has("id") || v.all)) ||
+        (command === "exchange info" && selector === undefined) ||
+        Object.keys(v).some((key) => !allowed.has(key))
+      )
+        return rejectArguments(
+          "Use the documented read-only Exchange arguments.",
+        );
+    }
+  }
+
+  return {
+    command,
+    raw,
+    flags: v,
+    options: { ...v, dry: !!v["dry-run"], execute: !!v.execute },
+    option: (name: string, fallback = "") => String(v[name] ?? fallback),
+    positionals,
+    prefix,
+    readerCommand,
+    exchangeRead,
+    isExchange,
+    asking,
+  };
+}
+export type Invocation = Extract<
+  ReturnType<typeof parseInvocation>,
+  { command: string }
+>;

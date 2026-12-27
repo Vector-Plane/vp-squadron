@@ -13,7 +13,7 @@ import { route } from "../agents/index.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { Journal, type Change } from "../storage/journal.js";
+import type { Change, Lease, MissionJournal } from "../domain/journal.js";
 import { entry, type Data } from "../domain/record.js";
 import { safe, check, atomic, id } from "../policies/files.js";
 import { discover } from "../discovery/index.js";
@@ -56,10 +56,10 @@ export const limits = {
 };
 const inventory = "discovery/inventory.yaml";
 export class Maestro {
-  base: string;
-  flag: string;
+  readonly base: string;
+  readonly flag: string;
   constructor(
-    readonly db: Journal,
+    private readonly db: MissionJournal,
     readonly name: string,
   ) {
     check(id(name).length <= 32, "Mission ID exceeds 32 characters");
@@ -165,10 +165,7 @@ export class Maestro {
     atomic(this.flag, "pause");
     return { status: "PAUSE_REQUESTED" };
   }
-  async run(
-    resume = false,
-    onLease?: (lease: ReturnType<Journal["lease"]>) => void,
-  ) {
+  async run(resume = false, onLease?: (lease: Lease) => void) {
     const db = this.db;
     const funds = budget(db, this.name);
     db.project();

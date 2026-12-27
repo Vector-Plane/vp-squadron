@@ -6,7 +6,10 @@ import { check, safe, digest, pkg } from "../policies/files.js";
 import { load, type Data } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
 
-type Snapshot = Pick<Journal, "root" | "records">;
+import type {
+  ProjectView as Snapshot,
+  ChangeBuilder,
+} from "../domain/journal.js";
 const read = [
   "data.read",
   "workspace.read",
@@ -224,7 +227,7 @@ export function decideFromPolicy(
     at: new Date().toISOString(),
   };
 }
-export function audit(db: Journal, d: ReturnType<typeof decide>) {
+export function audit(db: ChangeBuilder, d: ReturnType<typeof decide>) {
   return db.change(
     "governance/decisions/" + d.id + ".yaml",
     "PolicyDecision",

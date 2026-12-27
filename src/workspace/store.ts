@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { Ajv } from "ajv";
 import type { Data, Entry } from "../domain/record.js";
 import { enforce } from "../governance/index.js";
 import { schedule } from "../graph/index.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
-import { Journal, layout, replay } from "../storage/journal.js";
+import { Journal, layout, readJournalSnapshot } from "../storage/journal.js";
 
 export interface Member {
   id: string;
@@ -140,38 +139,8 @@ export function validate(reg: Registry, home: string) {
   );
 }
 
-// Open existing journals without running DDL, acquiring project leases or repairing projections.
 function snapshot(root: string) {
-  const file = safe(canonical(root), ".squadron/state.sqlite");
-  for (const suffix of ["-wal", "-shm", "-journal"])
-    check(
-      !existsSync(safe(root, file + suffix)),
-      "Project journal needs reconciliation",
-    );
-  check(
-    statSync(file).size <= 64 * 1024 * 1024,
-    "Journal exceeds local portfolio budget",
-  );
-  const db = new DatabaseSync(file, {
-    readOnly: true,
-    timeout: 1000,
-    enableDoubleQuotedStringLiterals: false,
-  });
-  try {
-    db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
-    const events: Entry[] = db
-      .prepare("SELECT body FROM events ORDER BY seq")
-      .all()
-      .map((r) => JSON.parse(String(r.body)));
-    return {
-      records: replay(events),
-      seq: events.length,
-      head: events.at(-1)?.spec.digest,
-      genesis: events[0]?.spec.digest,
-    };
-  } finally {
-    db.close();
-  }
+  return readJournalSnapshot(canonical(root), "portfolio");
 }
 export function project(root: string, expected?: Binding, exporting = false) {
   const key = identity(root);
@@ -307,6 +276,6 @@ export function writer<T>(
       db.release(lease);
     }
   } finally {
-    db.db.close();
+    db.close();
   }
 }

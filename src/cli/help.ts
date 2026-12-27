@@ -36,6 +36,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   handoff import --file bundle.yaml --execute
   harness init [--execute]             harness catalog
   verify --run-id ID                   evidence list | quality status | report executive|technical
+  Exit 2 for a blocked report decision. Runbook validation checks structure separately.
   foundry discover | plan --file INPUT.yaml | scaffold [--execute] | reconcile [--file INPUT.yaml] [--execute]
   blueprint list | inspect --id ID [--version RELEASE] | validate
   stack inspect | resolve | drift [--component DIR] [--technology NAME]

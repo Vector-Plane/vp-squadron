@@ -17,7 +17,8 @@ import {
   type Entry,
   type Data,
 } from "../domain/record.js";
-export type Change = { path: string; record: Entry; action?: string };
+import type { Change, MissionJournal } from "../domain/journal.js";
+export type { Change } from "../domain/journal.js";
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 const encode = (n: number) => "events/" + String(n).padStart(9, "0") + ".yaml";
@@ -157,8 +158,56 @@ function advance(
   }
   return map;
 }
-export class Journal {
-  db: DatabaseSync;
+// Existing portfolio and distribution stores are inspected without opening
+// a writer, repairing a projection or initializing an empty database.
+export function readJournalSnapshot(
+  root: string,
+  scope: "portfolio" | "distribution",
+) {
+  const file = safe(root, ".squadron/state.sqlite");
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const sidecar = safe(root, file + suffix);
+    if (scope === "portfolio")
+      check(!existsSync(sidecar), "Project journal needs reconciliation");
+  }
+  if (scope === "portfolio")
+    check(
+      statSync(file).size <= 64 * 1024 * 1024,
+      "Journal exceeds local portfolio budget",
+    );
+  const db = new DatabaseSync(file, {
+    readOnly: true,
+    timeout: 1000,
+    enableDoubleQuotedStringLiterals: false,
+  });
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+    const rows = db
+      .prepare(
+        scope === "distribution"
+          ? "SELECT body FROM events ORDER BY seq LIMIT 1025"
+          : "SELECT body FROM events ORDER BY seq",
+      )
+      .all();
+    if (scope === "distribution")
+      check(
+        rows.length < 1025,
+        "Distribution history exceeds local limit. Archive and review before continuing",
+      );
+    const events: Entry[] = rows.map((row) => JSON.parse(String(row.body)));
+    return {
+      records: replay(events),
+      seq: events.length,
+      head: events.at(-1)?.spec.digest,
+      genesis: events[0]?.spec.digest,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+export class Journal implements MissionJournal {
+  readonly #db: DatabaseSync;
   book: string;
   seq = 0;
   records = new Map<string, Entry>();
@@ -177,22 +226,43 @@ export class Journal {
       create || existsSync(path),
       "Missing local database. Use init or runbook restore",
     );
-    this.db = new DatabaseSync(path, {
+    this.#db = new DatabaseSync(path, {
       timeout: 5000,
       readOnly,
       enableDoubleQuotedStringLiterals: false,
     });
-    this.db.exec("PRAGMA trusted_schema=OFF");
-    if (!readOnly)
-      this.db.exec(`PRAGMA synchronous=FULL;
+    try {
+      this.#db.exec("PRAGMA trusted_schema=OFF");
+      if (!readOnly)
+        this.#db.exec(`PRAGMA synchronous=FULL;
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,body TEXT NOT NULL);
  CREATE TRIGGER IF NOT EXISTS immutable BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'immutable'); END;
  CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable'); END;
  CREATE TABLE IF NOT EXISTS writer(id INTEGER PRIMARY KEY,owner TEXT,fence INTEGER,expires INTEGER);`);
-    this.reload();
+      this.reload();
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+  close() {
+    if (this.#db.isOpen) this.#db.close();
+  }
+  checkIntegrity() {
+    check(
+      this.#db.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
+      "Store integrity check failed",
+    );
+  }
+  // Observation only. Never expose the writer fence to projection clients.
+  writerStatus() {
+    const row = this.#db
+      .prepare("SELECT owner, expires FROM writer WHERE id=1")
+      .get();
+    return row && { owner: row.owner, expires: Number(row.expires) };
   }
   reload() {
-    this.events = this.db
+    this.events = this.#db
       .prepare("SELECT body FROM events ORDER BY seq")
       .all()
       .map((row) => JSON.parse(String(row.body)));
@@ -200,25 +270,25 @@ export class Journal {
     this.seq = this.events.length;
   }
   transaction<T>(fn: () => T) {
-    this.db.exec(this.readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
+    this.#db.exec(this.readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const result = fn();
-      this.db.exec("COMMIT");
+      this.#db.exec("COMMIT");
       return result;
     } catch (err) {
-      this.db.exec("ROLLBACK");
+      this.#db.exec("ROLLBACK");
       throw err;
     }
   }
   lease(owner: string, ttl = 5000) {
     return this.transaction(() => {
-      const row = this.db.prepare("SELECT * FROM writer WHERE id=1").get();
+      const row = this.#db.prepare("SELECT * FROM writer WHERE id=1").get();
       check(
         !row || Number(row.expires) <= Date.now(),
         "Maestro lease busy. Wait for expiry",
       );
       const fence = Number(row?.fence ?? 0) + 1;
-      this.db
+      this.#db
         .prepare("INSERT OR REPLACE INTO writer VALUES(1,?,?,?)")
         .run(owner, fence, Date.now() + ttl);
       return { owner, fence, ttl };
@@ -229,7 +299,7 @@ export class Journal {
     ttl = l.ttl ?? 5000,
   ) {
     check(
-      this.db
+      this.#db
         .prepare(
           "UPDATE writer SET expires=? WHERE id=1 AND owner=? AND fence=? AND expires>?",
         )
@@ -238,7 +308,7 @@ export class Journal {
     );
   }
   release(l: { owner: string; fence: number }) {
-    this.db
+    this.#db
       .prepare("UPDATE writer SET expires=0 WHERE owner=? AND fence=?")
       .run(l.owner, l.fence);
   }
@@ -260,11 +330,16 @@ export class Journal {
       ),
     };
   }
-  current() {
-    check(
-      this.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n === this.seq,
-      "Stale sequence. Reopen and reconcile",
+  private atHead() {
+    return (
+      this.#db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n === this.seq
     );
+  }
+  refreshIfStale() {
+    if (!this.atHead()) this.reload();
+  }
+  current() {
+    check(this.atHead(), "Stale sequence. Reopen and reconcile");
   }
   commit(changes: Change[], lease?: { owner: string; fence: number }) {
     check(changes.length, "Empty operation");
@@ -275,7 +350,7 @@ export class Journal {
       if (lease) this.heartbeat(lease);
       else
         check(
-          !this.db
+          !this.#db
             .prepare("SELECT id FROM writer WHERE id=1 AND expires>?")
             .get(Date.now()),
           "Maestro lease busy. Retry after completion",
@@ -310,7 +385,7 @@ export class Journal {
           "Projection exceeds 16 MB. Narrow the scope",
         );
         fresh.push(event);
-        this.db
+        this.#db
           .prepare("INSERT INTO events VALUES(?,?)")
           .run(sequence, JSON.stringify(event));
       }
@@ -398,7 +473,7 @@ export class Journal {
     this.transaction(() => {
       this.current();
       for (const ev of events)
-        this.db
+        this.#db
           .prepare("INSERT INTO events VALUES(?,?)")
           .run(ev.spec.sequence, JSON.stringify(ev));
     });

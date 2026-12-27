@@ -417,11 +417,7 @@ export async function startCenter(
           const data = livePost ? liveBody : post ? await body(req) : null;
           if ((sessions.get(digest(auth[1])) ?? 0) <= Date.now())
             return json(res, 401, { error: "Pair again" });
-          if (
-            db.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n !==
-            db.seq
-          )
-            db.reload();
+          db.refreshIfStale();
           if (!mayInspect(db)) {
             if (ownerView) stopSharing();
             return json(res, 403, { error: "Restricted by policy" });
@@ -507,11 +503,7 @@ export async function startCenter(
           return json(res, 400, { error: "Unsupported method or payload" });
         }
         if (req.method === "GET" && url === "/api/extensions") {
-          if (
-            db.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n !==
-            db.seq
-          )
-            db.reload();
+          db.refreshIfStale();
           return json(res, 200, await extensionSnapshot(db));
         }
         const state = /^\/api\/state(?:\?after=([0-9]{1,12}))?$/.exec(url);
@@ -521,11 +513,7 @@ export async function startCenter(
               error:
                 "Project policy restricts one or more dashboard data sources",
             });
-          if (
-            db.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n !==
-            db.seq
-          )
-            db.reload();
+          db.refreshIfStale();
           const after = Number(state[1] ?? 0);
           if (after > db.seq)
             return json(res, 409, {

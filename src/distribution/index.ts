@@ -1,11 +1,10 @@
 import * as fs from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import { createInterface } from "node:readline/promises";
 import { Ajv } from "ajv";
 import semver from "semver";
-import { Journal, replay } from "../storage/journal.js";
+import { Journal, readJournalSnapshot } from "../storage/journal.js";
 import { type Data } from "../domain/record.js";
 import {
   outsideProjects,
@@ -51,39 +50,21 @@ function readState(folder: string): State {
     );
     return empty;
   }
-  for (const s of ["-wal", "-shm", "-journal"]) safe(folder, dbFile + s);
-  const db = new DatabaseSync(dbFile, {
-    readOnly: true,
-    enableDoubleQuotedStringLiterals: false,
-    timeout: 1000,
-  });
-  try {
-    db.exec("PRAGMA trusted_schema=OFF");
-    const rows = db
-      .prepare("SELECT body FROM events ORDER BY seq LIMIT 1025")
-      .all();
-    check(
-      rows.length < 1025,
-      "Distribution history exceeds local limit. Archive and review before continuing",
-    );
-    const records = replay(rows.map((r) => JSON.parse(String(r.body))));
-    const record = records.get(recordPath);
-    check(
-      !rows.length ||
-        (records.size === 1 &&
-          record?.metadata.id === "managed-distribution" &&
-          record.kind === "Operation"),
-      "Unknown distribution journal",
-    );
-    const state = record?.spec ?? empty;
-    check(
-      schema(state),
-      "Invalid installation ledger. Preserve state and inspect journal.",
-    );
-    return state;
-  } finally {
-    db.close();
-  }
+  const { records, seq } = readJournalSnapshot(folder, "distribution");
+  const record = records.get(recordPath);
+  check(
+    !seq ||
+      (records.size === 1 &&
+        record?.metadata.id === "managed-distribution" &&
+        record.kind === "Operation"),
+    "Unknown distribution journal",
+  );
+  const state = record?.spec ?? empty;
+  check(
+    schema(state),
+    "Invalid installation ledger. Preserve state and inspect journal.",
+  );
+  return state;
 }
 
 function validateHome(home: string) {
@@ -446,6 +427,6 @@ export async function distribution(
       db.release(lease);
     }
   } finally {
-    db.db.close();
+    db.close();
   }
 }

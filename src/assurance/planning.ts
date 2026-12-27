@@ -1,13 +1,18 @@
 import { entry, type Data } from "../domain/record.js";
-import { type Graph, schedule, type Task } from "../graph/index.js";
+import {
+  type Graph,
+  schedule,
+  type Task,
+  writesConflict,
+} from "../graph/index.js";
 import { check, digest } from "../policies/files.js";
 import { policy, decide } from "../governance/index.js";
-import type { Journal } from "../storage/journal.js";
+import type { ProjectView, ChangeBuilder } from "../domain/journal.js";
 import { route } from "../agents/index.js";
 import { inventory, skillPin } from "../skills/registry.js";
-import { pluginPin } from "../plugins/index.js";
+import { pluginPin } from "../plugins/registry.js";
 
-export function lock(db: Journal, g: Graph, name: string) {
+export function lock(db: ProjectView, g: Graph, name: string) {
   const ok = (a: string) =>
     decide(db, a, name, { mission: name }).decision === "ALLOW";
   const entries = ok("skill.read") && ok("skill.lock") ? inventory(db) : [];
@@ -56,7 +61,7 @@ export function lock(db: Journal, g: Graph, name: string) {
   };
 }
 
-export function simulate(db: Journal, g: Graph, loop: Data, name: string) {
+export function simulate(db: ProjectView, g: Graph, loop: Data, name: string) {
   entry("DAG", "candidate", g);
   entry("Loop", "bounds", loop);
   const p = policy(db),
@@ -104,13 +109,7 @@ export function simulate(db: Journal, g: Graph, loop: Data, name: string) {
   const contention: string[][] = [];
   for (const [i, t] of g.tasks.entries())
     for (const other of g.tasks.slice(i + 1)) {
-      if (
-        t.writes.some((x) =>
-          other.writes.some(
-            (y) => x === y || x.startsWith(y + "/") || y.startsWith(x + "/"),
-          ),
-        )
-      )
+      if (writesConflict(t.writes, other.writes))
         contention.push([t.id, other.id]);
     }
   const by = new Map(g.tasks.map((t) => [t.id, t]));
@@ -170,7 +169,7 @@ export function simulate(db: Journal, g: Graph, loop: Data, name: string) {
   };
 }
 
-export function budget(db: Journal, name: string) {
+export function budget(db: ProjectView & ChangeBuilder, name: string) {
   const path = "operations/budgets/" + name + ".yaml";
   const p = policy(db);
   const started = Date.now();

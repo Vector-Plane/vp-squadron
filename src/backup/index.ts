@@ -198,7 +198,7 @@ function restore(root: string, o: Data, file: string, execute: boolean) {
       next: "Restore source and verify artifacts separately. Reconcile scope and review pending effects before resuming.",
     };
   } finally {
-    db.db.close();
+    db.close();
   }
 }
 
@@ -401,6 +401,6 @@ export async function lifecycle(
     return { ...result, status: "CREATED", sequenceAfterReceipt: db.seq };
   } finally {
     if (lease) db.release(lease);
-    db.db.close();
+    db.close();
   }
 }

@@ -16,6 +16,18 @@ export interface Graph {
   tasks: Task[];
   parallel: number;
 }
+// Keep the simulated contention report and the scheduler on the same
+// resource boundary. A path and its descendants share the same writer.
+export function writesConflict(
+  left: readonly string[],
+  right: readonly string[],
+) {
+  return left.some((x) =>
+    right.some(
+      (y) => x === y || x.startsWith(y + "/") || y.startsWith(x + "/"),
+    ),
+  );
+}
 export function schedule({ tasks, parallel }: Graph) {
   check(tasks.length <= 100, "Graph exceeds 100 tasks");
   const done = new Map<string, string[]>(),
@@ -54,14 +66,7 @@ export function schedule({ tasks, parallel }: Graph) {
     for (const task of tasks) {
       if (done.has(task.id) || !task.depends.every((d) => done.has(d)))
         continue;
-      if (
-        task.writes.some((w) =>
-          writes.some(
-            (x) => x === w || x.startsWith(w + "/") || w.startsWith(x + "/"),
-          ),
-        )
-      )
-        continue;
+      if (writesConflict(task.writes, writes)) continue;
       writes.push(...task.writes);
       wave.push(task);
       if (wave.length >= parallel) break;
@@ -81,43 +86,44 @@ export function schedule({ tasks, parallel }: Graph) {
     criticalPath: [...done.values()].sort((a, b) => b.length - a.length)[0],
   };
 }
-export function transition(
-  state: string,
-  next: string,
-  machine: "task" | "mission" | "session",
-) {
-  const edges: Record<string, Record<string, string>> = {
-    task: {
-      PENDING: "READY",
-      READY: "ASSIGNED BLOCKED",
-      ASSIGNED: "IN_PROGRESS BLOCKED",
-      IN_PROGRESS: "IMPLEMENTED RETRYING BLOCKED",
-      RETRYING: "ASSIGNED BLOCKED",
-      IMPLEMENTED: "REVIEWING",
-      REVIEWING: "VERIFYING REMEDIATING",
-      REMEDIATING: "REVIEWING",
-      VERIFYING: "VERIFIED BLOCKED",
-      VERIFIED: "COMPLETED",
-      BLOCKED: "RETRYING",
-    },
-    mission: {
-      PLANNING: "RUNNING",
-      RUNNING: "SUSPENDED BLOCKED VERIFYING",
-      VERIFYING: "FINISHED BLOCKED",
-      SUSPENDED: "RUNNING",
-      BLOCKED: "RUNNING",
-    },
-    session: {
-      CREATED: "ACTIVE INTERRUPTED",
-      ACTIVE: "INTERRUPTED PAUSED COMPLETED FAILED",
-      INTERRUPTED: "RECOVERING",
-      PAUSED: "RECOVERING",
-      RECOVERING: "RESUMED",
-      RESUMED: "ACTIVE",
-    },
-  };
+type Machine = "task" | "mission" | "session";
+const edges: Readonly<
+  Record<Machine, Readonly<Record<string, readonly string[]>>>
+> = {
+  task: {
+    PENDING: ["READY"],
+    READY: ["ASSIGNED", "BLOCKED"],
+    ASSIGNED: ["IN_PROGRESS", "BLOCKED"],
+    IN_PROGRESS: ["IMPLEMENTED", "RETRYING", "BLOCKED"],
+    RETRYING: ["ASSIGNED", "BLOCKED"],
+    IMPLEMENTED: ["REVIEWING"],
+    REVIEWING: ["VERIFYING", "REMEDIATING"],
+    REMEDIATING: ["REVIEWING"],
+    VERIFYING: ["VERIFIED", "BLOCKED"],
+    VERIFIED: ["COMPLETED"],
+    BLOCKED: ["RETRYING"],
+  },
+  mission: {
+    PLANNING: ["RUNNING"],
+    RUNNING: ["SUSPENDED", "BLOCKED", "VERIFYING"],
+    VERIFYING: ["FINISHED", "BLOCKED"],
+    SUSPENDED: ["RUNNING"],
+    BLOCKED: ["RUNNING"],
+  },
+  session: {
+    CREATED: ["ACTIVE", "INTERRUPTED"],
+    ACTIVE: ["INTERRUPTED", "PAUSED", "COMPLETED", "FAILED"],
+    INTERRUPTED: ["RECOVERING"],
+    PAUSED: ["RECOVERING"],
+    RECOVERING: ["RESUMED"],
+    RESUMED: ["ACTIVE"],
+  },
+};
+
+export function transition(state: string, next: string, machine: Machine) {
   check(
-    edges[machine][state]?.split(" ").includes(next),
+    Object.hasOwn(edges[machine], state) &&
+      edges[machine][state].includes(next),
     "Illegal transition " + state + " -> " + next,
   );
   return next;

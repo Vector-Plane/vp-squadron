@@ -28,27 +28,39 @@ async function main() {
     };
   return (await import("./commands.js")).main();
 }
+const unsuccessfulStates = new Set([
+  "BLOCKED",
+  "DENY",
+  "DENIED",
+  "REQUIRE_APPROVAL",
+  "REJECTED",
+  "QUARANTINED",
+  "INVALID",
+  "VIOLATED",
+  "NOT_EXECUTED",
+  "INCONCLUSIVE",
+  "FAILED",
+]);
+
+// Reports communicate their gate in decision. Validation returns a separate
+// approval field, which does not describe structural validation success.
+function unsuccessful(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const status =
+    ("status" in value ? value.status : undefined) ??
+    ("state" in value ? value.state : undefined);
+  if (typeof status === "string") return unsuccessfulStates.has(status);
+  if ("decision" in value && "progress" in value && "coverage" in value) {
+    return value.decision !== "PASSED";
+  }
+  return false;
+}
+
 process.umask(0o077);
 main()
   .then((result) => {
     if (result !== undefined) console.log(JSON.stringify(result, null, 2));
-    if (
-      result &&
-      [
-        "BLOCKED",
-        "DENY",
-        "DENIED",
-        "REQUIRE_APPROVAL",
-        "REJECTED",
-        "QUARANTINED",
-        "INVALID",
-        "VIOLATED",
-        "NOT_EXECUTED",
-        "INCONCLUSIVE",
-        "FAILED",
-      ].includes((result as any).status ?? (result as any).state)
-    )
-      process.exitCode = 2;
+    if (unsuccessful(result)) process.exitCode = 2;
   })
   .catch((e) => {
     console.error(

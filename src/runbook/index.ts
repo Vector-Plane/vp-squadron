@@ -113,10 +113,13 @@ export function init(
     pin(root);
     installExtension(root);
     const db = new Journal(root, true);
-    check(!db.seq, "Already initialized");
-    db.commit(changes);
-    db.project();
-    db.db.close();
+    try {
+      check(!db.seq, "Already initialized");
+      db.commit(changes);
+      db.project();
+    } finally {
+      db.close();
+    }
   }
   return {
     dry,
@@ -158,9 +161,12 @@ export function reconcile(root: string, imported?: Entry) {
   );
   pin(root);
   const db = new Journal(root, true);
-  db.restore(events);
-  installExtension(root);
-  db.db.close();
+  try {
+    db.restore(events);
+    installExtension(root);
+  } finally {
+    db.close();
+  }
   return {
     sequence: events.length,
     next: "validate and check workspace before resuming",

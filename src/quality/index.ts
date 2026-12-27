@@ -1,5 +1,5 @@
 import { type Entry } from "../domain/record.js";
-export function gates(records: Entry[], events: Entry[]) {
+export function gates(records: Entry[], events: readonly Entry[]) {
   const has = (kind: string) => records.some((r) => r.kind === kind);
   const gate = (name: string, status: string, reason: string) => ({
     name,

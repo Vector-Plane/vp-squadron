@@ -83,9 +83,7 @@ export function snapshot(db: Journal, after: number = 0) {
   const allowed = (action: string) =>
     decide(db, action, "control-center").decision === "ALLOW";
   // Match only the current Maestro writer. Never expose its fence to clients.
-  const writer = db.db
-    .prepare("SELECT owner, expires FROM writer WHERE id=1")
-    .get();
+  const writer = db.writerStatus();
   const missions = by("Mission")
     .map((r) => {
       const name = r.metadata.id.slice(0, -8);
@@ -110,7 +108,7 @@ export function snapshot(db: Journal, after: number = 0) {
           task.state === "IN_PROGRESS";
         const until = active
           ? Math.min(
-              Number(writer.expires),
+              writer.expires,
               budget.started + budget.wallLimitMs - budget.recoveryReserveMs,
               task.started + loop.deadlineMs,
               t.action === "wait" ? attempt.started + t.ms : Infinity,

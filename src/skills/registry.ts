@@ -6,7 +6,7 @@ import semver from "semver";
 import { load, type Data } from "../domain/record.js";
 import { safe, check, digest, pkg } from "../policies/files.js";
 import { decide } from "../governance/index.js";
-import type { Journal } from "../storage/journal.js";
+import type { ProjectView } from "../domain/journal.js";
 import { gitAvailable, type GitRules } from "./git.js";
 import { reviewedCatalog } from "./pin.js";
 
@@ -190,13 +190,13 @@ export function discoverExtras(root: string) {
   }
   return list;
 }
-export function revoked(db: Journal, id: string, version: string) {
+export function revoked(db: ProjectView, id: string, version: string) {
   return db.records.get(
     "skills/changes/state-" + digest(id + "@" + version) + ".yaml",
   )?.spec.status;
 }
 const parsed = new Map<string, Package>();
-export function inventory(db: Journal) {
+export function inventory(db: ProjectView) {
   const entries = bundled.map((b) => {
     const dir = safe(pkg, b.path);
     const cached = parsed.get(b.digest);
@@ -270,7 +270,7 @@ export function dependencies(candidates: Package[], requested: string[]) {
     }
   return ordered;
 }
-export function localPolicy(db: Journal, o: Data = {}) {
+export function localPolicy(db: ProjectView, o: Data = {}) {
   const path = safe(db.root, ".squadron/policies/skills.yaml");
   const cfg: Data = load(
     existsSync(path) ? path : safe(pkg, "config/skills/defaults.yaml"),
@@ -319,7 +319,7 @@ export function localPolicy(db: Journal, o: Data = {}) {
   };
 }
 export function resolve(
-  db: Journal,
+  db: ProjectView,
   intent: string,
   options: Data = {},
   entries = inventory(db),
@@ -429,7 +429,7 @@ export function resolve(
   };
 }
 export function skillPin(
-  db: Journal,
+  db: ProjectView,
   intent: string,
   options: Data = {},
   entries?: Package[],

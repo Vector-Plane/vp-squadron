@@ -94,7 +94,7 @@ export function pending(): Draft | null {
     );
     return { ...d, seq: db.seq };
   } finally {
-    db.db.close();
+    db.close();
   }
 }
 export function save(d: Draft, state: State) {
@@ -174,7 +174,7 @@ export function save(d: Draft, state: State) {
       db.release(lease);
     }
   } finally {
-    db.db.close();
+    db.close();
   }
 }
 export function configuration(command: string, o: Data) {

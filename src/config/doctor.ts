@@ -3,7 +3,7 @@ import { doctor } from "../agents/index.js";
 import { installations, harnesses } from "../hosts/discovery.js";
 import { inventory } from "../skills/registry.js";
 import { pluginInventory } from "../plugins/registry.js";
-import { safe, check } from "../policies/files.js";
+import { safe } from "../policies/files.js";
 import { currentSettings, homes, version } from "./local.js";
 import { pending } from "./setup.js";
 import { Journal } from "../storage/journal.js";
@@ -50,10 +50,7 @@ export function projectStatus(root: string, full = false) {
       ...data,
     };
     if (!full) return summary;
-    check(
-      db.db.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
-      "Store integrity check failed",
-    );
+    db.checkIntegrity();
     db.project();
     const plugins = pluginInventory(db);
     return {
@@ -68,7 +65,7 @@ export function projectStatus(root: string, full = false) {
       port: "Checked only at explicit bind",
     };
   } finally {
-    db.db.close();
+    db.close();
   }
 }
 export async function diagnostics(root: string) {

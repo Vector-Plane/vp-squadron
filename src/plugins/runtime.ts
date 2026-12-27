@@ -1,6 +1,6 @@
 import { type Data } from "../domain/record.js";
 import { check } from "../policies/files.js";
-import type { Journal } from "../storage/journal.js";
+import type { ProjectView } from "../domain/journal.js";
 import {
   type PluginContext,
   type PluginManifest,
@@ -14,7 +14,7 @@ import { digest } from "../policies/files.js";
 import { validateOutput } from "./sdk.js";
 
 export function bind(
-  db: Journal,
+  db: ProjectView,
   plugin: PluginManifest,
   instance: string,
   lock: string,
@@ -122,7 +122,7 @@ export function bind(
   };
 }
 
-export function inputHash(db: Journal, ext: Contribution) {
+export function inputHash(db: ProjectView, ext: Contribution) {
   const key =
     ext.operator === "documentation.coverage"
       ? "documentation/locks/components.yaml"

@@ -1,0 +1,313 @@
+import { installExtension } from "../intelligence/registry.js";
+import { assurance } from "../assurance/index.js";
+import { skillsCommand } from "../skills/index.js";
+import { pluginsCommand } from "../plugins/index.js";
+import { hostsCommand } from "../hosts/index.js";
+import { live } from "../live/index.js";
+import { replay } from "../control-api/state.js";
+import { startCenter } from "../control-api/index.js";
+import { enforce } from "../governance/index.js";
+import { intelligence } from "../intelligence/commands.js";
+import { check, id, safe, pkg } from "../policies/files.js";
+import { load, valid } from "../domain/record.js";
+import { evaluate, route } from "../agents/index.js";
+import { Journal } from "../storage/journal.js";
+import { append, bundle } from "../runbook/index.js";
+import { trace } from "../specs/index.js";
+import { recognize, recall } from "../knowledge/index.js";
+import { Maestro } from "../maestro/index.js";
+import { serve } from "../api/index.js";
+import { gates } from "../quality/index.js";
+import type { Invocation } from "./arguments.js";
+import { portal } from "./portal.js";
+import { verifyRun } from "./evidence.js";
+import { report } from "./reports.js";
+
+export function routeGroup(command: string) {
+  const assuranceRoute =
+    /^(intent inspect|requirements validate|trace explain|graph export|impact plan|polic(?:y|ies) explain|approval (?:status|revoke)|tools (?:list|inspect|authorize|invoke)|trust (?:inventory|sbom)|provenance (?:record|verify)|release (?:propose|readiness)|mission simulate|budget (?:forecast|status)|observe (?:timeline|trace)|conformance (?:catalog|run|report))$/.test(
+      command,
+    );
+  const skillRoute = /^(skills |git |runbook skills$)/.test(command);
+  const pluginRoute = command.startsWith("plugins ");
+  const hostRoute =
+    /^(host |runtime |session |harness (list|discover|inspect|plan|report)$)/.test(
+      command,
+    );
+  const extension =
+    /^(foundry|stack|blueprint) |^docs (query|status|export|discover|resolve|refresh|project)$/.test(
+      command,
+    );
+
+  return { assuranceRoute, skillRoute, pluginRoute, hostRoute, extension };
+}
+
+const queries = new Set([
+  "mission status",
+  "checkpoint list",
+  "quality status",
+  "report executive",
+  "report technical",
+  "evidence list",
+  "runbook validate",
+  "runbook index",
+  "runbook status",
+  "events replay",
+  "adr list",
+  "spec validate",
+  "mission simulate",
+]);
+
+interface ProjectCommand {
+  root: string;
+  mission: string;
+  port: number;
+  sibling: string;
+  input: (base?: string) => ReturnType<typeof load>;
+  invocation: Invocation;
+  group: ReturnType<typeof routeGroup>;
+}
+
+export async function projectCommand({
+  root,
+  mission,
+  port,
+  sibling,
+  input,
+  invocation,
+  group,
+}: ProjectCommand) {
+  const {
+    command,
+    raw,
+    isExchange,
+    flags: v,
+    positionals,
+    prefix,
+  } = invocation;
+  const { assuranceRoute, skillRoute, pluginRoute, hostRoute, extension } =
+    group;
+  const opt = invocation.option;
+  const args = invocation.options;
+  const execute = args.execute && !args.dry;
+  const readOnly =
+    queries.has(command) ||
+    (command === "mission plan" && args.dry) ||
+    (isExchange && !execute);
+  const db = new Journal(root, false, readOnly);
+  let keep = false;
+  try {
+    if (isExchange) {
+      db.project();
+
+      return await (
+        await import("../exchange/index.js")
+      ).exchange(db, command, { ...args, query: positionals[prefix] });
+    }
+    if (/^live (start|status|stop)$/.test(command))
+      return await live(db, command, args);
+    if (command === "events replay") {
+      const after = Number(v.after ?? 0);
+      check(
+        Number.isSafeInteger(after) && after >= 0 && after <= db.seq,
+        "Invalid journal cursor",
+      );
+      return replay(db, after);
+    }
+    const records = [...db.records.values()];
+    if (command === "runbook reconcile") {
+      db.project(true);
+      return db.index();
+    }
+    if (command === "mission pause") return new Maestro(db, mission).pause();
+    if (!["mission run", "mission resume"].includes(command)) db.project();
+    const summary = trace(records);
+    const by = (kind: string) => records.filter((r) => r.kind === kind);
+    if (assuranceRoute || (command === "mission plan" && args.dry))
+      return assurance(
+        db,
+        command === "mission plan" ? "mission simulate" : command,
+        args,
+        input,
+      );
+    if (skillRoute) return await skillsCommand(db, command, args);
+    if (pluginRoute) return await pluginsCommand(db, command, args);
+    if (hostRoute) return await hostsCommand(db, command, args);
+    if (command === "control-center start") {
+      const result = await startCenter(
+        db,
+        port,
+        raw === "ui",
+        !!v.live && !v.offline,
+      );
+      keep = true;
+      return result;
+    }
+    if (extension) {
+      if (command.startsWith("foundry ") && command !== "foundry discover") {
+        enforce(db, "docs.read", "project");
+        enforce(db, "skill.read", "foundry");
+        enforce(db, "skill.lock", "foundry");
+      }
+      enforce(db, "inventory", "project");
+      if (v.online) enforce(db, "docs.refresh", "reviewed-publisher");
+      if (command === "docs project" && execute)
+        enforce(db, "docs.project", "public-summaries");
+      if (command.startsWith("docs "))
+        enforce(db, "docs.read", "documentation");
+
+      const options = {
+        ...args,
+        mission,
+        ...(v.legacy || v.destination
+          ? { migration: { legacy: opt("legacy"), target: opt("destination") } }
+          : {}),
+      };
+      return await intelligence(
+        db,
+        command,
+        options,
+        v.file ? input() : undefined,
+      );
+    }
+    switch (command) {
+      case "harness catalog":
+        enforce(db, "harness.read", "catalog");
+        return load(safe(sibling, "config/catalog.yaml"));
+      case "discover":
+        enforce(db, "inventory", "project");
+        return recognize(db, !!v.incremental);
+      case "knowledge query":
+        enforce(db, "inventory", "project");
+        return recall(db, opt("scope", "project"));
+      case "capabilities evaluate":
+      case "route explain": {
+        const result =
+          command === "route explain"
+            ? route(v as Record<string, string | boolean>)
+            : evaluate();
+        db.commit([
+          db.change(
+            "runtime/capabilities.yaml",
+            "Capability",
+            "capabilities",
+            result,
+          ),
+        ]);
+        return result;
+      }
+      case "spec validate":
+        return trace(records, !!v.strict);
+      case "adr list":
+        return by("ADR");
+      case "mission plan": {
+        const graph = v.file
+          ? input()
+          : load(safe(pkg, "config/squadron.defaults.yaml"));
+        return new Maestro(db, mission).plan(graph, graph?.loop);
+      }
+      case "mission run":
+      case "mission resume":
+        return await new Maestro(db, mission).run(command.endsWith("resume"));
+      case "mission status":
+        enforce(db, "mission.inspect", mission, { mission });
+        return new Maestro(db, mission).status();
+      case "checkpoint list":
+        enforce(db, "mission.inspect", mission, { mission });
+        return by("Checkpoint").filter((c) => c.spec.mission === mission);
+      case "runbook migrate": {
+        if (!execute)
+          return {
+            status: "DRY_RUN",
+            files: [
+              ".squadron/policies/governance.yaml",
+              "runbook/schemas/record.governance-v1.schema.json",
+            ],
+          };
+        const lease = db.lease("schema-migration", 30000);
+        try {
+          db.current();
+          installExtension(root);
+          const path = "operations/governance-migration.yaml";
+          if (!db.records.has(path))
+            db.commit(
+              [
+                db.change(path, "Operation", "governance-migration", {
+                  steps: [
+                    "Retained v3 and Foundry schemas. Installed missing policies and the governance schema.",
+                  ],
+                  status: "RECORDED",
+                }),
+              ],
+              lease,
+            );
+          return { status: "CURRENT", sequence: db.seq };
+        } finally {
+          db.release(lease);
+        }
+      }
+      case "runbook validate":
+        return { ...summary, sequence: db.seq };
+      case "runbook index":
+        return db.index();
+      case "runbook status":
+        enforce(db, "mission.inspect", "journal");
+        return { sequence: db.seq, missions: by("Mission") };
+      case "runbook append":
+        return execute ? append(db, valid(input())) : { status: "DRY_RUN" };
+      case "runbook export":
+      case "handoff export":
+        enforce(db, "handoff.export", "local-bundle");
+        return bundle(db, id(opt("id", "handoff-" + db.seq)));
+      case "evidence list":
+        enforce(db, "conformance.read", "evidence");
+        return by("Evidence");
+      case "quality status":
+        enforce(db, "conformance.read", "quality");
+        return gates(records, db.events);
+      case "report executive":
+      case "report technical":
+        return report(
+          db,
+          records,
+          summary.unverified,
+          command === "report technical",
+        );
+      case "verify":
+        return verifyRun(db, records, sibling, opt("run-id"), opt("contract"));
+      case "api serve": {
+        const motor = new Maestro(db, mission);
+        enforce(db, "mission.inspect", mission, { mission });
+        const status = () => {
+          enforce(db, "mission.inspect", mission, { mission });
+          db.reload();
+          return {
+            state:
+              db.records.get(motor.base + "mission.yaml")?.spec.state ??
+              "UNKNOWN",
+          };
+        };
+        serve(port, status).once("error", (e) => {
+          db.close();
+          console.error(JSON.stringify({ error: e.message }));
+          process.exitCode = 1;
+        });
+        keep = true;
+        return;
+      }
+      case "docs build":
+      case "docs preview":
+        return portal(
+          db,
+          records,
+          command === "docs preview",
+          !!v.sample,
+          port,
+        );
+      default:
+        throw Error("Unknown command. See --help");
+    }
+  } finally {
+    if (!keep) db.close();
+  }
+}

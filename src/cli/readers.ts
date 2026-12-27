@@ -1,0 +1,112 @@
+import { hostsCommand } from "../hosts/index.js";
+import { serveMcp } from "../interoperability/mcp.js";
+import { enforce } from "../governance/index.js";
+import * as fs from "node:fs";
+import { dirname } from "node:path";
+import { id, outsideProjects, safe } from "../policies/files.js";
+import { Journal } from "../storage/journal.js";
+import type { Invocation } from "./arguments.js";
+
+// This path never opens the normal writer. MCP owns stdout until it closes.
+export async function readCommand(root: string, invocation: Invocation) {
+  const {
+    command,
+    asking,
+    exchangeRead,
+    flags: v,
+    positionals,
+    prefix,
+  } = invocation;
+  const o = invocation.options;
+  try {
+    const fitness = command === "architecture fitness";
+    if (fitness) {
+      // A subtree must never silently escape a parent project's inventory policy.
+      outsideProjects(dirname(root));
+      if (
+        !fs.existsSync(safe(root, ".squadron")) &&
+        !fs.existsSync(safe(root, "runbook"))
+      ) {
+        return (await import("../assurance/fitness.js")).architectureFitness(
+          root,
+        );
+      }
+    }
+    const reader = new Journal(root, false, true);
+    try {
+      reader.project();
+      if (exchangeRead)
+        return await (
+          await import("../exchange/index.js")
+        ).exchange(reader, command, {
+          ...o,
+          query: positionals[prefix],
+        });
+      if (command === "runtime status")
+        return await (
+          await import("../config/runtime.js")
+        ).runtimeStatus(reader);
+      if (command === "session list") {
+        if (v.mission !== undefined) id(String(v.mission));
+        return await hostsCommand(reader, command, o);
+      }
+      if (command === "mcp serve") {
+        await serveMcp(reader);
+        return;
+      }
+      if (fitness) {
+        enforce(reader, "inventory", "project");
+        return (await import("../assurance/fitness.js")).architectureFitness(
+          root,
+        );
+      }
+      if (command === "kernel status") {
+        const { policyHash } = enforce(reader, "mission.inspect", "journal");
+        const { sequence, head, records } = reader.index().spec;
+        return {
+          status: "OBSERVED",
+          schema: "squadron/v3",
+          scope: "local",
+          readOnly: true,
+          sequence,
+          head,
+          records: records.length,
+          policyHash,
+          projection: "MATCH",
+          checkpoints: [...reader.records.values()].filter(
+            (r) => r.kind === "Checkpoint",
+          ).length,
+          externalEffects: "UNKNOWN",
+        };
+      }
+      const gateway = await import("../adapters/ask.js");
+      return asking
+        ? gateway.askPreview(reader, positionals[1], v)
+        : gateway.agentCapabilities(reader);
+    } finally {
+      reader.close();
+    }
+  } catch (error) {
+    // Keep MCP stdout exclusively for framed protocol responses.
+    if (command === "mcp serve") throw Error("MCP read scope unavailable");
+    // EX20 and EX21 expose only fixed, path-free validation diagnostics.
+    if (
+      command === "exchange validate" &&
+      error instanceof Error &&
+      [
+        "Unsafe or invalid Exchange YAML (duplicate key, tag or syntax)",
+        "Unsafe link or special file",
+      ].includes(error.message)
+    )
+      throw error;
+    const denied = error instanceof Error && error.message.startsWith("DENY ");
+    if (command === "session list" && denied) throw error;
+    return {
+      status: "BLOCKED",
+      reason: denied ? "PROJECT_POLICY_DENIED" : "READ_SCOPE_UNAVAILABLE",
+      next: denied
+        ? "Review the local policy."
+        : "Check project boundaries and runbook validate before retrying.",
+    };
+  }
+}
