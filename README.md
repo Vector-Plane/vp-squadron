@@ -2,7 +2,16 @@
 
 **Keep your IDE. Keep your AI. Upgrade your engineering.**
 
-VectorPlane Squadron is a local-first workbench for planning engineering work, running bounded missions and reviewing the evidence behind each result. Start with a repository, see which tasks can run together, then inspect what finished and where to resume. The project owner keeps the journal, checkpoints and evidence.
+VectorPlane Squadron is a local-first engineering workbench that runs **alongside your editor and AI assistants**. Plan a task on the Kanban board, write code with your usual tools, then return to Squadron to review the evidence and decide what comes next.
+
+![Claude Code](assets/badges/claude-code.svg)
+![Codex](assets/badges/codex.svg)
+![Cursor](assets/badges/cursor.svg)
+![Gemini CLI](assets/badges/gemini-cli.svg)
+![GitHub Copilot](assets/badges/github-copilot.svg)
+![Grok](assets/badges/grok.svg)
+
+You can use any of these tools independently. No native integration is required. Your mission journal, checkpoints and evidence stay local. [See which tools Squadron can detect](#extensions-and-hosts).
 
 [**Quick start**](#quick-start) · [**Workbench**](#workbench) · [**Runbook**](#runbook) · [**Releases**](#releases) · [**CLI reference**](#cli-reference) · [**Contributing**](#contributing)
 
@@ -296,6 +305,10 @@ Matching bytes establish integrity against the supplied digest. Publisher identi
 The [private installer](docs/install-update-uninstall/README.md) accepts the reviewed npm `.tgz` archive. Its verification command expects the digest of **that archive**. Preview installation, update, rollback or removal before confirming any operation. Stop active work, back up project state and keep a compatible previous build. Switching the launcher cannot undo a data migration or an external effect.
 
 ## Extensions and hosts
+
+**You choose when to involve an AI assistant.** Moving a Kanban card never sends its contents to a model. You can share an approved task summary manually and keep working in your editor.
+
+The [host scanner](src/hosts/discovery.ts) can look for local commands for Claude Code, Codex, Cursor and Gemini CLI. Finding a command does not establish login, permission or the ability to run a task. GitHub Copilot and Grok are examples of independent tools you can use in the same workflow. Neither has a dedicated connector in this build.
 
 | Component | What you can use today | Boundary |
 | --- | --- | --- |

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="106" height="28" viewBox="0 0 106 28" role="img" aria-label="Gemini CLI">
+  <rect x=".5" y=".5" width="105" height="27" rx="4" fill="#212121" stroke="#515151"/>
+  <rect x="9" y="8" width="3" height="12" rx="1" fill="#22c5dc"/>
+  <text x="57" y="18.5" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" font-weight="bold" fill="#ececec">Gemini CLI</text>
+</svg>
