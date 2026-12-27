@@ -1,203 +1,383 @@
-# VectorPlane Squadron
+# ![VectorPlane Squadron](assets/squadron-banner.webp)
 
-**Provider-neutral engineering missions with a local execution journal, portable YAML history and separate HTTP evidence.**
+**Keep your IDE. Keep your AI. Upgrade your engineering.**
 
-Version 3.0.0 · Unreleased reference implementation · [Vector-Plane/vp-squadron](https://github.com/Vector-Plane/vp-squadron) · [Community License 1.0](LICENSE.md)
+VectorPlane Squadron is a local-first workbench for planning engineering work, running bounded missions and reviewing the evidence behind each result. Start with a repository, see which tasks can run together, then inspect what finished and where to resume. The project owner keeps the journal, checkpoints and evidence.
 
-Squadron helps an engineering team recognize a repository, record acceptance criteria, plan independent work and resume interrupted local observations. The [master protocol](SQUADRON.md) also defines how a real coordinating host should assign specialists, manage approvals and supervise irreversible work. The CLI implements a bounded subset. It cannot authorize a model, approve a release or automate arbitrary code changes.
+[**Quick start**](#quick-start) · [**Workbench**](#workbench) · [**Runbook**](#runbook) · [**Releases**](#releases) · [**CLI reference**](#cli-reference) · [**Contributing**](#contributing)
 
-[Start](#quick-start) · [Commands](#cli-reference) · [Architecture](#execution-and-recovery) · [HTTP](#external-evidence) · [Operations](docs/operations/README.md) · [Delivery report](docs/delivery.md)
+> **Development preview · 3.0.0**
+>
+> Build from source with Node.js 24.14 or later in the 24.x line. Linux x64 is the locally exercised platform. No paid model, cloud account or IDE extension is required. The [Community License](LICENSE.md) permits internal business use and restricts commercial redistribution.
 
-## Workbench and Exchange
+## Contents
 
-The development [Workbench](docs/workbench/README.md) provides local pairing, a [Kanban board and sprints](docs/planning/README.md), read-only journal replay and a [Three.js task room](docs/workbench/interaction.md) with full screen and a paginated grid list. The [Exchange CLI](docs/exchange/README.md) evaluates local manifests and offline trust metadata. [Linux development artifacts](docs/release-engineering/README.md) are unsigned. No production release or public registry is available. The Community License reserves commercial distribution and VectorPlane trademark rights.
-
-After the core build, run these commands in the source checkout. Start the service from the initialized project you want to inspect.
-
-```sh
-npm --prefix apps/workbench ci --ignore-scripts --no-audit --no-fund
-npm run build:ui
-node dist/cli/index.js ui --local
-```
-
-Open [127.0.0.1:4350](http://127.0.0.1:4350) and choose the running project's private `.squadron/workbench.key`. The earlier Control Center uses `center.key` on port 4320. The two keys are separate. Keep private keys on the owner device. No hosted account is needed. The independent Live application is a loopback laboratory for disposable summaries only. See [verification and limitations](docs/workbench/verification.md).
-
-## First run
-
-Keep your IDE. Keep your AI. Upgrade your engineering.
-
-After building, run `./dist/cli/index.js` in an interactive terminal. The installed command is `squadron`. Choose Quick or Offline, review local settings and type `apply`. Run the command again to open the workspace console. No account is required. The console can preview adoption and inspect recovery checkpoints. It starts no mission automatically.
-
-- [Setup, profiles and CI](docs/deployment-profiles/README.md) · [Private installation, update and rollback](docs/install-update-uninstall/README.md)
-- [Multi-project registration](docs/workspaces/README.md) · [Data inventory, snapshots and restore](docs/data-governance/README.md)
-- [Community terms](LICENSE.md) · [Contribution guide](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
-
-The private installer targets Linux x64 with Node 24.14 through 24.x. Standalone, offline and CI modes use one trusted OS account. Team and remote deployment profiles remain blocked. See the [distribution evidence](docs/distribution.md).
+| Goal | Start here |
+| --- | --- |
+| Try Squadron | [Build the CLI](#build-the-cli) · [Run a first mission](#run-a-first-mission) · [First-run setup](#first-run-setup) |
+| Explore the interface | [Open the Workbench](#workbench) · [Watch the 3D room](#watch-the-3d-room) · [Local services](#local-services) |
+| Work with a project | [Adoption](#adopt-an-existing-project) · [Execution and recovery](#execution-and-recovery) · [Extensions and hosts](#extensions-and-hosts) |
+| Operate the runbook | [Record map](#record-map) · [Inspect a mission](#inspect-a-mission) · [Recovery decisions](#recovery-decisions) · [Public guide](#build-a-public-guide) |
+| Evaluate a release | [Availability](#releases) · [Build and verify](#build-and-verify-a-candidate) · [Upgrade and rollback](#upgrade-and-rollback) · [Changelog](CHANGELOG.md) |
+| Develop and contribute | [CLI reference](#cli-reference) · [External evidence](#external-evidence) · [Troubleshooting](#troubleshooting) · [Security](#security-and-privacy) · [License](#license-and-trademarks) |
 
 ## Quick start
 
-Use Node 24.14 or later in the 24.x line and npm with the included lockfile. The development environment used 24.22.2. Git is recommended for revision discovery. Run in a trusted local workspace. The examples use a POSIX shell.
+### Build the CLI
+
+Use Git, npm 11 and a POSIX shell. The local development checks used Node.js 24.22.2 and npm 11.19.1. Installing dependencies requires registry access or a populated npm cache. The example mission runs locally without a provider.
 
 ```sh
-# In the Squadron source directory. With nvm, run nvm use first.
-npm ci --ignore-scripts
+git clone https://github.com/Vector-Plane/vp-squadron.git
+cd vp-squadron
+# If you use nvm, run nvm use here.
+node --version
+npm --version
+npm ci --ignore-scripts --no-audit --no-fund
 npm run typecheck
 npm run lint
 npm run build
-CLI="$PWD/dist/cli/index.js"
-node "$CLI" --help
-# Optional first-run preview, with no writes
-node "$CLI" setup --non-interactive --config examples/setup/offline.yaml --dry-run
 
-# Standalone, disposable product
+SQUADRON_ROOT="$PWD"
+CLI="$SQUADRON_ROOT/dist/cli/index.js"
+node "$CLI" --version
+node "$CLI" --help
+```
+
+Keep this terminal open. `CLI` points to the compiled entry point even after you change directories. If you have a reviewed local installation, you can substitute `squadron` for `node "$CLI"` throughout this guide.
+
+### Run a first mission
+
+Use a disposable directory so you can inspect every file that Squadron creates. The preview leaves the target untouched. The next command initializes its private project state.
+
+```sh
 workspace=$(mktemp -d)
 mkdir "$workspace/app"
 cd "$workspace"
 node "$CLI" init --target app --dry-run
 node "$CLI" init --target app
 cd app
-node "$CLI" doctor
 node "$CLI" discover --incremental
-node "$CLI" capabilities evaluate
-node "$CLI" route explain --illustrate
 node "$CLI" mission plan --mission demo
 node "$CLI" mission run --mission demo
 node "$CLI" mission status --mission demo
 node "$CLI" runbook validate
+```
+
+The [default mission](config/squadron.defaults.yaml) counts eligible files. Once that inventory is complete, a fingerprint check and a short timer can run in parallel. Look for three completed tasks in the mission status.
+
+| Result | What it tells you |
+| --- | --- |
+| `REVIEW_REQUIRED` | Discovery recorded a baseline. Review its coverage before authorizing changes. An empty project can have zero eligible files. |
+| `FINISHED` | The three local observations completed. Use a fresh mission ID for another run. |
+| `approval: BLOCKED` | The journal can be structurally valid while the required independent approval is still missing. |
+
+### First-run setup
+
+A project can use repository defaults without personal setup. For a reusable operator configuration, run `node "$CLI"` in an interactive terminal. Choose **Quick**, **Advanced**, **Import** or **Offline**, review the proposed settings and type `apply` to save. Use `back` to revise or `cancel` to pause. The next invocation opens the workspace console or offers recovery of an unfinished setup. It starts no mission.
+
+For a noninteractive preview, run this from the source checkout.
+
+```sh
+cd "$SQUADRON_ROOT"
+node "$CLI" setup --non-interactive --config examples/setup/offline.yaml --dry-run
+node "$CLI" doctor --json
+```
+
+The [profile guide](docs/deployment-profiles/README.md) covers standalone, offline and CI settings. CI requires explicit configuration and disables listeners. Team, enterprise and distributed modes still need additional identity and isolation controls.
+
+## Workbench
+
+Build the optional Next.js interface **in the source checkout**, then launch it **from the project you initialized**. The commands below use the paths from the quick start.
+
+```sh
+cd "$SQUADRON_ROOT"
+npm --prefix apps/workbench ci --ignore-scripts --no-audit --no-fund
+npm run build:ui
+cd "$workspace/app"
+node "$CLI" ui --local
+```
+
+Open [127.0.0.1:4350](http://127.0.0.1:4350/) and select the running project's `.squadron/workbench.key` in the file picker. On Linux, **Ctrl+H** usually reveals hidden directories. Treat this file as operator access. Keep it on the host and out of Git, screenshots and support requests.
+
+| View | What you can do |
+| --- | --- |
+| [Overview](http://127.0.0.1:4350/#overview) | Inspect mission status, approvals, recent events and checkpoints. Review the scope of an available action before confirming it. |
+| [Pipeline](http://127.0.0.1:4350/#pipeline) and [Agile](http://127.0.0.1:4350/#agile) | Plan work in a Kanban board or list. Assign the same items to sprints and review capacity and estimates. Moving a card does not dispatch an agent. |
+| [Squad Room](http://127.0.0.1:4350/#squad-room) | Select a task station to see its owner, role, session, dependencies and checkpoint. Rotate, zoom or expand to full screen. |
+| [Replay](http://127.0.0.1:4350/#replay) | Inspect recorded events without triggering new work. A stale snapshot needs a refresh before you act. |
+| [Exchange](http://127.0.0.1:4350/#exchange) | Inspect local packages, compatibility and permissions. Discovery alone grants no access. |
+
+Use **Ctrl+K** or **Cmd+K** for search, the globe for English or Brazilian Portuguese, and the theme icon for appearance. **Esc** closes a drawer or leaves full screen. Sign out when finished and stop the foreground service with **Ctrl+C**.
+
+[Workbench guide](docs/workbench/README.md) · [Planning contracts](docs/planning/README.md) · [Interaction and accessibility](docs/workbench/interaction.md) · [Design system](DESIGN.md)
+
+### Watch the 3D room
+
+The [room-watch example](examples/workbench/room-watch.yaml) runs five tasks in one local observer session. Two 15-second waits give you time to see the active station change. Each station represents a **task**. Multiple stations can share an executor.
+
+1. Stop the previous foreground service. In the same terminal, create a second disposable project and copy the graph **before** discovery.
+
+   ```sh
+   cd "$workspace"
+   mkdir room
+   cp "$SQUADRON_ROOT/examples/workbench/room-watch.yaml" room/
+   node "$CLI" init --target room
+   cd room
+   node "$CLI" discover --incremental
+   node "$CLI" mission plan --mission room-watch --file room-watch.yaml
+   printf 'CLI=%s\nProject=%s\n' "$CLI" "$PWD"
+   node "$CLI" ui --local
+   ```
+
+2. Pair with the new project's key and open [Squad Room](http://127.0.0.1:4350/#squad-room). Select **3D** or **Grid list**.
+3. In a second terminal, set `CLI` to the absolute path printed above, change to the printed project directory and run `node "$CLI" mission run --mission room-watch`.
+
+The room polls the local runtime. A moving dial indicates a confirmed active task. Short operations can finish between updates. Reduced motion starts in list view, and the list remains available if WebGL fails. The banner is an illustration. For observed behavior and limits, see the [verification report](docs/workbench/verification.md).
+
+### Local services
+
+| Service | Command from the adopted project | Default address | Access |
+| --- | --- | --- | --- |
+| Workbench | `ui --local` | [4350](http://127.0.0.1:4350/) | Private `.squadron/workbench.key` |
+| Earlier Control Center | `control-center start` | [4320](http://127.0.0.1:4320/) | Separate `.squadron/center.key` |
+| Documentation preview | `docs preview --port 4318` | [4318](http://127.0.0.1:4318/) | Generated public pages only |
+| HTTP observation target | `api serve --mission demo --port 4317` | [4317](http://127.0.0.1:4317/) | Synthetic data on a disposable host only |
+
+Keep these services on loopback. The optional Live Relay has a separate codebase and invitation flow. Its local preview uses disposable summaries, a separate one-time code and owner approval. Remote commands, production sharing and sensitive content are outside the verified scope.
+
+## Adopt an existing project
+
+Start in the authorized parent directory. Review the target's instructions, protected paths, Git status and exclusions. Use `.squadronignore` for additional exclusions. The project directory must already exist.
+
+```sh
+node "$CLI" init --target my-project --dry-run
+```
+
+After reviewing the preview, repeat without `--dry-run` only for a new adoption. Existing projects with Squadron history need the [recovery procedure](#recovery-decisions). Init preserves existing agent instructions. An optional [repository pointer](templates/project/AGENTS.pointer.md) requires owner approval.
+
+```text
+workspace/
+├── my-project/
+│   ├── src/                  Application code
+│   ├── .squadron/            Local database, policies and pairing files
+│   └── runbook/              Project records and event history
+└── my-project-harness-e2e/   Separate TypeScript and Axios observer
+```
+
+Keep the Squadron checkout outside the product. Exclude private project state from version control and review the inventory before feature work. In a monorepo, select the intended product root explicitly. Register additional projects separately and declare cross-project contracts before coordinating work.
+
+[Adoption guide](docs/getting-started/README.md) · [Existing repositories](examples/foundry/brownfield.md) · [Workspace federation](docs/workspaces/README.md) · [Foundry blueprints](docs/foundry.md)
+
+## Execution and recovery
+
+The [Maestro](src/maestro/index.ts) turns a mission graph into execution waves. Tasks can share a wave when their prerequisites are complete, their declared writes do not conflict and the configured budget permits it. Each task has its own state and attempt history. A checkpoint records progress so recovery can skip completed work.
+
+```mermaid
+flowchart TD
+  A[Approved project] --> B[Discovery and source fingerprint]
+  B --> C[Mission plan and dependency checks]
+  C --> D[Maestro execution waves]
+  D --> E[Observations and checkpoints]
+  E --> F[(Local journal)]
+  F --> G[Private YAML runbook]
+  F --> H[Paired Workbench]
+  I[External harness] --> J[Evidence evaluation]
+  J --> F
+  G --> K[Reviewed public pages]
+```
+
+The [master protocol](SQUADRON.md) defines a wider engineering process. The current CLI executes inventory, fingerprint and bounded wait operations. Work that needs a different executor requires a reviewed handoff. The scheduler cannot start an arbitrary shell, log in to your provider or take control of an IDE.
+
+For a real project, capture requirements, acceptance scenarios and decision records before implementation. Use [specification guidance](docs/specifications/README.md), [architecture](docs/architecture/README.md) and [engineering assurance](docs/governance/README.md) to trace work back to evidence. Critical acceptance requires distinct, qualified implementer, reviewer and verifier roles.
+
+## Runbook
+
+[Record map](#record-map) · [Inspection](#inspect-a-mission) · [Recovery](#recovery-decisions) · [Public guide](#build-a-public-guide) · [Record schema](schemas/record.schema.json)
+
+The runbook belongs to the adopted project. Squadron commits events through a single local SQLite writer and produces versioned YAML records for inspection and recovery. The public checkout includes [sample records](examples/sample-runbook/) and [templates](templates/runbook/). Your private history stays on your machine.
+
+### Record map
+
+Paths below are relative to the adopted project. Some directories appear only after the relevant operation runs.
+
+| Local path | What to look for |
+| --- | --- |
+| `runbook/manifest.yaml` · `runbook/index.yaml` | Project identity, protocol, current sequence, journal head and record paths |
+| `runbook/events/` | Ordered event history needed to reconstruct state |
+| `runbook/discovery/` · `runbook/documentation/` | Source inventory, coverage, technology versions and documentation consultations |
+| `runbook/specifications/` · `runbook/architecture/decisions/` | Requirements, scenario references and architecture decisions |
+| `runbook/missions/<id>/` | Mission state, dependency graph, task attempts, sessions, locks and checkpoints |
+| `runbook/skills/` · `runbook/plugins/` | Resolution, trust decisions and execution records |
+| `runbook/governance/` · `runbook/quality/` | Policy decisions, evidence references, findings and review gates |
+| `runbook/publication/` | Explicitly selected pages for the documentation portal |
+| `.squadron/state.sqlite` | Active local journal. Stop writers before taking a filesystem copy. |
+
+Use the CLI to change records. Editing a generated YAML view cannot update the journal. Keep pairing keys, provider credentials, private conversations and raw tool output out of runbook records.
+
+### Inspect a mission
+
+Run these commands from the quick-start project. Replace `demo` with the mission you are investigating.
+
+```sh
+cd "$workspace/app"
+node "$CLI" runbook status
+node "$CLI" runbook index
+node "$CLI" mission status --mission demo
+node "$CLI" checkpoint list --mission demo
+node "$CLI" runbook validate
+node "$CLI" quality status
+```
+
+Compare the mission ID, source revision, last checkpoint and outstanding effects. Check the approval field separately from the process exit code. A report can successfully describe a blocked gate.
+
+### Recovery decisions
+
+| Situation | Next step |
+| --- | --- |
+| A mission stopped mid-task | Wait for the previous writer to release its lease. Inspect the last checkpoint, source drift, locks and external effects. Use `mission resume --mission ID` only when the remaining actions are safe to repeat. |
+| The database is intact but YAML views are missing | Preserve a copy, then run `runbook reconcile` followed by `runbook validate`. Reconciliation writes immediately. |
+| Reviewed event YAML exists but the database is absent | Use `runbook restore --execute` in an isolated copy with intact `runbook/events/`. Validate the reconstructed journal before resuming. |
+| You need to move a mission to another workstation | `handoff export --id transfer` writes `.squadron/transfer.yaml`. `runbook export` is an alias. Transfer privately and use `handoff import` in a fresh copy of the matching source. |
+| You have a managed backup | Verify it against the trusted digest and restore to an empty destination. Follow the [backup procedure](docs/data-governance/README.md). |
+| A prior version needs additional v3 policies or schemas | Back up first. Preview `runbook migrate`, review the changes and apply with `--execute` only when appropriate. |
+
+**Stop if an effect is uncertain.** Preserve conflicting versions and compare them with an independent backup. Handoffs are plaintext and limited to 16,000,000 bytes. Back up source files, external evidence and approved artifacts separately. A portable checkpoint cannot restore a provider's native session.
+
+[Recovery playbook](docs/operations/README.md) · [Retention and backup scope](docs/data-governance/README.md) · [Recovery graph](examples/recovery.yaml) · [Bounded failure example](examples/bounded.yaml)
+
+### Build a public guide
+
+Try the included sample in a disposable project. The build generates a local site. Preview it on loopback and stop with **Ctrl+C**.
+
+```sh
 node "$CLI" docs build --sample
 node "$CLI" docs preview --port 4318
 ```
 
-Open <http://127.0.0.1:4318> and stop preview with Ctrl+C. The default mission counts eligible files, compares a fresh fingerprint with the inventory and runs a short local timer. A FINISHED result covers those actions only. Use a new mission ID for a new plan. On this repository's own fresh checkout with an existing runbook and no local database, review the recorded history and use `node "$CLI" runbook restore --execute` instead of init. See [adoption](docs/getting-started/README.md).
+Open [the sample portal](http://127.0.0.1:4318/). For a project edition, review each `PUBLIC` Page and include it explicitly in a `Publication` record. Review the rendered output before sharing. See the [publication guide](docs/operations/portal.md) and [sample allowlist](examples/sample-runbook/guide.yaml).
 
-## Control Center and governed workflows
+## Releases
 
-**Keep your IDE. Keep your AI. Upgrade your engineering.** Open the local Control Center from an adopted workspace. Use the path saved in the quick start.
+[GitHub Releases](https://github.com/Vector-Plane/vp-squadron/releases) · [Changelog](CHANGELOG.md) · [Release policy](release/policy.json) · [Packaging guide](docs/release-engineering/README.md) · [Validation workflow](.github/workflows/release-validation.yml)
 
-```sh
-node "$CLI" host discover --dry-run
-node "$CLI" skills validate
-node "$CLI" plugins list
-node "$CLI" mission simulate --dry-run
-node "$CLI" control-center start --port 4320
-```
+**3.0.0 is the current source version. No public release has been published.** Use the [source build](#build-the-cli) today. The npm package is private. The manual GitHub workflow validates source and development candidates. Signing and publication require separate approval.
 
-Visit [the loopback console](http://127.0.0.1:4320/), select the current product's private `.squadron/center.key` in the pairing dialog and stop the service with Ctrl+C. The key stays outside the runbook. Run one foreground service per trusted project on Linux. A detected installation still needs separate identity, authorization and health evidence.
-
-| Guide | Available here | Boundary |
+| Distribution | Current status | Requirements and limits |
 | --- | --- | --- |
-| [Skill Engine and Git](docs/skill-engine/README.md) | 41 packages, locks, quarantine, inventory, commit preparation and validation | Six pinned mechanics. Other procedures need review. No CLI commit authorization |
-| [Engineering assurance](docs/governance/README.md) | Structured intent, impact graph, policy, budgets, local provenance and release proposals | No automatic approvals or deployment |
-| [Plugin Engine and SDK](docs/plugin-engine/README.md) | Local package discovery, scoped declarative operators and journal recovery | Reviewed distribution pins only. No user JavaScript, marketplace or live code replacement |
-| [Interoperability](docs/interoperability/README.md) | Thirteen console views, guarded local actions, file handoff, read-only MCP stdio tools | No native IDE session takeover, ACP, managed model calls or cross-provider transfer |
-| [Conformance report](docs/governance/delivery.md) | Scoped observations, independent review, regressions and remaining gates | Release and critical acceptance remain blocked |
+| Source checkout | Available | Node 24.14–24.x, npm 11 and the checked-in lockfiles |
+| Linux x64 | Unsigned development candidates | npm archive, portable `.tar.gz` and Debian `.deb`. External Node runtime required. Extraction and CLI checks cover a subset of the installation lifecycle. |
+| Windows x64, macOS ARM64 and x64, Linux ARM64 | No qualified packages | Native build, installation, recovery and applicable signing checks remain open. |
+| GitHub Releases and optional R2 mirror | Publication blocked | GitHub is the intended canonical source. The [mirror](docs/release-engineering/mirror.md) is disabled. |
 
-On a previously adopted workspace, inspect and back up the private state. Preview `runbook migrate`, apply `runbook migrate --execute` and validate. Migrate after restoring a reviewed portable record when SQLite is absent. Never run init over an existing runbook. Finish pending older missions under their original reviewed runtime or reconcile and make a new plan. Old checkpoints without locks cannot acquire a new identity silently.
+### Build and verify a candidate
 
-## Project boundaries
-
-```text
-workspace/
-├── app/
-│   ├── AGENTS.md                preserved
-│   ├── .squadron/               pinned protocol, private local state, preview
-│   ├── runbook/                 product-owned YAML and schemas
-│   └── src/                     application
-└── app-harness-e2e/             separate TypeScript/Axios project
-```
-
-Enter the approved workspace first. Target paths must be existing directories within it. Review an existing product's instructions, ignore files and package boundaries. Init records a static baseline before writing and never merges AGENTS.md. Add the [pointer](templates/project/AGENTS.pointer.md) only with owner authorization. The [portable skill](skills/squadron/SKILL.md) is optional. Copying it does not install model access.
-
-Greenfield work starts with a constitution, domain, acceptance criteria and target architecture. Brownfield recognition records source hashes, revision, eligible and excluded files, inferred TypeScript/JavaScript structure, dependencies, signal candidates and gaps. Static recognition is repository indexing. No model training occurs. Incremental mode reuses unchanged analysis and reports reverse dependents. Inspect `runbook/discovery/inventory.yaml` and confirm baselines, tenancy, risks, unsupported languages and inferred edges independently before feature edits. The CLI never runs a target's arbitrary scripts or marks review accepted automatically.
-
-## Project Foundry and Documentation Intelligence
-
-The 1.0.0 companion adds a [scaffold planner](docs/foundry.md), [technology inventory](docs/stack.md), [official source resolver](docs/resolver.md) and [delivery report](docs/extension-delivery.md). New projects can start with a CLI, a combined browser client and backend, or a Flutter web shell. Use the reviewed exact toolchain in the blueprint. Existing applications keep their code and conventions. Recognition or reference plans alone never authorize changes.
-
-From the checkout, create a new disposable project using a reviewed intent. The CLI resolves input files inside the target.
+Use a trusted, clean Linux x64 build directory as a non-root user. Install GNU tar, gzip and `dpkg-deb`. Start with the compiled CLI. The following commands **only print a plan**. Choose the one that matches the checkout.
 
 ```sh
-CLI="$PWD/dist/cli/index.js"
-app=$(mktemp -d)
-cp examples/foundry/web-api.yaml "$app/foundry.yaml"
-cd "$app"
-"$CLI" init --target .
-"$CLI" foundry plan --file foundry.yaml
-"$CLI" foundry scaffold
-# Inspect every path and toolchain finding first
-"$CLI" foundry scaffold --execute
-"$CLI" foundry reconcile
+cd "$SQUADRON_ROOT"
+# Core only, with no apps/workbench/out directory
+node release/build.ts --candidate local-core
+
+# With the previously built Workbench
+node release/build.ts --candidate local-ui --workbench
 ```
 
-In an existing adopted project, start with [brownfield inspection](examples/foundry/brownfield.md). On an older v3 installation back up the journal first. Run `stack resolve` for the additive schema and policy installation. The reviewed runtime ships the catalogs. The product owns the documentation locks, private provenance and consultation history.
+After reviewing the plan, repeat the chosen command with `--execute`. Use the same unused candidate ID you reviewed. Inspect `release/output/<id>/` for the archives, `candidate.json`, `SHA256SUMS`, third-party notices and CycloneDX inventory. For the UI example, set `reviewed_digest` to the independently reviewed SHA-256 of **the checksum file itself**.
 
-Every Maestro assignment receives a compact offline consultation record. Scope important work with `component`, `technology`, `topic` and an optional `version` in the DAG. An explicit technology needs verified source coverage. A source match still requires checking the requested symbol and testing the intended behavior. External host tasks must follow the agent pointer and use the same CLI. No automatic network access, model invocation or third-party documentation service is required.
+```sh
+node release/verify.ts --candidate local-ui --sha256 "$reviewed_digest"
+```
+
+Matching bytes establish integrity against the supplied digest. Publisher identity, provenance, license review, native compatibility, revocation checks and qualified acceptance are separate gates. See [Linux observations](docs/release-engineering/evidence.md) and the [distribution report](docs/distribution.md).
+
+### Upgrade and rollback
+
+The [private installer](docs/install-update-uninstall/README.md) accepts the reviewed npm `.tgz` archive. Its verification command expects the digest of **that archive**. Preview installation, update, rollback or removal before confirming any operation. Stop active work, back up project state and keep a compatible previous build. Switching the launcher cannot undo a data migration or an external effect.
+
+## Extensions and hosts
+
+| Component | What you can use today | Boundary |
+| --- | --- | --- |
+| [Skill Engine](docs/skill-engine/README.md) | Discover manifests, check policies, lock exact versions and inspect the [skill template](templates/skill/impact-notes/). | Six bounded mechanics are enabled in the bundled catalog. Imported instructions require review. |
+| [Plugin SDK](docs/plugin-engine/README.md) | Trace the [inventory plugin](plugins/official/inventory/plugin.yaml) from manifest to a reviewed read operation. | Installation and activation are separate. Core code supplies the allowed operations. |
+| [Exchange](docs/exchange/README.md) | Search the offline catalog, inspect permission requests, preview a plan and audit local selections. | No public marketplace connection, automatic publishing or background upgrade. |
+| [Host adapters](docs/adapters/README.md) | Inspect detected tools, capability evidence and [portable handoffs](docs/interoperability/README.md). | Installation, authentication, authorization and health are separate observations. Native cross-provider resume remains unverified. |
+| [Specialist profiles](config/profiles/specialists.yaml) | Explain routing by role, grade, capability, effort and evidence. | A registered profile describes a role. Qualification requires evaluated evidence. |
+
+### Foundry and documentation
+
+Use [Foundry](docs/foundry.md) to plan a new project from a reviewed blueprint. Try the [web API example](examples/foundry/web-api.yaml) in its own disposable directory.
+
+```sh
+app=$(mktemp -d)
+cp "$SQUADRON_ROOT/examples/foundry/web-api.yaml" "$app/foundry.yaml"
+cd "$app"
+node "$CLI" init --target .
+node "$CLI" foundry plan --file foundry.yaml
+node "$CLI" foundry scaffold
+```
+
+Inspect every proposed path and toolchain requirement. Only after approval, use `foundry scaffold --execute` and then `foundry reconcile`. For an existing application, start with the [technology inventory](docs/stack.md). The [documentation resolver](docs/resolver.md) uses component, technology, version and topic to select local references. Check each symbol against the installed version. Online refresh requires explicit permission.
 
 ## CLI reference
 
-The package bin is `squadron`. From source use `node "$CLI"` followed by the command. Commands output JSON by default. Exit 1 indicates invocation or validation failure. Exit 2 indicates a blocked or inconclusive operational outcome. Inspection reports may successfully describe a blocked release. Run `--help` for options. Adopt before using journal commands.
+Prefix the commands below with `node "$CLI"` or your installed `squadron` command. Run `--help` for the full command list. Start in the adopted project unless a guide specifies another location. Many operations record observations. Use `--dry-run` where documented for a read-only preview.
 
-| Commands | Behavior |
+| Task | Commands |
 | --- | --- |
-| `init --target PATH [--dry-run]`, `doctor` | Inspect and pin in a new target, report actual tools |
-| `discover [--incremental]`, `knowledge query --scope project` | Refresh facts and retrieve current scoped records |
-| `blueprint list`, `blueprint inspect --id node-web`, `blueprint validate` | Inspect pinned templates and constraints |
-| `foundry discover`, `foundry plan --file foundry.yaml`, `foundry scaffold`, `foundry reconcile` | Record an intent and compare managed files. Integration requires `--execute` |
-| `stack inspect`, `stack resolve`, `stack drift` | Review scopes, evidence and compatibility. Use `--dry-run` for inspection without recording changes |
-| `docs discover`, `docs resolve`, `docs refresh`, `docs status` | Local by default. Online resolve and refresh require explicit `--online --technology NAME` and policy permission |
-| `docs query --component . --technology typescript --topic createSourceFile`, `docs export --task review --execute` | Scope either command with the same filters. Export writes a private YAML pack |
-| `docs project --file examples/foundry/public.yaml` | Review the aggregate snapshot. Add `--execute` to record public copies, then use docs build |
-| `agents list`, `capabilities evaluate`, `route explain --role discovery --illustrate` | Inspect profiles, run a synthetic static-analysis trial, explain eligibility |
-| `spec validate [--strict]`, `adr list` | Inspect references and gaps, require evidence and authority in strict mode |
-| `mission plan [--file graph.yaml]`, `mission run`, `mission status`, `mission pause`, `mission resume` | Use `--mission ID` on each command, default demo |
-| `checkpoint list --mission ID`, `handoff export --id transfer` | Inspect recovery state, export private YAML under .squadron |
-| `handoff import --target PATH --file app/.squadron/transfer.yaml --execute` | Import into an unadopted destination in the same authorized workspace |
-| `runbook validate`, `runbook status`, `runbook index`, `runbook reconcile` | Check journal and projections, inspect or repair missing views |
-| `runbook append --file proposal.yaml --execute`, `runbook export --id archive`, `runbook restore --execute` | Version curated records, export and reconstruct |
-| `api serve --port 4317`, `harness init --execute`, `harness catalog` | Local server and sibling scaffolding. Run traffic from that sibling |
-| `verify --run-id NAME`, `evidence list`, `quality status` | Evaluate recorded behavior and inspect independent gate requirements |
-| `report technical`, `report executive` | Machine-readable progress, gaps and gate summaries |
-| `docs build [--sample]`, `docs preview --port 4318` | Generate and preview only curated public pages |
+| Check local readiness | `doctor --json`, `config validate`, `profiles list`, `workspace list` |
+| Inspect a project | `discover --incremental`, `stack inspect --dry-run`, `knowledge query --scope project`, `docs status` |
+| Explain a decision | `agents list`, `route explain --role discovery --illustrate`, `spec validate --strict`, `adr list` |
+| Plan a graph | `mission simulate --file graph.yaml --dry-run`, `mission plan --mission ID --file graph.yaml` |
+| Track execution | `mission status --mission ID`, `checkpoint list --mission ID`, `events replay --after 0` |
+| Inspect hosts | `host list`, `runtime health`, `harness list`, `session list` |
+| Check extensions | `skills validate`, `plugins list`, `exchange search inventory`, `exchange doctor` |
+| Review Git changes | `git status --dry-run`, `git validate-message --file message.txt --dry-run`, `git commit-message --dry-run` |
+| Review outcomes | `evidence list`, `quality status`, `report technical`, `report executive`, `release readiness` |
 
-## Specialists and specification-driven delivery
-
-The [35 profiles](config/profiles/specialists.yaml) are role instructions. Grade thresholds are internal competency requirements. G0 covers inventory, G1 bounded implementation, G2 cross-module delivery and independent review, G3 critical architecture and security, G4 governance. Only the local inventory analyzer has a bundled G0 calibration. Distinct Applier, Reviewer and Verifier instances need relevant evidence for critical acceptance.
-
-The agent capability harness measures a versioned synthetic inventory task. The router filters by tools, permissions, local residency, role, domain, budget, exclusions, evidence age and sample count. It records weights, uncertainty, alternatives and reasons. Run `route explain --critical` to see an honest block. The two [illustrations](examples/sample-config/illustrations.yaml) cannot execute. Detection of a CLI file gives no credential or provider permission. There is no default model family or cross-provider execution. See [adapter scope](docs/adapters/README.md).
-
-Follow the [SPEC lifecycle](docs/specifications/README.md) from constitution through requirements, ADRs, task IDs, scenarios, evidence and review. Preserve earlier decisions and record changes separately. The [versioned schema](schemas/record.schema.json) covers the runbook envelope and kind-specific fields. Approval is deliberately blocked when trusted qualifications are missing.
-
-## Execution and recovery
-
-```mermaid
-flowchart LR
-  Host --> CLI --> Maestro
-  Maestro --> DAG --> Waves
-  Waves --> Observe --> Evaluate
-  Evaluate -->|bounded transient retry| Observe
-  Evaluate -->|exit gate| Checkpoint
-  Checkpoint --> SQLite --> YAML
-  YAML --> Portal
-  Observer[Sibling Axios] --> Loopback
-  Observer --> Oracle --> SQLite
-```
-
-A DAG orders tasks and serializes overlapping resource names. Up to six disjoint tasks share a wave. The critical path counts tasks with equal weight. A bounded control loop inside each task implements the retry cycle. The FSM records assignments, attempts, mechanical checks and completion. Only read-only inventory, digest, wait and a blocked manual transfer action are implemented. No arbitrary shell execution, model sessions, worktrees or automatic production retries. See [defaults](config/squadron.defaults.yaml), [recovery graph](examples/recovery.yaml) and [bounded failure](examples/bounded.yaml).
-
-A single-machine SQLite writer journals events and fences expired leases. The private `runbook/` directory stays with its owner. A fresh checkout includes [sample records](examples/sample-runbook/) and [templates](templates/runbook/). References to `runbook/` in delivery reports describe local records. Compare the local `runbook/index.yaml` and latest checkpoint against trusted backups. Pause requests take effect at a cooperative boundary. Resume checks source drift and skips completed tasks. Stop for uncertain external effects. See [backup, replay and troubleshooting](docs/operations/README.md) and [architecture](docs/architecture/README.md).
+The [Git guard](docs/skill-engine/README.md#git-guard) checks a proposed message against repository policy and the authorized staged changes. Review the diff and final message yourself. The standalone CLI cannot stage, commit or push on your behalf.
 
 ## External evidence
 
-Use the [HTTP guide](docs/operations/http.md) for the disposable application built into the loopback server. The sibling has its own lockfile and CLI for catalog, plan, run, reproduce, observe, cleanup and report. All business traffic uses Axios. The observer records synthetic sessions, boundaries, duplicate submissions, isolation, follow-up reads, revocation, latency and transport errors. The separate http-v1 evaluator checks versioned conditions and integrity. It cannot establish the identity of the serving binary.
+Use the [HTTP walkthrough](docs/operations/http.md) to run a real request campaign against a disposable loopback target.
 
-The bounded outage drill stops only an operator-owned disposable listener and verifies recovery. No infrastructure injector is enabled. Missing observations cannot pass. HTTP coverage does not establish visual behavior, production authorization, general resilience or exhaustive correctness. Never create new product-local test files or use application internals to fabricate outcomes.
+1. Plan a mission, start the observation server and check the listening address. Use synthetic data on a trusted single-user machine.
+2. Preview `harness init`. After reviewing the sibling destination, use `harness init --execute`. Build the [TypeScript observer](templates/harness-e2e/README.md) in that separate directory.
+3. Plan and execute the Axios campaign with a unique run ID. Keep the raw observation files and manifest together in the sibling.
+4. From the adopted project, run `verify --run-id ID` and inspect `evidence list`. Retain the build revision, environment and any discrepancies. Stop the listener when finished.
 
-## Documentation and safety
+The evaluator checks recorded outcomes against versioned criteria. HTTP observations alone cannot establish browser interaction, accessibility or the identity of the serving binary. Use separate browser and native installer evidence for those claims.
 
-[Build a guide](docs/operations/portal.md) from validated PUBLIC Page copies on an explicit Publication list. Review summaries and the resulting HTML. The static site is derived and local. No automatic deploy, publish, push, commit, credential use, repository upload or telemetry. Keep sensitive material out of all records and treat handoffs as restricted. Review [security boundaries](docs/security/README.md) before adoption.
+[Core results](docs/delivery.md) · [Foundry results](docs/extension-delivery.md) · [Governance results](docs/governance/delivery.md) · [Workbench results](docs/workbench/delivery.md) · [Remaining work](docs/roadmap/README.md)
 
-## Project status
+## Troubleshooting
 
-See [measured delivery results](docs/delivery.md), [remaining work](docs/roadmap/README.md), [references](docs/references.md), [contributing](CONTRIBUTING.md), [security reporting](SECURITY.md) and [changelog](CHANGELOG.md).
+| Symptom | What to check |
+| --- | --- |
+| The CLI cannot find its entry point | Run the build from the checkout. In a new terminal, set `CLI` to the absolute path of `dist/cli/index.js`. |
+| The Workbench reports missing assets | Install the dependencies in `apps/workbench` and run `npm run build:ui` from the checkout. Restart the service in the adopted project. |
+| The browser requests `center.key` | Check the port. The earlier Center on 4320 and the Workbench on 4350 have separate keys. Select the running project's matching file. |
+| The 3D room appears idle | Check the active mission and task status. Try the [timed example](#watch-the-3d-room) to observe a longer operation. |
+| A mission reports drift or a busy writer | Inspect the current revision, open work and last checkpoint. Reconcile changes with the owner before resuming. Preserve locks and history. |
+| A validation command succeeds but approval is blocked | Read the reported gate and missing evidence. A successful inspection cannot grant an independent grade. |
 
-Sergio D. Storino Junior · [Vectorplane](https://vectorplane.ai). The [source-available Community License](LICENSE.md) permits study, forks, modification, free redistribution with attribution and internal use by companies. Selling or reselling Squadron and offering paid access require separate permission. Software you build with Squadron remains yours. See [governance](GOVERNANCE.md) and the [code of conduct](CODE_OF_CONDUCT.md). The npm package remains private.
+## Security and privacy
+
+Keep local services on loopback. Treat pairing files, journals, handoffs, backups and evidence as private. Review every publication allowlist and inspect the rendered pages before distributing them. Local operation requires no project upload or paid account.
+
+Read the [security model](docs/security/README.md) before connecting a host or enabling an extension. Follow the [private reporting procedure](SECURITY.md) for vulnerabilities. Keep credentials, private source and confidential reports out of issues and pull requests.
+
+## Contributing
+
+Start with the [contributor guide](CONTRIBUTING.md), [governance](GOVERNANCE.md) and [code of conduct](CODE_OF_CONDUCT.md). Check [repository instructions](AGENTS.md) and the [roadmap](docs/roadmap/README.md) before proposing an interface or migration. Include the expected behavior, affected components, compatibility risks and a reproducible observation.
+
+Run type checking, lint and the build before submitting. Keep new behavioral scenarios in the separate harness and evaluate observations outside the application. Preserve required attribution and signoff. Use Conventional Commits without automatic coauthors or model credit.
+
+## License and trademarks
+
+The [VectorPlane Squadron Community License 1.0](LICENSE.md) permits study, modification, forks, free redistribution under the same terms and internal business use. You can sell products you build with Squadron. Selling Squadron itself or offering paid access to a modified or original version requires separate permission.
+
+The cover illustration depicts the task room and planning board. VectorPlane reserves its trademark rights. Keep the license and attribution notices with redistributed copies.
+
+Copyright © 2026 Sergio D. Storino Junior · [VectorPlane](https://vectorplane.ai) · [Project contacts](GOVERNANCE.md)
