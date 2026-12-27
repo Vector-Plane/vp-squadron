@@ -112,6 +112,7 @@ footer span {
 .heroIn {
   position: relative;
   padding: clamp(64px, 7.7vw, 120px) 0;
+  min-height: min(45vw, 620px);
 }
 .lead {
   position: relative;
@@ -170,13 +171,16 @@ p {
   background: var(--accent-text);
   text-decoration: none;
 }
-.art {
+.demo-room {
   position: absolute;
   right: -6%;
   top: 50%;
   transform: translateY(-50%);
-  overflow: hidden;
   width: 59%;
+}
+.art {
+  position: relative;
+  overflow: hidden;
   aspect-ratio: 1.55;
   mask-image: linear-gradient(
     to right,
@@ -384,7 +388,7 @@ footer a:last-child {
   .lead {
     width: 53%;
   }
-  .art {
+  .demo-room {
     width: 54%;
   }
   .actions {
@@ -399,7 +403,7 @@ footer a:last-child {
   .lead {
     width: 100%;
   }
-  .art {
+  .demo-room {
     position: relative;
     top: auto;
     right: 0;
@@ -479,5 +483,96 @@ footer a:last-child {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0 12px;
+  }
+}
+#workflow summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  padding: 10px 0;
+  font-weight: 600;
+  font-size: 15px;
+}
+#workflow summary:focus-visible {
+  outline: 3px solid var(--purple);
+}
+[data-transcript] li {
+  display: block;
+  padding: 10px 0;
+  font-size: 15px;
+  border: 0;
+}
+[data-transcript] b {
+  margin-right: 5px;
+}
+#pipelines [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+#pipelines button {
+  font-size: 15px;
+  padding: 0 10px;
+  min-height: 48px;
+  border-bottom: 2px solid transparent;
+}
+#pipelines [aria-pressed="true"] {
+  color: var(--accent-text);
+  border-color: currentColor;
+}
+#pipeline-detail h3 {
+  margin: 30px 0 12px;
+  font-size: clamp(22px, 2.2vw, 30px);
+}
+.pathway,
+.pathway div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pathway {
+  margin-top: 26px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pathway span {
+  padding: 9px 15px;
+  background: var(--sidebar);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+.pathway > span {
+  color: var(--accent-text);
+}
+.pathway i {
+  font-size: 22px;
+  font-style: normal;
+  color: var(--secondary);
+}
+.pathway .parallel {
+  display: grid;
+  text-align: center;
+  gap: 6px;
+}
+@media (max-width: 560px) {
+  .pathway,
+  .pathway div {
+    gap: 5px;
+  }
+  .pathway span {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  .pathway:not(:has(.parallel)),
+  .pathway div:not(.parallel) {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+  .pathway:not(:has(.parallel)) i {
+    transform: rotate(90deg);
+    align-self: center;
+    line-height: 1;
   }
 }

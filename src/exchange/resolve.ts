@@ -12,7 +12,7 @@ export function select(c: Catalog, query: string, exact = false) {
     key &&
       extra === undefined &&
       (!exact || !!version) &&
-      (!version || semver.valid(version) === version),
+      (version === undefined || semver.valid(version) === version),
     "Expected kind:id or kind:id@exact-version",
   );
   const matches = c.rows.filter(

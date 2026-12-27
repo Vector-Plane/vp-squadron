@@ -27,6 +27,7 @@ import {
   members,
 } from "./shared.ts";
 import { inventory } from "./inventory.ts";
+import { checkContents, stageInputs } from "./content.ts";
 
 // Stable epoch for development artifacts. This value is not a source date.
 const epoch = "946684800";
@@ -56,9 +57,9 @@ function assemble(
   stage: string,
   web: boolean,
 ) {
-  const call = (exe: string, argv: string[], optional = false) => {
+  const call = (exe: string, argv: string[], optional = false, cwd = root) => {
     const result = spawnSync(exe, argv, {
-      cwd: root,
+      cwd,
       timeout: 90000,
       maxBuffer: 4 * 1024 * 1024,
       encoding: "utf8",
@@ -91,22 +92,29 @@ function assemble(
   );
   const npmVersion = call(npm, ["--version"]);
   check(npmVersion.startsWith("11."), "Select reviewed npm 11");
-  call(npm, [
-    "pack",
-    "--offline",
-    "--ignore-scripts",
-    "--json",
-    "--pack-destination",
-    stage,
-    "--cache",
-    join(scratch, "cache"),
-  ]);
+  const input = stageInputs(root, scratch, web);
+  call(
+    npm,
+    [
+      "pack",
+      "--offline",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      stage,
+      "--cache",
+      join(scratch, "cache"),
+    ],
+    false,
+    input,
+  );
   const packed = join(stage, names.npm);
   const { files, release } = archive(
     stage,
     names.npm,
     digest(readFileSync(packed)),
   );
+  checkContents(files);
   const hasWeb = files.has("apps/workbench/out/index.html");
   check(
     hasWeb === web && (!web || files.has("apps/workbench/NOTICES.md")),

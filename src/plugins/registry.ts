@@ -188,19 +188,25 @@ export function scan(db: Journal) {
           )
         )
           p.issues.push("REVOKED");
-        const prior = packages.get(key(p));
-        if (prior) {
-          if (prior.digest !== p.digest) {
-            prior.issues.push("Same version has conflicting digests");
-            continue;
-          }
-          if (prior.origin !== p.origin) {
-            prior.issues.push("Conflicting origin");
-            continue;
-          }
-          if (prior.installed) continue;
+        const identity = key(p);
+        const prior = packages.get(identity);
+        if (!prior) {
+          packages.set(identity, p);
+          continue;
         }
-        packages.set(key(p), p);
+        // Conflicts belong to the identity for the entire scan. A later copy
+        // may supply the installed path but cannot clear an earlier finding.
+        const issues = new Set([...prior.issues, ...p.issues]);
+        const sameDigest = prior.digest === p.digest;
+        const sameOrigin = prior.origin === p.origin;
+        if (!sameDigest) issues.add("Same version has conflicting digests");
+        if (!sameOrigin) issues.add("Conflicting origin");
+        const selected =
+          sameDigest && sameOrigin && p.installed && !prior.installed
+            ? p
+            : prior;
+        selected.issues = [...issues];
+        packages.set(identity, selected);
       } catch {
         rejected.push({
           origin,
@@ -393,7 +399,8 @@ export function listing(db: Journal, c: Catalog) {
         status = "ACTIVE";
       else if (binding) issues.push("Stale lock");
     } catch (e) {
-      issues.push(e instanceof Error ? e.message : "Resolution failed");
+      if (!p.issues.length)
+        issues.push(e instanceof Error ? e.message : "Resolution failed");
     }
     if (issues.length)
       status = issues.includes("REVOKED") ? "REVOKED" : "BLOCKED";

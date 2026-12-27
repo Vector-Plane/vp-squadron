@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { conversation, Guide, Screens } from "./scene";
 import "./hero.css";
 
-function Illustration() {
+function Illustration({ speaker }: { speaker: string }) {
   return (
     <svg
       className="motion-layer"
@@ -36,27 +37,7 @@ function Illustration() {
           />
         </g>
       </g>
-      {[
-        [1223, 137, 1],
-        [1499, 394, 0.87],
-        [1928, 208, 0.9],
-      ].map(([x, y, s], i) => (
-        <g key={x} transform={`translate(${x} ${y}) scale(${s}) skewY(16)`}>
-          {[51, 79, 38, 64, 34].map((width, j) => (
-            <rect
-              className="code"
-              key={j}
-              x={(j % 2) * 8}
-              y={j * 12}
-              height="3"
-              rx="1"
-              width={width}
-              fill={j === 2 ? "#fbab6e" : "#75edff"}
-              style={{ animationDelay: j * 0.18 - i * 1.25 + "s" }}
-            />
-          ))}
-        </g>
-      ))}
+      <Screens />
       {[
         [1435, 284, 154, 39],
         [1589, 323, 170, 42],
@@ -92,6 +73,7 @@ function Illustration() {
           />
         </g>
       ))}
+      <Guide speaker={speaker} />
     </svg>
   );
 }
@@ -100,15 +82,17 @@ export function Hero({ pt, src }: { pt: boolean; src: string }) {
   const art = useRef<HTMLDivElement>(null);
   const [paused, setPaused] = useState(false);
   const [visible, show] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = art.current;
     if (!element) return;
-    let intersecting = false;
+    const rect = element.getBoundingClientRect();
+    let intersecting = rect.bottom > 0 && rect.top < window.innerHeight;
     const update = () => show(intersecting && !document.hidden);
     const observer = new IntersectionObserver(([entry]) => {
       intersecting = entry.isIntersecting;
       update();
     });
+    update();
     observer.observe(element);
     document.addEventListener("visibilitychange", update);
     return () => {
@@ -116,6 +100,33 @@ export function Hero({ pt, src }: { pt: boolean; src: string }) {
       document.removeEventListener("visibilitychange", update);
     };
   }, []);
+  const [turn, setTurn] = useState(0);
+  const speaker = conversation[turn];
+  const [role, line] = pt ? speaker.pt : speaker.en;
+  useEffect(() => {
+    if (!visible || paused) return;
+    const guide = art.current?.querySelector("[data-guide]");
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let timer: number;
+    const sync = () => {
+      window.clearTimeout(timer);
+      if (motion.matches) return;
+      const clock = guide?.getAnimations()[0];
+      if (!clock) return;
+      const period =
+        Number(clock.effect?.getTiming().duration) / conversation.length;
+      const t = Number(clock.currentTime);
+      if (!Number.isFinite(period) || period <= 0) return;
+      setTurn(Math.floor(t / period) % conversation.length);
+      timer = window.setTimeout(sync, period - (t % period) + 40);
+    };
+    sync();
+    motion.addEventListener("change", sync);
+    return () => {
+      window.clearTimeout(timer);
+      motion.removeEventListener("change", sync);
+    };
+  }, [visible, paused]);
   const label = paused
     ? pt
       ? "Retomar animação"
@@ -124,26 +135,38 @@ export function Hero({ pt, src }: { pt: boolean; src: string }) {
       ? "Pausar animação"
       : "Pause animation";
   return (
-    <div className="art" ref={art} data-playing={visible && !paused}>
-      <img src={src} alt="" fetchPriority="high" />
-      <Illustration />
-      <button
-        type="button"
-        id="hero-motion"
-        aria-label={label}
-        title={label}
-        onClick={() => setPaused(!paused)}
-      >
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 18 18"
-          fill="currentColor"
-          aria-hidden="true"
+    <div className="demo-room">
+      <div className="art" ref={art} data-playing={visible && !paused}>
+        <img src={src} alt="" fetchPriority="high" />
+        <Illustration speaker={speaker.id} />
+        <button
+          type="button"
+          id="hero-motion"
+          aria-label={label}
+          title={label}
+          onClick={() => setPaused(!paused)}
         >
-          <path d={paused ? "M5 3L15 9 5 15Z" : "M4 3h3v12H4zM11 3h3v12h-3z"} />
-        </svg>
-      </button>
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 18 18"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              d={paused ? "M5 3L15 9 5 15Z" : "M4 3h3v12H4zM11 3h3v12h-3z"}
+            />
+          </svg>
+        </button>
+      </div>
+      <div className="script-line">
+        <span data-demo-label="">
+          {pt ? "Missão de exemplo" : "Example mission"}
+        </span>
+        <p id="demo-dialogue" data-speaker={speaker.id} aria-hidden="true">
+          <strong>{role}</strong> {line}
+        </p>
+      </div>
     </div>
   );
 }

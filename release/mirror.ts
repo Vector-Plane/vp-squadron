@@ -4,7 +4,7 @@ import { parseArgs, isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { check, digest, safe } from "../dist/policies/files.js";
 import { readBounded } from "../dist/distribution/archive.js";
-import { base, command, names, verify, where } from "./shared.ts";
+import { base, command, inspectCandidate, names, where } from "./shared.ts";
 
 const limit = 16384;
 const allowed = [
@@ -117,7 +117,7 @@ command(() => {
   );
   const input = stdin();
   const remote = inventory(parse(input), anchor);
-  const meta = verify(folder, anchor);
+  const { meta } = inspectCandidate(folder, anchor);
   const checksums = readBounded(safe(folder, "SHA256SUMS"), 4096);
   check(digest(checksums) === anchor, "Checksum list changed");
   const entries = new Set(checksums.toString().split("\n"));

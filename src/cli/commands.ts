@@ -30,7 +30,15 @@ import * as fs from "node:fs";
 import { dirname, basename } from "node:path";
 import { parseArgs } from "node:util";
 import { createServer } from "node:http";
-import { check, id, pkg, safe, target, digest } from "../policies/files.js";
+import {
+  check,
+  id,
+  pkg,
+  safe,
+  target,
+  digest,
+  outsideProjects,
+} from "../policies/files.js";
 import { load, valid } from "../domain/record.js";
 import { agents, evaluate, route } from "../agents/index.js";
 import { Journal, files } from "../storage/journal.js";
@@ -78,6 +86,9 @@ export async function main() {
   const options: Record<string, { type: "boolean" | "string" }> = {};
   for (const k of [
     "help",
+    "preview",
+    "optimize",
+    "consensus",
     "quick",
     "local",
     "live",
@@ -100,6 +111,7 @@ export async function main() {
     options[k] = { type: "boolean" };
   for (const k of [
     "workspace",
+    "agent",
     "origin",
     "kind",
     "channel",
@@ -138,11 +150,119 @@ export async function main() {
     "run-id",
   ])
     options[k] = { type: "string" };
-  const { values: v, positionals } = parseArgs({
-    allowPositionals: true,
-    options,
-  });
-  const raw = positionals.join(" ");
+  const argv = process.argv.slice(2);
+  function rejectArguments(reason: string) {
+    // A failed parse can contain arbitrary private input. Never surface the
+    // parser's message or write a CLI refusal into an MCP response stream.
+    if (argv.includes("mcp") && argv.includes("serve"))
+      throw Error("MCP startup refused. Check arguments and project scope.");
+    return { status: "BLOCKED", reason };
+  }
+  const parse = () =>
+    parseArgs({ args: argv, allowPositionals: true, options, tokens: true });
+  let parsed: ReturnType<typeof parse>;
+  try {
+    parsed = parse();
+  } catch {
+    return rejectArguments(
+      "Invalid arguments. Use --help or -- before a question beginning with a dash.",
+    );
+  }
+  const { values: v, positionals, tokens } = parsed;
+  const asking = positionals[0] === "ask";
+  if (
+    !asking &&
+    ["preview", "optimize", "consensus", "agent"].some((key) =>
+      Object.hasOwn(v, key),
+    )
+  )
+    return rejectArguments("ASK flags require the ask command.");
+  const raw = asking ? "ask" : positionals.join(" ");
+  const duplicateOption =
+    tokens.filter((t) => t.kind === "option").length !== Object.keys(v).length;
+  if (raw === "setup" || raw.startsWith("config ") || !raw) {
+    const allowed = new Set(["non-interactive", "json", "dry-run", "plan"]);
+    if (!raw) allowed.add("target");
+    if (["setup", "config apply", "config restore"].includes(raw))
+      allowed.add("execute");
+    if (
+      ["setup", "config apply", "config plan", "config validate"].includes(raw)
+    )
+      allowed.add("config");
+    if (["setup", "config apply", "config plan"].includes(raw))
+      allowed.add("quick");
+    if (
+      duplicateOption ||
+      Object.keys(v).some((key) => !allowed.has(key)) ||
+      (v.config !== undefined && (!String(v.config).trim() || v.quick)) ||
+      (v.target !== undefined && !String(v.target).trim())
+    )
+      return rejectArguments(
+        "Use each documented setup or config option once. Choose a profile in the wizard or a reviewed --config file.",
+      );
+  }
+  // Reserve reader namespaces before resolving paths or opening the writer.
+  // A misplaced question may have been consumed as an option value.
+  const readerCommand =
+    asking ||
+    [
+      "agents capabilities",
+      "architecture fitness",
+      "kernel status",
+      "runtime status",
+      "mcp serve",
+      "session list",
+    ].includes(raw);
+  const first = tokens.find((t) => t.kind === "positional")?.index ?? Infinity;
+  // A leading string option can swallow the verb and expose the remaining
+  // words as an unrelated command. Use --name=value for ambiguous values.
+  if (
+    !readerCommand &&
+    tokens.some(
+      (t) =>
+        t.kind === "option" &&
+        t.index < first &&
+        t.inlineValue === false &&
+        [
+          "exchange",
+          "runtime",
+          "ask",
+          "agents",
+          "architecture",
+          "kernel",
+          "mcp",
+          "session",
+          "setup",
+          "config",
+        ].includes(t.value),
+    )
+  )
+    return rejectArguments(
+      "Use --name=value before a command for ambiguous values.",
+    );
+  if (
+    readerCommand ||
+    (/^runtime\b/.test(raw) && !/^runtime (list|health)$/.test(raw)) ||
+    (raw !== "agents list" &&
+      /^(ask|agents|architecture|kernel|mcp)\b/.test(raw)) ||
+    (/^session\b/.test(raw) &&
+      !/^session (export-handoff|resume|cancel)$/.test(raw))
+  ) {
+    const allowed = ["target", "offline", "json", "non-interactive"];
+    if (asking)
+      allowed.push("preview", "agent", "optimize", "consensus", "budget");
+    if (raw === "mcp serve") allowed.push("profile");
+    if (raw === "session list")
+      allowed.push("profile", "mission", "dry-run", "plan");
+    if (
+      !readerCommand ||
+      positionals.length !== 2 ||
+      duplicateOption ||
+      (v.target !== undefined && !String(v.target).trim()) ||
+      Object.keys(v).some((flag) => !allowed.includes(flag))
+    )
+      return rejectArguments("Use the documented read-only arguments.");
+  }
   if (v.plan) v["dry-run"] = true;
   check(!(v.live && v.local), "Choose one UI mode");
   const isExchange = positionals[0] === "exchange";
@@ -153,17 +273,62 @@ export async function main() {
     : isExchange
       ? positionals.slice(0, prefix).join(" ")
       : raw;
-  if (isExchange)
-    check(positionals.length <= prefix + 1, "Use a single package handle");
+  const exchangeRead =
+    isExchange &&
+    /^exchange (search|info|list|audit|doctor|outdated|validate|registry list|pack export)$/.test(
+      command,
+    );
+  if (isExchange) {
+    const term = positionals[prefix];
+    if (
+      duplicateOption ||
+      positionals.length > prefix + 1 ||
+      (term !== undefined && (!term.trim() || v.id !== undefined)) ||
+      Object.values(v).some(
+        (value) => typeof value === "string" && !value.trim(),
+      )
+    )
+      return rejectArguments(
+        "Supply one package selector and each Exchange option once.",
+      );
+    if (exchangeRead) {
+      const allowed = new Set([
+        "target",
+        "offline",
+        "json",
+        "non-interactive",
+        "plan",
+        "dry-run",
+      ]);
+      if (/^exchange (search|info|list|outdated)$/.test(command))
+        for (const filter of ["kind", "origin", "channel"]) allowed.add(filter);
+      if (/^exchange (search|info|validate)$/.test(command)) allowed.add("id");
+      if (command === "exchange validate") {
+        allowed.add("all");
+        allowed.add("channel");
+      }
+      const selector = term ?? v.id;
+      if (
+        (selector !== undefined && (!allowed.has("id") || v.all)) ||
+        (command === "exchange info" && selector === undefined) ||
+        Object.keys(v).some((key) => !allowed.has(key))
+      )
+        return rejectArguments(
+          "Use the documented read-only Exchange arguments.",
+        );
+    }
+  }
   if (command === "control-center start" && v["dry-run"])
     return { status: "DRY_RUN", network: "loopback", sharing: false };
   check(!v.execute || !v["dry-run"], "Conflicting execution flags");
-  const root = target(String(v.target ?? "."));
-  if (command === "setup" || command.startsWith("config ") || !command)
-    check(
-      !v.profile && !(v.quick && v.config),
-      "Choose one setup mode. Select profiles via --config or the advanced wizard.",
-    );
+  let root: string;
+  try {
+    root = target(String(v.target ?? "."));
+  } catch (error) {
+    if (readerCommand || exchangeRead)
+      return rejectArguments("READ_SCOPE_UNAVAILABLE");
+    throw error;
+  }
   const tty = !!(
     process.stdin.isTTY &&
     process.stdout.isTTY &&
@@ -208,8 +373,16 @@ export async function main() {
   )
     return configuration(command, o);
   if (command === "profiles list") return profiles;
-  const pin = rawHash();
-  const c = currentSettings();
+  let pin: ReturnType<typeof rawHash>;
+  let c: ReturnType<typeof currentSettings>;
+  try {
+    pin = rawHash();
+    c = currentSettings();
+  } catch (error) {
+    if (exchangeRead || command === "runtime status")
+      return rejectArguments("READ_SCOPE_UNAVAILABLE");
+    throw error;
+  }
   if (command === "profiles inspect")
     return profile(String(v.profile ?? c?.profile ?? "STANDALONE"));
   if (command === "deployment plan")
@@ -246,6 +419,100 @@ export async function main() {
         ),
       "Listener disabled in CI_CD",
     );
+  }
+  if (readerCommand || exchangeRead) {
+    try {
+      const fitness = command === "architecture fitness";
+      if (fitness) {
+        // A subtree must never silently escape a parent project's inventory policy.
+        outsideProjects(dirname(root));
+        if (
+          !fs.existsSync(safe(root, ".squadron")) &&
+          !fs.existsSync(safe(root, "runbook"))
+        ) {
+          return (await import("../assurance/fitness.js")).architectureFitness(
+            root,
+          );
+        }
+      }
+      const reader = new Journal(root, false, true);
+      try {
+        reader.project();
+        if (exchangeRead)
+          return await (
+            await import("../exchange/index.js")
+          ).exchange(reader, command, {
+            ...o,
+            query: positionals[prefix],
+          });
+        if (command === "runtime status")
+          return await (
+            await import("../config/runtime.js")
+          ).runtimeStatus(reader);
+        if (command === "session list") {
+          if (v.mission !== undefined) id(String(v.mission));
+          return await hostsCommand(reader, command, o);
+        }
+        if (command === "mcp serve") {
+          await serveMcp(reader);
+          return;
+        }
+        if (fitness) {
+          enforce(reader, "inventory", "project");
+          return (await import("../assurance/fitness.js")).architectureFitness(
+            root,
+          );
+        }
+        if (command === "kernel status") {
+          const { policyHash } = enforce(reader, "mission.inspect", "journal");
+          const { sequence, head, records } = reader.index().spec;
+          return {
+            status: "OBSERVED",
+            schema: "squadron/v3",
+            scope: "local",
+            readOnly: true,
+            sequence,
+            head,
+            records: records.length,
+            policyHash,
+            projection: "MATCH",
+            checkpoints: [...reader.records.values()].filter(
+              (r) => r.kind === "Checkpoint",
+            ).length,
+            externalEffects: "UNKNOWN",
+          };
+        }
+        const gateway = await import("../adapters/ask.js");
+        return asking
+          ? gateway.askPreview(reader, positionals[1], v)
+          : gateway.agentCapabilities(reader);
+      } finally {
+        reader.db.close();
+      }
+    } catch (error) {
+      // Keep MCP stdout exclusively for framed protocol responses.
+      if (command === "mcp serve") throw Error("MCP read scope unavailable");
+      // EX20 and EX21 expose only fixed, path-free validation diagnostics.
+      if (
+        command === "exchange validate" &&
+        error instanceof Error &&
+        [
+          "Unsafe or invalid Exchange YAML (duplicate key, tag or syntax)",
+          "Unsafe link or special file",
+        ].includes(error.message)
+      )
+        throw error;
+      const denied =
+        error instanceof Error && error.message.startsWith("DENY ");
+      if (command === "session list" && denied) throw error;
+      return {
+        status: "BLOCKED",
+        reason: denied ? "PROJECT_POLICY_DENIED" : "READ_SCOPE_UNAVAILABLE",
+        next: denied
+          ? "Review the local policy."
+          : "Check project boundaries and runbook validate before retrying.",
+      };
+    }
   }
   const args = { ...o, retentionDays: selected?.retentionDays ?? 30 };
   if (
@@ -447,10 +714,6 @@ export async function main() {
       );
       keep = true;
       return result;
-    }
-    if (command === "mcp serve") {
-      await serveMcp(db);
-      return;
     }
     if (extension) {
       if (command.startsWith("foundry ") && command !== "foundry discover") {

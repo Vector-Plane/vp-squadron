@@ -254,7 +254,7 @@ export async function startCenter(
     ? ".squadron/workbench.key"
     : ".squadron/center.key";
   const keyPath = safe(db.root, keyName);
-  const manager = new LiveManager(db);
+  const manager = new LiveManager(db, () => mayInspect(db));
   const pairing = random();
   const sessions = new Map<string, number>();
   let owner: string | undefined;
@@ -262,7 +262,7 @@ export async function startCenter(
   const stopSharing = () => {
     clearTimeout(expires);
     owner = undefined;
-    manager.close();
+    return manager.close();
   };
   const active = new Map<string, Active>();
   const assets = new Map(
@@ -292,6 +292,7 @@ export async function startCenter(
       connectionsCheckingInterval: 2000,
     },
     async (req, res) => {
+      let ownerView = false;
       try {
         const now = Date.now();
         if (now - windowStart >= 60000) {
@@ -375,13 +376,33 @@ export async function startCenter(
         );
         if (!auth || !sessions.has(digest(auth[1])))
           return json(res, 401, { error: "Pairing required" });
+        ownerView =
+          req.method === "GET" &&
+          url === "/api/workbench" &&
+          owner === digest(auth[1]);
         if (post && url === "/api/logout") {
           if (owner === digest(auth[1])) stopSharing();
           sessions.delete(digest(auth[1]));
           return json(res, 200, { status: "ENDED" });
         }
-        if (decide(db, "center.read", "snapshot").decision !== "ALLOW")
+        // An owner must be able to terminate transmission even after losing
+        // read access. Return a fixed receipt without projecting room state.
+        const livePost = post && url === "/api/live";
+        const liveBody = livePost ? await body(req) : null;
+        if (liveBody?.action === "stop" && Object.keys(liveBody).length === 1) {
+          const caller = digest(auth[1]);
+          if ((sessions.get(caller) ?? 0) <= Date.now())
+            return json(res, 401, { error: "Pair again" });
+          if (enableLive && owner === caller) {
+            if (!stopSharing())
+              return json(res, 409, { error: "No active room" });
+            return json(res, 200, { status: "STOPPED", participants: [] });
+          }
+        }
+        if (decide(db, "center.read", "snapshot").decision !== "ALLOW") {
+          if (ownerView) stopSharing();
           return json(res, 403, { error: "Access restricted by policy" });
+        }
         const cursor = /^\/api\/replay(?:\?after=([0-9]{1,12}))?$/.exec(url);
         if (
           cursor ||
@@ -393,7 +414,7 @@ export async function startCenter(
             "/api/live",
           ].includes(url)
         ) {
-          const data = post ? await body(req) : null;
+          const data = livePost ? liveBody : post ? await body(req) : null;
           if ((sessions.get(digest(auth[1])) ?? 0) <= Date.now())
             return json(res, 401, { error: "Pair again" });
           if (
@@ -401,8 +422,10 @@ export async function startCenter(
             db.seq
           )
             db.reload();
-          if (!mayInspect(db))
+          if (!mayInspect(db)) {
+            if (ownerView) stopSharing();
             return json(res, 403, { error: "Restricted by policy" });
+          }
           if (req.method === "GET") {
             if (cursor) {
               const after = Number(cursor[1] ?? 0);
@@ -526,6 +549,7 @@ export async function startCenter(
         }
         return json(res, 404, { error: "Unknown local route" });
       } catch {
+        if (ownerView) stopSharing();
         return json(res, 409, {
           error: "Refresh and inspect the journal, policy or active lease",
         });

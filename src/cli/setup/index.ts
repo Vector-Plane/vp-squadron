@@ -16,13 +16,18 @@ import {
   type Draft,
 } from "../../config/setup.js";
 import { projectStatus, storage, diagnostics } from "../../config/doctor.js";
-import { defaults, validate, type Settings } from "../../profiles/index.js";
+import {
+  defaults,
+  limits,
+  profiles,
+  validate,
+  type Settings,
+} from "../../profiles/index.js";
 import { currentProject, workspace, portfolio } from "../../workspace/index.js";
 import { installations } from "../../hosts/discovery.js";
 import { safe, check } from "../../policies/files.js";
 import { init } from "../../runbook/index.js";
 import { bindProfile } from "../../profiles/limits.js";
-import { limits } from "../../profiles/index.js";
 
 type Ask = (prompt: string) => Promise<string>;
 const show = (value: unknown) => console.log(JSON.stringify(value, null, 2));
@@ -184,7 +189,27 @@ async function review(ask: Ask, d: Draft, root: string) {
       response = await ask(
         "Profile STANDALONE / OFFLINE / CI_CD [" + c.profile + "]",
       );
-      if (response) update = { profile: response };
+      if (response && response !== "back" && !stop(response)) {
+        const next = profiles.find((p) => p.id === response);
+        if (!next || next.status !== "LOCAL") {
+          console.log(next?.requires ?? "Choose a listed local profile.");
+          continue;
+        }
+        const parallel = Math.min(c.parallel, next.parallel);
+        const documentation =
+          next.network === "disabled" ? "offline" : c.documentation;
+        if (parallel !== c.parallel || documentation !== c.documentation)
+          console.log(
+            "Draft limits for " +
+              next.id +
+              ": documentation " +
+              documentation +
+              ", parallel tasks " +
+              parallel +
+              ". Review before applying. Back keeps these limits.",
+          );
+        update = { profile: next.id, parallel, documentation };
+      }
     } else if (stage === "INTEGRATIONS") {
       projectStatus(root);
       for (const i of installations(root).filter(
@@ -222,7 +247,11 @@ async function review(ask: Ask, d: Draft, root: string) {
           ) +
           "]",
       );
-      if (response) {
+      if (response && response !== "back" && !stop(response)) {
+        if (!/^\d+(?:\s+\d+){4}$/.test(response)) {
+          console.log("Enter exactly five whole numbers, back or cancel.");
+          continue;
+        }
         const [port, retentionDays, parallel, attempts, wallMs] = response
           .split(/\s+/)
           .map(Number);
@@ -316,7 +345,9 @@ export async function terminal(
     let d: Draft | undefined;
     if (old && !["READY", "CANCELLED"].includes(old.state)) {
       const a = await ask(
-        "Setup " + old.state + ". Choose resume, review, restart or exit.",
+        old.state === "APPLYING"
+          ? "Setup APPLYING. Choose resume, review or exit."
+          : "Setup " + old.state + ". Choose resume, review, restart or exit.",
       );
       if (a === "review") {
         show(preview(old));

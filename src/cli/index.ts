@@ -2,7 +2,11 @@
 import { help } from "./help.js";
 async function main() {
   const args = process.argv.slice(2);
-  if (args.includes("--help") || args.includes("-h")) {
+  const flags = args.slice(
+    0,
+    args.includes("--") ? args.indexOf("--") : args.length,
+  );
+  if (flags.includes("--help") || flags.includes("-h")) {
     console.log(help);
     return;
   }

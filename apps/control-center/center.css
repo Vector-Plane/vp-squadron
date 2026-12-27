@@ -621,6 +621,10 @@ footer {
 .scroll {
   overflow: auto;
 }
+.scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 table {
   width: 100%;
   font-size: 13px;
@@ -996,6 +1000,59 @@ main {
   cursor: pointer;
 }
 @media (max-width: 720px) {
+  /* Inventory stays one semantic table. Stack each record where the
+     comparison columns would otherwise hide its status off screen. */
+  #content:is([data-view="harnesses"], [data-view="runtimes"]) .scroll {
+    table,
+    tbody {
+      display: block;
+      white-space: normal;
+    }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+    tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      padding: 14px 16px;
+      gap: 6px;
+    }
+    tbody tr + tr {
+      border-top: 1px solid var(--line);
+    }
+    tr:hover {
+      background: var(--shade);
+    }
+    tr:hover td {
+      background: transparent;
+    }
+    td {
+      padding: 0;
+      border: 0;
+      overflow-wrap: anywhere;
+    }
+    td:first-child {
+      font-size: 14px;
+    }
+    td:nth-child(n + 3) {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+    }
+    td:nth-child(n + 3)::before {
+      content: attr(data-label);
+      color: var(--muted);
+      font-size: 12px;
+    }
+  }
   #action-panel {
     inset: auto 0 0;
     width: 100%;

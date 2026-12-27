@@ -45,3 +45,5 @@ jobs:
           node release/build.ts --candidate ci --workbench --execute
           digest=$(sha256sum release/output/ci/SHA256SUMS | cut -d ' ' -f1)
           node release/verify.ts --candidate ci --sha256 "$digest"
+          node release/qualify.ts --candidate ci --sha256 "$digest"
+          node release/ide-plan.ts --candidate ci --sha256 "$digest"

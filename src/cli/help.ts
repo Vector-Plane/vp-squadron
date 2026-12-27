@@ -1,7 +1,10 @@
 export const help = `Squadron 3.0.0 | JSON output | Node 24
   squadron (interactive setup or workspace console)
   setup [--quick | --non-interactive --config FILE.yaml] [--execute]
-  config show|validate|plan|apply|restore  [--config FILE.yaml] [--execute]
+  config show                         config validate [--config FILE.yaml]
+  config plan (--quick | --config FILE.yaml)
+  config apply (--quick | --config FILE.yaml) [--execute]
+  config restore [--execute] (matching READY checkpoint)
   profiles list|inspect --profile NAME    deployment plan [--profile NAME]
   workspace add --id ALIAS --target DIR [--workspace GROUP] [--execute]
   workspace list|select|inspect|remove|link|impact|graph|export|import|reconcile
@@ -17,6 +20,11 @@ export const help = `Squadron 3.0.0 | JSON output | Node 24
 cd into the approved workspace first. --target must be an existing descendant or .
   init --target PATH [--dry-run]        doctor --target PATH
   discover [--incremental]             knowledge query [--scope project]
+  kernel status [--offline]             journal head and projection consistency
+  runtime status [--offline]            local resource sample and parallel limit
+  architecture fitness [--target DIR]   agents capabilities
+  ask --preview [--optimize] [--consensus] [--agent NAME] [--budget BYTES] "QUESTION"
+    Local preview only. Avoid secrets in command history.
   agents list                          capabilities evaluate
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list

@@ -107,7 +107,25 @@ function graph(files: File[]) {
   return edges;
 }
 
-export function discover(root: string, previous?: Snapshot) {
+function hasProjectMarker(dir: string) {
+  const stat = (name: string) =>
+    lstatSync(join(dir, name), { throwIfNoEntry: false });
+  if (stat(".squadron")) return true;
+  const runbook = stat("runbook");
+  if (!runbook) return false;
+  // Never follow a linked runbook to inspect its markers.
+  return (
+    !runbook.isDirectory() ||
+    !!stat("runbook/index.yaml") ||
+    !!stat("runbook/manifest.yaml")
+  );
+}
+
+export function discover(
+  root: string,
+  previous?: Snapshot,
+  options: { skipNestedProjects?: boolean } = {},
+) {
   root = resolve(root);
   if (realpathSync(root) !== root)
     throw new Error("Discovery root must be canonical");
@@ -133,6 +151,8 @@ export function discover(root: string, previous?: Snapshot) {
     const dir = resolve(root, prefix);
     if (realpathSync(dir) !== dir)
       throw new Error("Workspace changed during recognition");
+    if (prefix && options.skipNestedProjects && hasProjectMarker(dir))
+      return skip(prefix, "nested-project");
     const items = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
     );

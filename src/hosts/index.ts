@@ -231,13 +231,9 @@ function managed(db: Journal, host: string, rollback: boolean, apply: boolean) {
 }
 export async function hostsCommand(db: Journal, command: string, o: Data = {}) {
   const change = !!o.execute && !o.dry;
+  const mission = o.mission;
   if (command.startsWith("session "))
-    enforce(
-      db,
-      "mission.inspect",
-      command,
-      o.mission ? { mission: o.mission } : {},
-    );
+    enforce(db, "mission.inspect", command, { mission });
   const isHarness = command.startsWith("harness ");
   enforce(db, isHarness ? "harness.read" : "host.read", command);
   switch (command) {
@@ -301,7 +297,11 @@ export async function hostsCommand(db: Journal, command: string, o: Data = {}) {
     }
     case "session list":
       return [...db.records.values()]
-        .filter((r) => r.kind === "Session")
+        .filter(
+          (r) =>
+            r.kind === "Session" &&
+            (mission === undefined || r.spec.mission === mission),
+        )
         .map((r) => ({
           id: r.metadata.id,
           mission: r.spec.mission,

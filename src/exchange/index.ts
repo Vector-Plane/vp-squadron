@@ -154,7 +154,8 @@ export async function exchange(
       status: "DRY_RUN",
       network: false,
       action: op,
-      guide: "docs/exchange/README.md",
+      guide:
+        "Review the origin, namespace and signing keys with the local owner. This preview does not change trust.",
       effect:
         "Manual private trust file change. Existing revocations remain in force.",
     };

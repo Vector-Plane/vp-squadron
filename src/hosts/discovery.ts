@@ -10,12 +10,14 @@ import {
 import { delimiter, basename, dirname, join, isAbsolute } from "node:path";
 import { Ajv } from "ajv";
 import { safe, check, digest, pkg } from "../policies/files.js";
+import { readBounded } from "../distribution/archive.js";
 import { load } from "../domain/record.js";
 
 const programs = {
   node: "runtime",
   codex: "agent-cli",
   claude: "agent-cli",
+  agy: "agent-cli",
   gemini: "agent-cli",
   hermes: "agent-cli",
   "cursor-agent": "agent-cli",
@@ -45,11 +47,41 @@ export interface Installation {
 const schema = new Ajv({ strict: true, allowUnionTypes: true }).compile(
   JSON.parse(readFileSync(safe(pkg, "schemas/host.schema.json"), "utf8")),
 );
+function codeVersion(canonical: string): string | null {
+  if (process.platform !== "linux" || canonical !== "/usr/share/code/bin/code")
+    return null;
+  try {
+    const metadata = (name: string) =>
+      JSON.parse(
+        readBounded(
+          safe("/", "usr/share/code/resources/app/" + name),
+          128 * 1024,
+        ).toString("utf8"),
+      );
+    const app = metadata("package.json");
+    const product = metadata("product.json");
+    if (
+      app.name === "Code" &&
+      product.nameLong === "Visual Studio Code" &&
+      product.applicationName === "code" &&
+      typeof app.version === "string" &&
+      app.version === product.version &&
+      app.version.length <= 50 &&
+      /^\d+\.\d+\.\d+$/.test(app.version)
+    )
+      return app.version;
+  } catch {
+    // Package metadata is optional and cannot grant runtime privileges.
+  }
+  return null;
+}
+
 function probe(id: HostId, root: string): Installation {
   const native = id === "node";
   let method = "PATH regular file metadata",
     fingerprint: string | null = null,
     pathTrust = "UNKNOWN";
+  let observedVersion: string | null = native ? process.versions.node : null;
   let installation: Installation["installation"] = "NOT_FOUND";
   const directories = (process.env.PATH ?? "").split(delimiter);
   if (directories.length > 256) installation = "UNKNOWN";
@@ -78,6 +110,10 @@ function probe(id: HostId, root: string): Installation {
         pathTrust = "RUNNING_PROCESS";
         method = "current Node process";
       } else {
+        if (id === "code" && (observedVersion = codeVersion(canonical))) {
+          method = "PATH and Linux VS Code package metadata";
+          fingerprint = digest(JSON.stringify([fingerprint, observedVersion]));
+        }
         pathTrust =
           canonical.startsWith(root + "/") ||
           absolute !== canonical ||
@@ -97,7 +133,7 @@ function probe(id: HostId, root: string): Installation {
     kind: programs[id],
     installation,
     identity: native ? "VERIFIED" : "UNKNOWN",
-    observedVersion: native ? process.versions.node : null,
+    observedVersion,
     method,
     fingerprint,
     pathTrust,

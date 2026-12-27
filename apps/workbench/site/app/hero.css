@@ -11,10 +11,6 @@
 .check {
   animation: complete 9s ease-in-out infinite;
 }
-.code {
-  animation: type-line 4.8s ease-in-out infinite;
-  transform-box: fill-box;
-}
 .packet {
   opacity: 0;
   animation: transmit 3.6s linear infinite;
@@ -86,19 +82,6 @@
     opacity: 1;
   }
 }
-@keyframes type-line {
-  0%,
-  85%,
-  100% {
-    opacity: 0;
-    transform: scaleX(0);
-  }
-  15%,
-  68% {
-    opacity: 0.9;
-    transform: scaleX(1);
-  }
-}
 @keyframes transmit {
   0% {
     opacity: 0;
@@ -131,11 +114,165 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .motion-layer,
   #hero-motion {
     display: none;
   }
-  .motion-layer * {
+  .art .motion-layer * {
     animation: none;
+  }
+}
+.script-line {
+  display: flex;
+  gap: 8px 15px;
+  align-items: baseline;
+  flex-direction: column;
+  margin: 4px 6% 0 12%;
+  min-height: 72px;
+  line-height: 1.45;
+  font-size: 15px;
+}
+.script-line span {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.script-line strong {
+  color: var(--accent-text);
+  margin-inline-end: 6px;
+}
+.script-line p {
+  color: var(--text);
+}
+.cursor {
+  animation: edit-caret 1.1s steps(1) infinite;
+}
+[data-guide] {
+  animation: aisle 18s ease-in-out infinite;
+}
+.hover-guide {
+  animation: floating 2.6s ease-in-out infinite;
+}
+.turn {
+  animation: glance 18s ease-in-out infinite;
+}
+.blink {
+  transform-origin: 0 -68px;
+  animation: blink 4.8s linear infinite;
+}
+.wave {
+  animation: greet 9s ease-in-out infinite;
+}
+.speaking {
+  animation: speaking 1.2s ease-in-out infinite;
+}
+@keyframes aisle {
+  0%,
+  12%,
+  96%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25%,
+  41% {
+    transform: translate(-112px, -25px);
+  }
+  51%,
+  64% {
+    transform: translate(30px, 29px);
+  }
+  76%,
+  86% {
+    transform: translate(137px, 33px);
+  }
+}
+@keyframes glance {
+  0%,
+  15%,
+  25%,
+  44% {
+    transform: translateX(-7px);
+  }
+  50%,
+  63% {
+    transform: translateY(3px);
+  }
+  70%,
+  87% {
+    transform: translateX(7px);
+  }
+}
+@keyframes greet {
+  0%,
+  24%,
+  100% {
+    transform: rotate(-15deg);
+  }
+  7%,
+  15% {
+    transform: rotate(-130deg);
+  }
+  11%,
+  19% {
+    transform: rotate(-88deg);
+  }
+}
+@keyframes floating {
+  50% {
+    transform: translateY(-6px);
+  }
+}
+@keyframes edit-caret {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes blink {
+  0%,
+  47%,
+  51%,
+  100% {
+    transform: scaleY(1);
+  }
+  49% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes speaking {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@media (max-width: 1180px) {
+  .script-line {
+    display: grid;
+    gap: 2px;
+    min-height: 68px;
+  }
+}
+@media (max-width: 720px) {
+  .script-line {
+    margin: 6px 0 10px;
+  }
+}
+.typing-hand {
+  transform-origin: -17px 14px;
+  animation: typing 3.7s ease-in-out infinite;
+}
+@keyframes typing {
+  0%,
+  8%,
+  16%,
+  24%,
+  46%,
+  54%,
+  100% {
+    transform: rotate(0deg);
+  }
+  4%,
+  20%,
+  50% {
+    transform: rotate(-7deg);
+  }
+  12% {
+    transform: rotate(5deg);
   }
 }

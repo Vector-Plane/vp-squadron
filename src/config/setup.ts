@@ -199,6 +199,11 @@ export function configuration(command: string, o: Data) {
   if (command === "config validate")
     return { status: "VALID", settings: candidate };
   const d = proposal(candidate, "declarative", old?.seq ?? 0);
+  if (command === "config restore")
+    check(
+      old?.state === "READY" && old.expected === d.baseline,
+      "Restore needs a matching READY checkpoint. Preserve settings and reconcile pending or external changes first.",
+    );
   if (!o.execute || command === "config plan") return preview(d);
   check(
     !old ||

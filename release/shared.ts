@@ -2,9 +2,10 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { check, digest, safe } from "../dist/policies/files.js";
-import { readBounded } from "../dist/distribution/archive.js";
+import { archive, readBounded } from "../dist/distribution/archive.js";
+import { checkContents } from "./content.ts";
 
 export const base = dirname(fileURLToPath(import.meta.url));
 export const root = dirname(base);
@@ -96,9 +97,15 @@ export function verify(folder: string, anchor: string | undefined) {
   const list = readBounded(safe(folder, "SHA256SUMS"), 4096);
   check(digest(list) === anchor, "Unexpected checksum file digest");
   check(list.toString() === checksums(folder), "Candidate changed");
-  const result = JSON.parse(
-    readBounded(safe(folder, names.manifest), 65536).toString(),
+  const manifest = readBounded(safe(folder, names.manifest), 65536);
+  check(
+    list
+      .toString()
+      .split("\n")
+      .includes(digest(manifest) + "  " + names.manifest),
+    "Candidate manifest changed",
   );
+  const result = JSON.parse(manifest.toString());
   check(
     result.version === version &&
       result.policy === digest(readFileSync(safe(base, "policy.json"))) &&
@@ -108,6 +115,33 @@ export function verify(folder: string, anchor: string | undefined) {
     "Incompatible policy or version",
   );
   return result;
+}
+
+// Source-side readers must agree on the exact archive they inspect.
+export function inspectCandidate(folder: string, anchor: string | undefined) {
+  const meta = verify(folder, anchor);
+  const list = readBounded(safe(folder, "SHA256SUMS"), 4096);
+  check(digest(list) === anchor, "Checksum list changed");
+  const artifacts = members.map((name, i) => {
+    const line = list.toString().split("\n")[i];
+    check(line?.slice(64) === "  " + name, "Unexpected checksum entry");
+    return { name, sha256: line.slice(0, 64) };
+  });
+  const { files, release } = archive(
+    folder,
+    names.npm,
+    artifacts.find((item) => item.name === names.npm)!.sha256,
+  );
+  checkContents(files);
+  check(
+    release.version === version && isDeepStrictEqual(release, meta.npm),
+    "Unexpected npm archive identity",
+  );
+  return {
+    meta,
+    artifacts,
+    workbench: files.has("apps/workbench/out/index.html"),
+  };
 }
 export function command(action: () => unknown) {
   try {
@@ -127,7 +161,8 @@ export function command(action: () => unknown) {
 }
 
 export function parameters(build: boolean) {
-  const { values } = parseArgs({
+  const { values, tokens } = parseArgs({
+    tokens: true,
     options: {
       candidate: { type: "string" },
       execute: { type: "boolean" },
@@ -137,10 +172,53 @@ export function parameters(build: boolean) {
     },
   });
   check(
+    tokens.length === Object.keys(values).length &&
+      tokens.every((token) => token.kind === "option"),
+    "Supply each option exactly once",
+  );
+  check(
     build
       ? !values.release && !values.sha256
       : !values.execute && !values.workbench,
     "Unsupported option",
   );
   return { ...values, folder: where(values.candidate) };
+}
+
+function lockDigest(name: string) {
+  return digest(readBounded(safe(root, name), 16 * 1024 * 1024));
+}
+
+// Qualification and IDE planning are anchored to the same local build inputs.
+export function inspectDevelopmentBuild(
+  folder: string,
+  anchor: string | undefined,
+) {
+  const result = inspectCandidate(folder, anchor);
+  const { meta, workbench } = result;
+  const target = process.platform + "-" + process.arch;
+  check(
+    meta.apiVersion === "squadron/v3" &&
+      meta.kind === "DevelopmentCandidate" &&
+      meta.target === target &&
+      meta.channel === policy.channel &&
+      meta.workbench === workbench &&
+      isDeepStrictEqual(meta.r2, policy.r2) &&
+      isDeepStrictEqual(meta.gates, policy.gates) &&
+      new Set(policy.gates).size === policy.gates.length,
+    "Unexpected candidate scope or release gates",
+  );
+  const source = meta.source;
+  check(
+    source?.treeSha256 === meta.npm.tree &&
+      (source.revision === null ||
+        (typeof source.revision === "string" &&
+          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.revision))) &&
+      (source.clean === false || source.clean === null) &&
+      source.lockSha256 === lockDigest("package-lock.json") &&
+      source.workbenchLockSha256 ===
+        (workbench ? lockDigest("apps/workbench/package-lock.json") : null),
+    "Stale locks or inconsistent candidate source",
+  );
+  return result;
 }

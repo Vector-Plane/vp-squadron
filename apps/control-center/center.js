@@ -97,6 +97,10 @@ const stamp = (v) =>
       })
     : "—";
 const clock = (v) => new Date(v).toLocaleTimeString("en-GB", { hour12: false });
+const versionHint = (r) =>
+  r.observedVersion && r.identity !== "VERIFIED"
+    ? r.observedVersion + " · Unverified"
+    : r.observedVersion;
 const link = (k, v = "View all") =>
   '<a class="link" href="#' + k + '">' + v + " →</a>";
 const button = (action, title, mission = "", glyph = "", primary = false) =>
@@ -145,14 +149,27 @@ const table = (title, cols, rows, none = "No records yet", extra = "") =>
     rows.length
       ? '<div class="scroll" tabindex="0" role="region" aria-label="' +
           esc(title) +
-          '"><table><thead><tr>' +
-          cols.map((c) => '<th scope="col">' + esc(c) + "</th>").join("") +
-          "</tr></thead><tbody>" +
+          '"><table role="table"><thead role="rowgroup"><tr role="row">' +
+          cols
+            .map(
+              (c) => '<th role="columnheader" scope="col">' + esc(c) + "</th>",
+            )
+            .join("") +
+          '</tr></thead><tbody role="rowgroup">' +
           rows
             .map(
               (r) =>
-                "<tr data-row>" +
-                r.map((c) => "<td>" + c + "</td>").join("") +
+                '<tr role="row" data-row>' +
+                r
+                  .map(
+                    (c, i) =>
+                      '<td role="cell" data-label="' +
+                      esc(cols[i]) +
+                      '">' +
+                      c +
+                      "</td>",
+                  )
+                  .join("") +
                 "</tr>",
             )
             .join("") +
@@ -195,6 +212,7 @@ let session = "",
   acting = false,
   details,
   serial = 0,
+  refreshId = 0,
   online = false,
   refreshing = false;
 const route = () =>
@@ -365,7 +383,7 @@ function render() {
             "Local installations",
             detected
               .map((r) =>
-                row(r.id, r.observedVersion || human(r.kind), badge(r.health)),
+                row(r.id, versionHint(r) || human(r.kind), badge(r.health)),
               )
               .join("") || empty("No installations in scope"),
             link("runtimes"),
@@ -432,16 +450,16 @@ function render() {
       parts.push(
         heading(
           "Runtimes",
-          "Installation metadata alone cannot authorize agent sessions.",
+          "Detected tools require separate permission before use.",
           refresh,
         ),
         table(
           "Local candidates",
           [
             "Tool",
+            "Installation",
             "Kind",
             "Version",
-            "Installation",
             "Health",
             "Identity",
             "Authentication",
@@ -451,9 +469,9 @@ function render() {
           ],
           s.runtimes.map((r) => [
             esc(r.id),
-            esc(r.kind),
-            mono(r.observedVersion),
             badge(r.installation),
+            esc(r.kind),
+            mono(versionHint(r) ?? "Unknown"),
             badge(r.health),
             badge(r.identity),
             badge(r.authentication),
@@ -525,16 +543,16 @@ function render() {
       parts.push(
         heading(
           "Harnesses",
-          "Candidate mapping and declared operations. Review scope before execution.",
+          "A template match covers five files. Review the harness before running it.",
           refresh,
         ),
         table(
           "Harness inventory",
-          ["Type", "Scope", "Discovery", "Health", "Operations"],
+          ["Type", "Discovery", "Scope", "Health", "Operations"],
           s.harnesses.map((a) => [
             esc(a.name),
-            esc(a.scope),
             badge(a.status),
+            esc(a.scope),
             badge(a.health),
             mono(a.operations.join(", ") || "—"),
           ]),
@@ -751,6 +769,7 @@ function render() {
         ),
       );
   }
+  $("#content").dataset.view = p;
   $("#content").innerHTML =
     parts.join("") +
     '<p id="empty-filter" class="empty" hidden>No matching rows. Clear the filter to show everything.</p>';
@@ -846,6 +865,9 @@ function connection(live) {
 }
 function reset(message = "") {
   ++serial;
+  ++refreshId;
+  online = false;
+  refreshing = false;
   session = "";
   s = null;
   catalog = null;
@@ -856,9 +878,19 @@ function reset(message = "") {
   $("#shell").hidden = true;
   $("#content").replaceChildren();
   $("#project").replaceChildren();
+  $("#cursor").textContent = "";
+  $("#updated").textContent = "";
+  $("#connection").textContent = "";
+  $("#connection").dataset.live = "no";
+  $("#search").value = "";
+  $("#mission").value = "";
+  $("#action-warning").textContent = "";
+  $("#rail").classList.remove("open");
+  $("#menu").setAttribute("aria-expanded", "false");
   $("#pairing").hidden = false;
   $("#auth-error").textContent = message;
   notice();
+  $("#key").focus();
 }
 async function request(route, payload) {
   const g = serial;
@@ -876,19 +908,31 @@ async function request(route, payload) {
     },
     body: payload ? JSON.stringify(payload) : undefined,
   });
+  if (route === "logout") return res.ok || res.status === 401;
+  if (g !== serial) throw Error("Session changed");
+  if (session && res.status === 401) {
+    reset("Session ended. Pair again using the current file.");
+    throw Error("Session ended");
+  }
+  if (res.status === 403 && route.startsWith("state?")) {
+    void disconnect(
+      "Project access was denied. Review local policy before pairing again.",
+    );
+    throw Error("Access denied");
+  }
   const data = await res.json();
   if (g !== serial) throw Error("Session changed");
   if (!res.ok) {
-    if (res.status === 401 && session)
-      reset("Session ended. Pair again using the current file.");
     throw Error(data.error || "Review the local service status");
   }
   return data;
 }
 async function loadCatalog() {
+  const g = serial;
   try {
     catalog = await request("extensions");
   } catch {
+    if (g !== serial) return;
     catalog = {};
     notice(
       "Could not load the extension registry. Check local policy.",
@@ -897,33 +941,68 @@ async function loadCatalog() {
   }
   if (s && route() === "extensions") render();
 }
+// Inventory and grants are live observations. They can change without a commit.
+function viewChanged(data) {
+  const diff = (key) => JSON.stringify(s[key]) !== JSON.stringify(data[key]);
+  const page = route();
+  return (
+    diff("permissions") ||
+    ((page === "runtimes" || page === "overview") && diff("runtimes")) ||
+    (page === "harnesses" && diff("harnesses"))
+  );
+}
+function refreshView() {
+  const focused = document.activeElement;
+  const tables = [...document.querySelectorAll("#content .scroll")].map(
+    (el) => ({
+      label: el.getAttribute("aria-label"),
+      left: el.scrollLeft,
+      focused: el === focused,
+    }),
+  );
+  render();
+  for (const el of document.querySelectorAll("#content .scroll")) {
+    const previous = tables.find(
+      (t) => t.label === el.getAttribute("aria-label"),
+    );
+    if (!previous) continue;
+    el.scrollLeft = previous.left;
+    if (previous.focused) el.focus({ preventScroll: true });
+  }
+}
 async function sync(force = false) {
   if (!session || (refreshing && !force)) return;
+  const id = ++refreshId;
   refreshing = true;
   try {
     const data = await request("state?after=" + (s?.sequence || 0));
-    if (!session || (s && s.sequence > data.sequence)) return;
-    const change = force || !online || s?.sequence !== data.sequence;
+    if (id !== refreshId || !session || (s && s.sequence > data.sequence))
+      return;
+    const change =
+      force || !online || s?.sequence !== data.sequence || viewChanged(data);
     const known = new Map(
       [...events, ...data.events].map((e) => [e.sequence, e]),
     );
     events = [...known.values()].slice(-50);
     s = data;
     if (!online && $("#notice").dataset.tone === "offline") notice();
-    connection(true);
+    connection(!document.hidden);
     $("#cursor").textContent = "Journal #" + s.sequence + " · " + s.project.id;
     if (change) {
-      render();
+      refreshView();
       if (route() === "extensions") loadCatalog();
     }
   } catch (e) {
+    if (id !== refreshId) return;
     if (s) {
       connection(false);
       notice("Data may be stale. Retrying locally. " + e.message, "offline");
     } else if (session)
-      reset("Cannot read this project. Check service access and try again.");
+      void disconnect(
+        "Cannot read this project. Check service access and try again.",
+      );
   } finally {
-    refreshing = false;
+    if (id === refreshId) refreshing = false;
   }
 }
 function navigation() {
@@ -999,6 +1078,7 @@ window.onkeydown = (e) => {
 };
 $("#pair").onsubmit = async (e) => {
   e.preventDefault();
+  const g = serial;
   const file = $("#key").files[0],
     button = $("#pair button");
   button.disabled = true;
@@ -1010,26 +1090,30 @@ $("#pair").onsubmit = async (e) => {
     if (!/^[0-9a-f]{64}$/.test(key)) throw Error("Invalid pairing file.");
     session = (await request("pair", { key })).session;
     await sync(true);
-    if (s) {
+    if (g === serial && s) {
+      $("#auth-error").textContent = "";
       $("#pairing").hidden = true;
       $("#shell").hidden = false;
       window.scrollTo(0, 0);
       $("#content").focus({ preventScroll: true });
     }
   } catch (e) {
-    reset(e.message);
+    if (g === serial) reset(e.message);
   } finally {
     $("#pair").reset();
     button.disabled = false;
   }
 };
-$("#logout").onclick = async () => {
-  try {
-    await request("logout", {});
-  } finally {
-    reset("Disconnected from this project.");
-  }
-};
+async function disconnect(message) {
+  // Send with the departing session, then clear the view before waiting for I/O.
+  const ended = request("logout", {}).catch(() => false);
+  reset(message);
+  const g = serial;
+  if (!(await ended) && g === serial && !session)
+    $("#auth-error").textContent =
+      message + " Service logout was not confirmed.";
+}
+$("#logout").onclick = () => disconnect("Local view cleared.");
 const descriptions = {
   refresh:
     "Read local installation and sibling metadata and append the observations to the private journal. No binaries will run.",
@@ -1143,12 +1227,14 @@ $("#prompt").onsubmit = async (e) => {
   )
     return;
   const command = { ...details };
+  const g = serial;
   if (details.action === "plan") command.mission = $("#mission").value;
   closePanel();
   if (command.action !== "pause") acting = true;
   notice("Checking policy and journal sequence…");
   try {
     const result = await request("action", command);
+    if (g !== serial) return;
     notice(
       human(result.status) +
         (result.file ? " · " + result.file : "") +
@@ -1161,18 +1247,26 @@ $("#prompt").onsubmit = async (e) => {
     if (command.action === "plan" && result.status === "RECORDED")
       location.hash = "missions";
   } catch (e) {
+    if (g !== serial) return;
     notice(
       e.message + " Check the journal before repeating an action.",
       "error",
     );
   } finally {
-    if (command.action !== "pause") acting = false;
-    await sync(true);
+    if (g === serial) {
+      if (command.action !== "pause") acting = false;
+      if (!document.hidden) await sync(true);
+    }
   }
 };
 setInterval(() => {
   if (session && !document.hidden) sync();
 }, 6000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) sync();
+  if (!session || !s) return;
+  connection(false);
+  if (document.hidden) {
+    ++refreshId;
+    refreshing = false;
+  } else sync(true);
 });

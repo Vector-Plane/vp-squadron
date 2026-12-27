@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Pipeline } from "./pipeline";
 import { Hero } from "./hero";
 import { Icon, Mark } from "../../app/controls";
 
@@ -37,35 +38,17 @@ node "$CLI" mission status --mission demo`,
 const en = {
   skip: "Skip to content",
   nav: "Navigation",
-  work: "Workflow",
+  work: "Pipelines",
   start: "Quick start",
   releases: "Releases",
   preview: "Development preview",
   hero: ["Keep your IDE.", "Keep your AI."],
   intro:
-    "Plan tasks, follow parallel work in the 3D room and pick up from a checkpoint. Squadron keeps your engineering history on your machine.",
+    "Squadron brings Kanban, Maestro orchestration and engineering evidence into one local workspace. Follow parallel tasks in the 3D room and resume from a checkpoint.",
   try: "Build from source",
   room: "Explore the 3D room",
   tools: "Use alongside your existing tools",
   limits: "Check host support",
-  title: "From a Kanban card to a checkpoint",
-  steps: [
-    [
-      "Plan the work",
-      "Organize the backlog and sprints in one place. Moving a card updates the plan. You decide when to involve an assistant.",
-      "Planning guide",
-    ],
-    [
-      "Follow the mission",
-      "Maestro checks dependencies and conflicting writes before grouping tasks. Each station in the 3D room represents a task. Switch to a keyboard-friendly list at any time.",
-      "Try the timed example",
-    ],
-    [
-      "Review and resume",
-      "Compare evidence, outstanding approvals and source changes before resuming. A completed task can still require independent review.",
-      "Recovery guide",
-    ],
-  ],
   install: "Run your first local mission",
   requires: "Linux x64 · Node.js 24.14–24.x · npm 11 · Git",
   guide: "Full setup guide",
@@ -93,35 +76,17 @@ const en = {
 const br: typeof en = {
   skip: "Pular para o conteúdo",
   nav: "Navegação",
-  work: "Fluxo de trabalho",
+  work: "Pipelines",
   start: "Guia rápido",
   releases: "Versões",
   preview: "Em desenvolvimento",
   hero: ["Mantenha sua IDE.", "Continue com sua IA."],
   intro:
-    "Planeje tarefas, acompanhe o trabalho em paralelo na sala 3D e retome a partir de um checkpoint. O Squadron mantém o histórico de engenharia na sua máquina.",
+    "O Squadron reúne Kanban, orquestração do Maestro e evidências de engenharia na sua máquina. Acompanhe tarefas em paralelo na sala 3D e retome de um checkpoint.",
   try: "Compilar o projeto",
   room: "Explorar a sala 3D",
   tools: "Continue usando suas ferramentas",
   limits: "Consultar compatibilidade",
-  title: "Do cartão no Kanban ao checkpoint",
-  steps: [
-    [
-      "Planeje o trabalho",
-      "Organize o backlog e as sprints no mesmo lugar. Mover um cartão atualiza o plano. Você decide quando envolver um assistente.",
-      "Guia de planejamento",
-    ],
-    [
-      "Acompanhe a missão",
-      "O Maestro verifica dependências e conflitos de escrita antes de agrupar tarefas. Cada estação na sala 3D representa uma tarefa. Você também pode navegar pela lista com o teclado.",
-      "Ver exemplo cronometrado",
-    ],
-    [
-      "Revise e retome",
-      "Confira evidências, aprovações pendentes e mudanças no código antes de retomar. Uma tarefa concluída ainda pode exigir revisão independente.",
-      "Guia de recuperação",
-    ],
-  ],
   install: "Execute sua primeira missão local",
   requires: en.requires,
   guide: "Guia completo",
@@ -146,11 +111,6 @@ const br: typeof en = {
   trademark: "Direitos de marca reservados à VectorPlane.",
   notices: "Licenças e marcas",
 };
-const features = [
-  repo + "/tree/main/docs/planning",
-  docs + "#watch-the-3d-room",
-  docs + "#recovery-decisions",
-];
 const references = [
   docs + "#runbook",
   docs + "#releases",
@@ -247,7 +207,7 @@ export default function Page() {
                 <a className="primary" href="#start">
                   {t.try} <Icon id="arrow" />
                 </a>
-                <a href={features[1]}>
+                <a href={docs + "#watch-the-3d-room"}>
                   <Icon id="squad-room" />
                   {t.room}
                 </a>
@@ -276,24 +236,7 @@ export default function Page() {
             ))}
           </div>
         </section>
-        <section className="wrap chapter" id="workflow">
-          <h2>{t.title}</h2>
-          <ol>
-            {t.steps.map(([title, desc, label], i) => (
-              <li key={i}>
-                <span>0{i + 1}</span>
-                <div>
-                  <h3>{title}</h3>
-                  <p>{desc}</p>
-                </div>
-                <a href={features[i]}>
-                  {label}
-                  <Icon id="arrow" />
-                </a>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <Pipeline pt={pt} repo={repo} />
         <section className="wrap chapter" id="start">
           <div>
             <h2>{t.install}</h2>

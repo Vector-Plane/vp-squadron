@@ -18,6 +18,7 @@ export interface LiveRequest {
   action: Command;
   scope?: Scope;
   maxViewers?: number;
+  mobile?: boolean;
   ttlSeconds?: number;
   participant?: string;
 }
@@ -49,9 +50,14 @@ function verifyOptions(r: LiveRequest) {
     r &&
       typeof r === "object" &&
       Object.keys(r).every((k) =>
-        ["action", "ttlSeconds", "maxViewers", "scope", "participant"].includes(
-          k,
-        ),
+        [
+          "action",
+          "ttlSeconds",
+          "maxViewers",
+          "scope",
+          "participant",
+          "mobile",
+        ].includes(k),
       ),
     "Invalid share options",
   );
@@ -67,30 +73,47 @@ function verifyOptions(r: LiveRequest) {
     ].includes(r.action),
     "Unsupported share action",
   );
-  const { ttlSeconds = 3600, maxViewers = 5, scope = "pipeline" } = r;
+  const mobile = r.mobile === true;
+  check(
+    r.mobile === undefined ||
+      (mobile && (r.action === "start" || r.action === "preview")),
+    "Invalid mobile request",
+  );
+  const {
+    ttlSeconds = 3600,
+    maxViewers = mobile ? 1 : 5,
+    scope = "pipeline",
+  } = r;
   check(
     Number.isInteger(ttlSeconds) &&
       ttlSeconds >= 15 &&
       ttlSeconds <= 3600 &&
       Number.isInteger(maxViewers) &&
       maxViewers >= 1 &&
-      maxViewers <= 5 &&
+      maxViewers <= (mobile ? 1 : 5) &&
       ["pipeline", "checkpoints"].includes(scope),
     "Invalid lifetime, viewer count or scope",
   );
-  return { scope, maxViewers, ttlSeconds };
+  return { scope, maxViewers, ttlSeconds, ...(mobile ? { mobile } : {}) };
 }
 type Settings = ReturnType<typeof verifyOptions>;
 export class LiveManager {
   private room?: Room;
   private last = "OFFLINE";
-  constructor(private readonly db: Journal) {}
+  constructor(
+    private readonly db: Journal,
+    private readonly mayProject?: () => boolean,
+  ) {}
   private authorize(scope: Scope) {
     enforce(this.db, "live.share", scope);
     enforce(this.db, "data.read", scope);
     enforce(this.db, "mission.inspect", scope);
   }
   private counts(scope: Scope) {
+    check(
+      !this.mayProject || this.mayProject(),
+      "Sharing restricted by policy",
+    );
     this.authorize(scope);
     this.db.current();
     const all = [...this.db.records.values()];
@@ -128,7 +151,7 @@ export class LiveManager {
   async action(r: LiveRequest): Promise<Data> {
     const cfg = verifyOptions(r);
     if (r.action === "stop") {
-      this.close();
+      check(this.close(), "No active room");
       return { status: "STOPPED", participants: [] };
     }
     const current = this.room;
@@ -171,7 +194,9 @@ export class LiveManager {
     return current.manage(r.action, r.participant);
   }
   close() {
-    this.room?.close("STOPPED");
+    const room = this.room;
+    room?.close("STOPPED");
+    return !!room;
   }
 }
 
@@ -184,6 +209,7 @@ class Room {
   private readonly peers = new Map<string, Peer>();
   private readonly used = new Set<string>();
   private invitation?: Buffer;
+  private claimBy = 0;
   private socket?: WebSocket;
   private timer?: NodeJS.Timeout;
   private state: "CONNECTING" | "ACTIVE" | "CLOSED" = "CONNECTING";
@@ -254,6 +280,9 @@ class Room {
     this.counts();
     const cap = hex(32);
     this.invitation = this.hash(cap);
+    this.claimBy = this.settings.mobile
+      ? Math.min(this.expires, Date.now() + 120000)
+      : this.expires;
     this.state = "ACTIVE";
     this.record("STARTED");
     this.timer = setInterval(() => {
@@ -278,17 +307,17 @@ class Room {
         this.close("BLOCKED");
       }
     }, 10000);
+    const invitation = [
+      Buffer.from(this.keys.publicKey).toString("hex"),
+      this.epoch,
+      cap,
+    ].join(".");
+    const route = this.settings.mobile
+      ? "/mobile/#" + this.room + "."
+      : "/login/?room=" + this.room + "#";
     return {
       ...this.status(),
-      link:
-        "http://127.0.0.1:8789/login/?room=" +
-        this.room +
-        "#" +
-        [
-          Buffer.from(this.keys.publicKey).toString("hex"),
-          this.epoch,
-          cap,
-        ].join("."),
+      link: "http://127.0.0.1:8789" + route + invitation,
     };
   }
   status() {
@@ -386,6 +415,7 @@ class Room {
         check(
           body.action === "join" &&
             typeof body.cap === "string" &&
+            Date.now() < this.claimBy &&
             this.invitation &&
             timingSafeEqual(this.invitation, this.hash(body.cap)),
           "Bad invitation",
@@ -404,6 +434,10 @@ class Room {
     }
     this.counts();
     if (!p) {
+      if (this.settings.mobile) {
+        this.invitation?.fill(0);
+        this.invitation = undefined;
+      }
       this.used.add(m.key);
       p = {
         id,
@@ -501,6 +535,7 @@ class Room {
     clearInterval(this.timer);
     for (const peer of this.peers.values()) peer.verifier?.fill(0);
     this.peers.clear();
+    this.invitation?.fill(0);
     this.invitation = undefined;
     this.hmac.fill(0);
     this.keys.secretKey.fill(0);
@@ -547,15 +582,24 @@ export async function live(db: Journal, command: string, o: Data) {
   });
   try {
     console.log(
-      "Disposable loopback only. Local data counts will be visible to approved viewers. Type share to start.",
+      "Disposable loopback only. Approved viewers see local counts. Type share for a reusable invitation or share-mobile for one browser with a two-minute claim window.",
       await manager.action(request),
     );
     for await (const line of terminal) {
       const [name, participant] = line.trim().split(/\s+/);
       if (name === "stop") break;
-      if (!["share", "status", "approve", "resend", "revoke"].includes(name)) {
+      if (
+        ![
+          "share",
+          "share-mobile",
+          "status",
+          "approve",
+          "resend",
+          "revoke",
+        ].includes(name)
+      ) {
         console.log(
-          "Use share, status, approve ID, resend ID, revoke ID or stop",
+          "Use share, share-mobile, status, approve ID, resend ID, revoke ID or stop",
         );
         continue;
       }
@@ -563,7 +607,11 @@ export async function live(db: Journal, command: string, o: Data) {
         console.log(
           await manager.action({
             ...request,
-            action: name === "share" ? "start" : (name as Command),
+            action:
+              name === "share" || name === "share-mobile"
+                ? "start"
+                : (name as Command),
+            ...(name === "share-mobile" ? { mobile: true } : {}),
             participant,
           }),
         );
