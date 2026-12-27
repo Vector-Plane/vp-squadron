@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "channel": "development",
+  "signature": "UNSIGNED",
+  "publish": false,
+  "r2": { "enabled": false, "bucket": null, "credentials": null },
+  "gates": [
+    "clean-reviewed-source-revision",
+    "reproducible-build-and-provenance",
+    "platform-install-upgrade-rollback-removal",
+    "dependency-advisory-and-license-review",
+    "trusted-signatures-and-revocation",
+    "independent-verification",
+    "explicit-owner-authorization"
+  ],
+  "matrix": [
+    {
+      "os": "linux",
+      "arch": "x64",
+      "formats": ["deb", "tar.gz"],
+      "status": "DEVELOPMENT_ONLY"
+    },
+    { "os": "linux", "arch": "arm64", "formats": [], "status": "NOT_EXECUTED" },
+    { "os": "win32", "arch": "x64", "formats": [], "status": "NOT_EXECUTED" },
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "formats": [],
+      "status": "NOT_EXECUTED"
+    },
+    { "os": "darwin", "arch": "x64", "formats": [], "status": "NOT_EXECUTED" }
+  ]
+}

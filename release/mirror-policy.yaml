@@ -1,0 +1,14 @@
+apiVersion: squadron/v3
+kind: MirrorPolicy
+mode: OFFLINE_PREVIEW
+provider: R2
+network: false
+publication: BLOCKED
+allowlist:
+  - LICENSE.md
+  - THIRD-PARTY-NOTICES.txt
+  - sbom.cdx.json
+  - SHA256SUMS
+  - squadron-3.0.0-linux-x64.tar.gz
+  - squadron_3.0.0~dev1_amd64.deb
+  - vectorplane-squadron-3.0.0.tgz
