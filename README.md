@@ -13,7 +13,7 @@ VectorPlane Squadron is a local-first engineering workbench that runs **alongsid
 
 You can use any of these tools independently. No native integration is required. Your mission journal, checkpoints and evidence stay local. [See which tools Squadron can detect](#extensions-and-hosts).
 
-[**Quick start**](#quick-start) · [**Workbench**](#workbench) · [**Runbook**](#runbook) · [**Releases**](#releases) · [**CLI reference**](#cli-reference) · [**Contributing**](#contributing)
+[**Product page**](https://vector-plane.github.io/vp-squadron/) · [**Quick start**](#quick-start) · [**Workbench**](#workbench) · [**Runbook**](#runbook) · [**Releases**](#releases) · [**CLI reference**](#cli-reference) · [**Contributing**](#contributing)
 
 > **Development preview · 3.0.0**
 >
@@ -391,6 +391,6 @@ Run type checking, lint and the build before submitting. Keep new behavioral sce
 
 The [VectorPlane Squadron Community License 1.0](LICENSE.md) permits study, modification, forks, free redistribution under the same terms and internal business use. You can sell products you build with Squadron. Selling Squadron itself or offering paid access to a modified or original version requires separate permission.
 
-The cover illustration depicts the task room and planning board. VectorPlane reserves its trademark rights. Keep the license and attribution notices with redistributed copies.
+The cover illustration depicts the task room and planning board. VectorPlane reserves its trademark rights. The [tool badges](assets/badges/NOTICE.md) identify independent products. Their owners retain the respective trademarks. Keep the license and attribution notices with redistributed copies.
 
 Copyright © 2026 Sergio D. Storino Junior · [VectorPlane](https://vectorplane.ai) · [Project contacts](GOVERNANCE.md)

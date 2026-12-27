@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "build:pages": "NEXT_TELEMETRY_DISABLED=1 next build site --webpack && node site/assets.mts",
     "build": "NEXT_TELEMETRY_DISABLED=1 next build --webpack",
     "typecheck": "tsc --noEmit",
     "lint": "eslint app planning"

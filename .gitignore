@@ -7,6 +7,8 @@ dist/
 *.log
 .next/
 apps/workbench/out/
+apps/workbench/site/out/
+apps/workbench/site/next-env.d.ts
 *.tsbuildinfo
 release/output/
 
