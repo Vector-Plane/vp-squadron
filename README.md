@@ -4,12 +4,14 @@
 
 VectorPlane Squadron is a local-first engineering workbench that runs **alongside your editor and AI assistants**. Plan a task on the Kanban board, write code with your usual tools, then return to Squadron to review the evidence and decide what comes next.
 
-![Claude Code](assets/badges/claude-code.svg)
-![Codex](assets/badges/codex.svg)
-![Cursor](assets/badges/cursor.svg)
-![Gemini CLI](assets/badges/gemini-cli.svg)
-![GitHub Copilot](assets/badges/github-copilot.svg)
-![Grok](assets/badges/grok.svg)
+<p align="center">
+  <a href="#extensions-and-hosts"><img src="assets/badges/brands/claude-code.svg" width="133" height="32" alt="Claude Code"></a>
+  <a href="#extensions-and-hosts"><img src="assets/badges/brands/codex.svg" width="93" height="32" alt="Codex"></a>
+  <a href="#extensions-and-hosts"><img src="assets/badges/brands/cursor.svg" width="96" height="32" alt="Cursor"></a>
+  <a href="#extensions-and-hosts"><img src="assets/badges/brands/gemini-cli.svg" width="119" height="32" alt="Gemini CLI"></a>
+  <a href="#extensions-and-hosts"><img src="assets/badges/brands/github-copilot.svg" width="146" height="32" alt="GitHub Copilot"></a>
+  <a href="#extensions-and-hosts"><img src="assets/badges/brands/grok.svg" width="84" height="32" alt="Grok"></a>
+</p>
 
 You can use any of these tools independently. No native integration is required. Your mission journal, checkpoints and evidence stay local. [See which tools Squadron can detect](#extensions-and-hosts).
 

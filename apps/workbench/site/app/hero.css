@@ -1,0 +1,141 @@
+.motion-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ticket {
+  animation: transfer 9s ease-in-out infinite;
+}
+.check {
+  animation: complete 9s ease-in-out infinite;
+}
+.code {
+  animation: type-line 4.8s ease-in-out infinite;
+  transform-box: fill-box;
+}
+.packet {
+  opacity: 0;
+  animation: transmit 3.6s linear infinite;
+}
+.pulse {
+  opacity: 0;
+  animation: receive 3.6s ease-out infinite;
+}
+.art[data-playing="false"] .motion-layer * {
+  animation-play-state: paused;
+}
+#hero-motion {
+  position: absolute;
+  bottom: 6%;
+  right: 12%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 42px;
+  height: 40px;
+  background: #0d172e;
+  color: #d2faff;
+  border: 1px solid #46637f;
+  border-radius: 4px;
+}
+#hero-motion:hover {
+  border-color: #5defff;
+}
+@keyframes transfer {
+  0%,
+  16% {
+    transform: translate(0, 0);
+    color: #39c9ee;
+  }
+  26%,
+  47% {
+    transform: translate(106px, 23px);
+    color: #ffae60;
+  }
+  58%,
+  84% {
+    transform: translate(209px, 45px);
+    color: #49e2b1;
+    opacity: 1;
+  }
+  90% {
+    transform: translate(209px, 45px);
+    opacity: 0;
+  }
+  91% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(0, 0);
+    color: #39c9ee;
+    opacity: 1;
+  }
+}
+@keyframes complete {
+  0%,
+  57%,
+  90%,
+  100% {
+    opacity: 0;
+  }
+  61%,
+  84% {
+    opacity: 1;
+  }
+}
+@keyframes type-line {
+  0%,
+  85%,
+  100% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  15%,
+  68% {
+    opacity: 0.9;
+    transform: scaleX(1);
+  }
+}
+@keyframes transmit {
+  0% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  4%,
+  24% {
+    opacity: 1;
+  }
+  28%,
+  100% {
+    opacity: 0;
+    transform: translateX(100px);
+  }
+}
+@keyframes receive {
+  0% {
+    opacity: 1;
+    transform: scale(0.5);
+  }
+  32%,
+  100% {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+@media (max-width: 720px) {
+  #hero-motion {
+    right: 6%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion-layer,
+  #hero-motion {
+    display: none;
+  }
+  .motion-layer * {
+    animation: none;
+  }
+}

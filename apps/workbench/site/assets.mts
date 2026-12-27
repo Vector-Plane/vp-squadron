@@ -12,12 +12,12 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const assets = [
   "assets/squadron-banner.webp",
   "packages/workbench-kit/mark.png",
-  "assets/badges/claude-code.svg",
-  "assets/badges/codex.svg",
-  "assets/badges/cursor.svg",
-  "assets/badges/gemini-cli.svg",
-  "assets/badges/github-copilot.svg",
-  "assets/badges/grok.svg",
+  "assets/badges/brands/claude-code.svg",
+  "assets/badges/brands/codex.svg",
+  "assets/badges/brands/cursor.svg",
+  "assets/badges/brands/gemini-cli.svg",
+  "assets/badges/brands/github-copilot.svg",
+  "assets/badges/brands/grok.svg",
 ];
 
 mkdirSync(site + "media", { recursive: true });

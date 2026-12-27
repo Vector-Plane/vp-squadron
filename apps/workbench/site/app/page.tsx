@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Hero } from "./hero";
 import { Icon, Mark } from "../../app/controls";
 
 const repo = "https://github.com/Vector-Plane/vp-squadron";
@@ -252,13 +253,7 @@ export default function Page() {
                 </a>
               </div>
             </div>
-            <div className="art" aria-hidden="true">
-              <img
-                src={media + "squadron-banner.webp"}
-                alt=""
-                fetchPriority="high"
-              />
-            </div>
+            <Hero pt={pt} src={media + "squadron-banner.webp"} />
           </div>
         </section>
         <section className="wrap tools">
