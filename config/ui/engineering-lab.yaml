@@ -1,0 +1,16 @@
+apiVersion: squadron/v3
+kind: WorkbenchSurface
+id: engineering-lab
+version: 1.0.0
+publisher: vectorplane
+route: "#engineering-lab"
+group: assurance
+en: Engineering lab
+pt: Laboratório
+permission: harness.read
+source: evidence
+activation: on-demand
+dependencies: []
+retention: memory
+navigation: keyboard
+evidence: wb-case-api

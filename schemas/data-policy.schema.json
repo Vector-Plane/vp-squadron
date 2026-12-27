@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "windows", "holds", "requireEncryption"],
+  "properties": {
+    "version": { "const": 1 },
+    "windows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snapshots": { "$ref": "#/definitions/window" },
+        "exports": { "$ref": "#/definitions/window" },
+        "evidence": { "$ref": "#/definitions/window" },
+        "knowledge": { "$ref": "#/definitions/window" },
+        "sessions": { "$ref": "#/definitions/window" },
+        "audit": { "$ref": "#/definitions/window" }
+      }
+    },
+    "holds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "snapshots",
+          "exports",
+          "evidence",
+          "knowledge",
+          "sessions",
+          "audit",
+          "*"
+        ]
+      }
+    },
+    "requireEncryption": { "type": "boolean" }
+  },
+  "definitions": {
+    "window": { "type": "integer", "minimum": 1, "maximum": 3650 }
+  }
+}

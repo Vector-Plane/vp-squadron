@@ -1,0 +1,12 @@
+apiVersion: squadron/v3
+kind: Policy
+metadata:
+  id: policies
+  version: 1
+  createdAt: 2026-12-27T14:11:54.226Z
+  owner: maestro
+  classification: PRIVATE
+  provenance: local-cli
+spec:
+  residency: local
+  external: false

@@ -1,0 +1,10 @@
+# {{title}}
+
+Private CLI foundation. Use the pinned Node and npm versions.
+Run `npm ci --ignore-scripts`, `npm run build` and `npm start -- --version`.
+The entry point exposes help and package version only. Invalid options
+return a nonzero exit code and a redacted JSON diagnostic.
+
+Keep command parsing separate from future business operations.
+No credential or network access is required. Observe a reviewed CLI
+using process output and exit codes. Axios does not exercise a CLI.

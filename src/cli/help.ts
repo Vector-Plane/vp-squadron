@@ -1,0 +1,53 @@
+export const help = `Squadron 3.0.0 | JSON output | Node 24
+  squadron (interactive setup or workspace console)
+  setup [--quick | --non-interactive --config FILE.yaml] [--execute]
+  config show|validate|plan|apply|restore  [--config FILE.yaml] [--execute]
+  profiles list|inspect --profile NAME    deployment plan [--profile NAME]
+  workspace add --id ALIAS --target DIR [--workspace GROUP] [--execute]
+  workspace list|select|inspect|remove|link|impact|graph|export|import|reconcile
+  workspace plan|run|resume --mission ID [--step] [--execute]
+  distribution inspect|verify   install|update|rollback|uninstall
+    --file RELEASE.tgz --sha256 SHA256 [--execute --confirm PLAN_ID] (terminal approval)
+  data inventory|retention     backup create|verify|restore --id NAME [--digest SHA256]
+  export|import --id NAME [--scope summary|public] [--execute] [--digest SHA256]
+  ui [--port 4350] [--live]  Local Workbench, --live adds loopback laboratory controls
+  events replay [--after SEQUENCE]   live start|status|stop
+  exchange search|info|list|audit|doctor    exchange install HANDLE --plan
+  start | status | stop (foreground Ctrl+C)   --version
+cd into the approved workspace first. --target must be an existing descendant or .
+  init --target PATH [--dry-run]        doctor --target PATH
+  discover [--incremental]             knowledge query [--scope project]
+  agents list                          capabilities evaluate
+  route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
+  spec validate [--strict]             adr list
+  mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
+  checkpoint list                      api serve --port 4317
+  runbook validate|index|reconcile|status|restore|migrate
+  runbook append --file record.yaml --execute
+  runbook export|handoff export --id NAME
+  handoff import --file bundle.yaml --execute
+  harness init [--execute]             harness catalog
+  verify --run-id ID                   evidence list | quality status | report executive|technical
+  foundry discover | plan --file INPUT.yaml | scaffold [--execute] | reconcile [--file INPUT.yaml] [--execute]
+  blueprint list | inspect --id ID [--version RELEASE] | validate
+  stack inspect | resolve | drift [--component DIR] [--technology NAME]
+  docs discover | resolve | refresh | status | export [--execute]
+  docs project --file public.yaml [--execute]
+  docs query --component DIR --technology NAME --topic TOPIC [--task ID] [--version RELEASE]
+  Registry commands default offline. Explicit --online --technology NAME for resolve/refresh only.
+  docs build [--sample]                docs preview --port 4318
+  skills list|inspect|validate|discover|resolve|lock|evaluate|run|resume|export|install|approve|revoke|deprecate|plan-update|propose
+  git status|validate-message --file message.txt|commit-message|commit   runbook skills
+  plugins discover|list|inspect|validate|scaffold|plan-install|install|approve|activate|invoke|deactivate
+  plugins status|health|capabilities|plan-update|update|rollback|lock|verify|export|import|conformance|audit|revoke
+  host discover|list|inspect|doctor|configure|rollback|capabilities|conformance   runtime list|health
+  harness discover|list|inspect|plan|report     session list|export-handoff|resume|cancel
+  control-center start --port 4320             mcp serve
+  intent inspect --file intent.yaml         requirements validate    trace explain --id NODE
+  graph export      impact plan --path FILE   mission simulate --file graph.yaml --dry-run
+  policy explain --action NAME     approval status|revoke --id ID     tools list|inspect|authorize|invoke
+  trust inventory|sbom    provenance record|verify --id ID --path FILE    release propose|readiness
+  observe timeline|trace   budget status|forecast    conformance catalog|run|report
+  Use --execute only for reviewed operations. It cannot grant restricted authority.
+--target defaults to . after adoption. Input files relative to target. Handoff import reads from workspace.
+Run traffic using node dist/cli.js run in the reviewed sibling. No provider, commit or deployment calls.`;

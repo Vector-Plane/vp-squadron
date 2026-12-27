@@ -1,0 +1,89 @@
+apiVersion: squadron/v3
+kind: Skill
+metadata:
+  id: squadron.git.message-validation
+  name: message-validation
+  namespace: squadron.git
+  version: 1.0.0
+  description: Validate exact Conventional Commit bytes without writing the repository.
+  owner: Squadron maintainers
+  license: UNLICENSED
+  provenance: bundled-source
+  status: ACTIVE
+  classification: PRIVATE
+spec:
+  applicability:
+    intents:
+    - validate-message
+    - review-commit-message
+    roles:
+    - discovery
+    minimumGrade: G0
+    excludes:
+    - production
+    - automatic-push
+    - rewrite-history
+    risk: low
+    scope: global
+    technologies:
+    - name: node
+      range: '>=24.14 <25'
+  capabilities:
+    required:
+    - git.validate
+    optional: []
+    executionMode: guard
+    requestedPermissions:
+    - resource: project
+      action: git.validate
+    effects: read
+  policies:
+  - squadron.core.no-escalation
+  - squadron.core.local-only
+  - squadron.git.no-automatic-coauthors
+  - squadron.git.require-approval
+  dependencies: []
+  conflicts: []
+  inputs:
+    scope: project-relative
+    task: stable-id
+  outputs:
+    artifact: validation-report
+    acceptance: Review validation-report against the authorized task and current scope.
+    evidence: Input hashes and observed validation-report with limitations
+  resources:
+    references:
+    - SQUADRON.md
+    - SKILL.md
+    cache: match-version-and-digest
+  workflow:
+    steps:
+    - preflight
+    - observe
+    - validate
+    - checkpoint
+    condition: Approved context and available capabilities
+    maxAttempts: 2
+    timeoutMs: 30000
+    contextBytes: 4096
+    checkpoint: journal
+    idempotency: read-only
+    cleanup: Release the lease and retain redacted evidence
+  validation:
+    validators:
+    - conventional-header
+    - no-coauthor
+    - no-promotion
+    - dco
+    independentReview: Separate qualified reviewer for critical decisions
+  lifecycle:
+    migration: Review the proposed delta and resolve a new lock
+    rollback: Replan using the prior reviewed digest
+    revocation: Block pinned calls and preserve checkpoints
+  telemetry:
+    metrics:
+    - duration-ms
+    - context-bytes
+    - result
+    redaction: digests-only
+  example: 'fix(adapter): preserve Codex response metadata'

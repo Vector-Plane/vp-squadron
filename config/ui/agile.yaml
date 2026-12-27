@@ -1,0 +1,17 @@
+apiVersion: squadron/v3
+kind: WorkbenchSurface
+id: agile
+version: 1.0.0
+publisher: vectorplane
+route: "#agile"
+group: workspace
+en: Agile
+pt: Sprints
+permission: mission.inspect
+source: sprints
+activation: on-demand
+dependencies:
+  - pipeline
+retention: memory
+navigation: keyboard
+evidence: wb-case-api

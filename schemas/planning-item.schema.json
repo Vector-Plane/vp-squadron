@@ -1,0 +1,153 @@
+{
+  "$id": "squadron.planning.item.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9-]{0,23}$"
+    },
+    "type": {
+      "enum": ["release", "epic", "feature", "story", "task", "bug"]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[^\\u0000-\\u001F\\u007F\\u202a-\\u202e\\u2066-\\u2069<>]+$"
+    },
+    "sprint": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9-]{0,23}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "points": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "parent": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9-]{0,23}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "depends": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 12,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9-]{0,23}$"
+      },
+      "uniqueItems": true
+    },
+    "evidence": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "acceptance": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[^\\u0000-\\u001F\\u007F\\u202a-\\u202e\\u2066-\\u2069<>]+$"
+    },
+    "owner": {
+      "const": "local-operator"
+    },
+    "state": {
+      "enum": [
+        "backlog",
+        "specification",
+        "planning",
+        "ready",
+        "in_progress",
+        "review",
+        "verification",
+        "harness_e2e",
+        "done",
+        "blocked",
+        "failed",
+        "canceled",
+        "reopened"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 24,
+      "pattern": "^[^\\u0000-\\u001F\\u007F\\u202a-\\u202e\\u2066-\\u2069<>]+$"
+    },
+    "startedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[^\\u0000-\\u001F\\u007F\\u202a-\\u202e\\u2066-\\u2069<>]+$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "finishedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[^\\u0000-\\u001F\\u007F\\u202a-\\u202e\\u2066-\\u2069<>]+$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source": {
+      "enum": ["operator", "import"]
+    }
+  },
+  "required": [
+    "key",
+    "type",
+    "title",
+    "sprint",
+    "points",
+    "parent",
+    "depends",
+    "evidence",
+    "acceptance",
+    "owner",
+    "state",
+    "createdAt",
+    "startedAt",
+    "finishedAt",
+    "source"
+  ]
+}

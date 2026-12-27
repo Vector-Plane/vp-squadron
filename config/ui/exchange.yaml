@@ -1,0 +1,16 @@
+apiVersion: squadron/v3
+kind: WorkbenchSurface
+id: exchange
+version: 1.0.0
+publisher: vectorplane
+route: "#exchange"
+group: operations
+en: Exchange
+pt: Exchange
+permission: plugin.read
+source: packages
+activation: on-demand
+dependencies: []
+retention: memory
+navigation: keyboard
+evidence: wb-case-api

@@ -1,0 +1,68 @@
+apiVersion: squadron.plugins/v1
+kind: Plugin
+metadata:
+  id: squadron.inventory
+  version: 1.0.0
+  name: Inventory counters
+  description: Read recorded inventory counts and check the inventory contract.
+  owner: squadron
+  source: official
+  classification: PRIVATE
+  license: UNLICENSED
+spec:
+  packaging: 1
+  compatibility:
+    squadron: ^3.0.0
+    sdk: ^1.0.0
+    node: ">=24.14 <25"
+    os:
+      - "*"
+    arch:
+      - "*"
+    requires:
+      - inventory
+  entrypoint: operators.yaml
+  operatorHash: 76a54328e795254ea1f7180396abf34a13cd8cce260cfcd17986c2a9524c47f3
+  mode: declarative-v1
+  dependencies: []
+  optionalDependencies: []
+  conflicts: []
+  requestedPermissions:
+    filesystem: []
+    network: false
+    secrets: []
+    data: project-aggregates
+  config:
+    maxRecords: 20000
+  budgets:
+    timeoutMs: 1000
+    maxConcurrentInvocations: 1
+    maxOutputBytes: 1024
+  lifecycle:
+    autoActivate: false
+    checkpoint: v1
+    restartAttempts: 0
+    gracefulShutdownSeconds: 2
+  governance:
+    policyRefs:
+      - squadron.plugin.trust
+    reviewRequired: true
+    publish: false
+    evidence: journal-v1
+  extensions:
+    - point: discovery.code-analysis
+      contractVersion: 1
+      capability: inventory.summary
+      effectClass: READ
+      operator: inventory.summary
+      input: empty-v1
+      output: inventory-v1
+      scope: project-aggregates
+    - point: skills.validator
+      contractVersion: 1
+      capability: inventory.consistency
+      effectClass: READ
+      operator: inventory.consistency
+      input: empty-v1
+      output: consistency-v1
+      scope: project-aggregates

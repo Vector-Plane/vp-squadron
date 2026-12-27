@@ -1,0 +1,60 @@
+apiVersion: squadron.plugins/v1
+kind: Plugin
+metadata:
+  id: example.coverage
+  version: 1.0.0
+  name: Coverage report
+  description: Report documentation lock counts from the recorded snapshot.
+  owner: example
+  source: local
+  classification: PRIVATE
+  license: UNLICENSED
+spec:
+  packaging: 1
+  compatibility:
+    squadron: ^3.0.0
+    sdk: ^1.0.0
+    node: ">=24.14 <25"
+    os:
+      - "*"
+    arch:
+      - "*"
+    requires:
+      - inventory
+  entrypoint: operators.yaml
+  operatorHash: 79e624a6bd26315b83d4064be605bd142aa204dba5a858fe2c18a544c4a3cfc8
+  mode: declarative-v1
+  dependencies: []
+  optionalDependencies: []
+  conflicts: []
+  requestedPermissions:
+    filesystem: []
+    network: false
+    secrets: []
+    data: project-aggregates
+  config:
+    maxRecords: 20000
+  budgets:
+    timeoutMs: 1000
+    maxConcurrentInvocations: 1
+    maxOutputBytes: 1024
+  lifecycle:
+    autoActivate: false
+    checkpoint: v1
+    restartAttempts: 0
+    gracefulShutdownSeconds: 2
+  governance:
+    policyRefs:
+      - squadron.plugin.trust
+    reviewRequired: true
+    publish: false
+    evidence: journal-v1
+  extensions:
+    - point: documentation.lookup
+      contractVersion: 1
+      capability: example.coverage
+      effectClass: READ
+      operator: documentation.coverage
+      input: empty-v1
+      output: coverage-v1
+      scope: project-aggregates

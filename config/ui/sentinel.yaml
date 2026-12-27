@@ -1,0 +1,16 @@
+apiVersion: squadron/v3
+kind: WorkbenchSurface
+id: sentinel
+version: 1.0.0
+publisher: vectorplane
+route: "#sentinel"
+group: assurance
+en: Sentinel
+pt: Sentinela
+permission: conformance.read
+source: decisions
+activation: on-demand
+dependencies: []
+retention: memory
+navigation: keyboard
+evidence: wb-case-api

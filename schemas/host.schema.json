@@ -1,0 +1,76 @@
+{
+  "$id": "urn:squadron:host-inventory:v1",
+  "type": "array",
+  "maxItems": 64,
+  "uniqueItems": true,
+  "items": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z-]{1,40}$"
+      },
+      "kind": {
+        "enum": ["runtime", "agent-cli", "ambiguous-cli", "editor"]
+      },
+      "installation": {
+        "enum": ["DETECTED", "NOT_FOUND", "UNKNOWN", "UNREACHABLE"]
+      },
+      "identity": {
+        "enum": ["VERIFIED", "UNKNOWN"]
+      },
+      "observedVersion": {
+        "type": ["string", "null"],
+        "pattern": "^\\d+\\.\\d+\\.\\d+$"
+      },
+      "method": {
+        "type": "string"
+      },
+      "fingerprint": {
+        "type": ["string", "null"],
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "pathTrust": {
+        "enum": ["RUNNING_PROCESS", "REVIEW_REQUIRED", "UNKNOWN", "UNVERIFIED"]
+      },
+      "authentication": {
+        "enum": ["UNKNOWN", "NOT_APPLICABLE"]
+      },
+      "permission": {
+        "enum": ["REQUIRED", "APPROVED_SCOPE"]
+      },
+      "health": {
+        "enum": ["READY", "UNKNOWN"]
+      },
+      "integration": {
+        "enum": ["METADATA_ONLY", "REPOSITORY_MODE"]
+      },
+      "evidence": {
+        "enum": ["VERIFIED", "NOT_EXECUTED"]
+      },
+      "features": {
+        "type": "array",
+        "items": {
+          "enum": ["local-inventory", "journal", "file-handoff"]
+        }
+      }
+    },
+    "required": [
+      "id",
+      "kind",
+      "installation",
+      "identity",
+      "observedVersion",
+      "method",
+      "fingerprint",
+      "pathTrust",
+      "authentication",
+      "permission",
+      "health",
+      "integration",
+      "evidence",
+      "features"
+    ],
+    "additionalProperties": false
+  }
+}

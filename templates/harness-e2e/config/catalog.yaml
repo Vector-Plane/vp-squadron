@@ -1,0 +1,19 @@
+version: http-v1
+environment: local
+scenarios:
+  - id: control
+    risk: operational state disclosure
+    personas: [anonymous]
+    journey: [status, method, missing]
+    contract: read-only status with correlation, cache policy and version
+  - id: session
+    risk: cross-session exposure or duplicate effects
+    personas: [alpha, beta]
+    journey: [anonymous, loginA, loginB, lower, upper, createA, createB, conflict, read, isolated, remove, absent, logoutA, logoutB, revoked, renew, endRenewed]
+    contract: session isolation, bounded input, concurrent replay, readback and revocation
+    recovery: issue a fresh synthetic session after revocation
+    cleanup: DELETE each session, server expiry after 120 seconds
+  - id: dependency
+    risk: dependency outage
+    status: NOT_EXECUTED
+    reason: no approved infrastructure fault injector

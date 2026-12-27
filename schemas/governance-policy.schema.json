@@ -1,0 +1,83 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "deny",
+    "maxParallel",
+    "maxAttempts",
+    "maxWallMs",
+    "reserveMs",
+    "scopes"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "deny": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z.*-]{1,64}$"
+      },
+      "uniqueItems": true,
+      "maxItems": 100
+    },
+    "maxParallel": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6
+    },
+    "maxAttempts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "maxWallMs": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 300000
+    },
+    "reserveMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30000
+    },
+    "scopes": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "id",
+          "deny"
+        ],
+        "properties": {
+          "scope": {
+            "enum": [
+              "actor",
+              "task",
+              "mission",
+              "component"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "deny": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z.*-]{1,64}$"
+            },
+            "uniqueItems": true,
+            "maxItems": 100
+          }
+        }
+      }
+    }
+  }
+}

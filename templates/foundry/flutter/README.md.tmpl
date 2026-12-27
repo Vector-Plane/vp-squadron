@@ -1,0 +1,16 @@
+# {{title}}
+
+A private web client shell. The only screen displays the configured title.
+Business workflows and data access require a separate reviewed specification.
+
+Use the stable Flutter 3.35.4 SDK with Dart 3.9.2.
+
+1. Review the lockfile and use `flutter pub get --offline --enforce-lockfile` with a populated cache.
+2. Run `dart format --output=none --set-exit-if-changed lib` and `flutter analyze --no-pub`.
+3. Run `flutter build web --no-pub` to produce static output under build/web.
+4. Preview with `flutter run -d web-server --no-pub --web-hostname 127.0.0.1`. Confirm browser accessibility separately.
+
+The browser receives all bundled assets. Keep sensitive configuration out of the bundle.
+No environment variables or external services are required by the application.
+Review all generated static assets and hosting headers before any approved deployment.
+Use the independent sibling harness for HTTP journeys only.

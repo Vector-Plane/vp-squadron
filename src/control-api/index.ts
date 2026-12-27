@@ -1,0 +1,585 @@
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { randomBytes, timingSafeEqual, randomUUID } from "node:crypto";
+import { readFileSync, unlinkSync, writeFileSync, lstatSync } from "node:fs";
+import { check, safe, pkg, digest } from "../policies/files.js";
+import { decide, enforce, audit } from "../governance/index.js";
+import type { Journal } from "../storage/journal.js";
+import { Maestro } from "../maestro/index.js";
+import { bundle } from "../runbook/index.js";
+import { refreshPlan } from "../hosts/index.js";
+import { workbenchAsset, ensureWorkbench } from "./assets.js";
+import { gitSummary, workbenchView } from "./workbench.js";
+import { LiveManager, type LiveRequest } from "../live/index.js";
+import { planningCommand, planningView } from "../planning/index.js";
+import { replay, snapshot, extensionSnapshot, mayInspect } from "./state.js";
+import type { Data } from "../domain/record.js";
+const headers = {
+  "Cache-Control": "no-store",
+  "Content-Security-Policy":
+    "default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+};
+const random = () => randomBytes(32).toString("hex");
+function json(res: ServerResponse, status: number, value: unknown) {
+  if (res.destroyed || res.writableEnded) return;
+  res.writeHead(status, {
+    ...headers,
+    "Content-Type": "application/json; charset=utf-8",
+  });
+  res.end(JSON.stringify(value));
+}
+async function body(req: IncomingMessage) {
+  if (
+    !/^application\/json(?:;\s*charset=utf-8)?$/i.test(
+      req.headers["content-type"] ?? "",
+    ) ||
+    req.headers["content-encoding"]
+  )
+    return null;
+  const pieces: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 2048) return null;
+      pieces.push(chunk);
+    }
+    const x = JSON.parse(Buffer.concat(pieces).toString());
+    if (!x || Array.isArray(x) || typeof x !== "object") return null;
+    return x as Data;
+  } catch {
+    return null;
+  }
+}
+const actions = new Map([
+  ["refresh", "host.read"],
+  ["plan", "mission.plan"],
+  ["run", "mission.run"],
+  ["resume", "mission.resume"],
+  ["pause", "mission.pause"],
+  ["handoff", "handoff.export"],
+]);
+type Active = { lease: ReturnType<Journal["lease"]>; pause?: string };
+async function perform(
+  db: Journal,
+  payload: Data,
+  res: ServerResponse,
+  active: Map<string, Active>,
+) {
+  const { action, id, sequence, mission } = payload;
+  const operation = actions.get(action);
+  const needsMission = ["plan", "run", "resume", "pause"].includes(action);
+  if (
+    !operation ||
+    !Number.isSafeInteger(sequence) ||
+    typeof id !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,64}$/.test(id) ||
+    Object.keys(payload).some(
+      (k) => !["id", "action", "sequence", "mission"].includes(k),
+    ) ||
+    (needsMission
+      ? typeof mission !== "string" ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(mission)
+      : mission !== undefined)
+  )
+    return json(res, 400, { error: "Invalid local action or arguments" });
+  const decision = decide(
+    db,
+    operation,
+    mission ?? action,
+    mission ? { mission } : {},
+  );
+  if (decision.decision !== "ALLOW")
+    return json(res, 403, {
+      error: "Restricted by project policy",
+      decision: decision.decision,
+    });
+  const key = digest(id).slice(0, 32),
+    path = "operations/center/" + key + ".yaml";
+  const before = db.records.get(path);
+  const requestHash = digest(
+    JSON.stringify([action, id, sequence, mission ?? null]),
+  );
+  if (before) {
+    if (before.spec.requestHash !== requestHash)
+      return json(res, 409, { error: "Idempotency key already used" });
+    return json(res, 200, {
+      status: before.spec.status,
+      sequence: db.seq,
+      replayed: true,
+      outcome: before.spec.outcome,
+    });
+  }
+  if (sequence !== db.seq)
+    return json(res, 409, {
+      error: "Journal changed. Refresh before acting.",
+      sequence: db.seq,
+    });
+  const motor = needsMission ? new Maestro(db, mission) : undefined;
+  const command = (status: string) =>
+    db.change(
+      path,
+      "HostRecord",
+      "center-" + key,
+      {
+        category: "control-command",
+        status,
+        requestHash,
+        decision: decision.id,
+        action,
+        mission: mission ?? null,
+      },
+      "CENTER_" + status,
+    );
+  if (action === "pause") {
+    // Only the owning Maestro may serialize a pause while holding its fence.
+    const worker = active.get(mission);
+    if (!worker || worker.pause || motor!.get("mission").state !== "RUNNING")
+      return json(res, 409, {
+        error:
+          "Pause requires a running mission owned by this service with no pending pause. Use the owning host otherwise.",
+      });
+    db.commit([audit(db, decision), command("PENDING")], worker.lease);
+    worker.pause = path;
+    try {
+      db.heartbeat(worker.lease);
+      const result = motor!.pause();
+      db.commit([command(result.status)], worker.lease);
+      return json(res, 200, { ...result, sequence: db.seq });
+    } catch {
+      // Preserve PENDING if ownership changed. Never retry an uncertain signal.
+      db.commit([command("REVIEW_REQUIRED")], worker.lease);
+      return json(res, 409, {
+        error: "Reconcile pause intent with the mission and its checkpoint.",
+      });
+    }
+  }
+  if (action === "refresh") {
+    const { items } = refreshPlan(db);
+    db.commit([audit(db, decision), ...items, command("RECORDED")]);
+    return json(res, 200, { status: "RECORDED", sequence: db.seq });
+  }
+  db.commit([audit(db, decision), command("PENDING")]);
+  let worker: Active | undefined;
+  function finish(status: string) {
+    const batch = [command(status)];
+    if (worker?.pause) {
+      const pause = db.records.get(worker.pause);
+      if (pause?.spec.status === "PAUSE_REQUESTED") {
+        const outcome = status === "SUSPENDED" ? "PAUSED" : "REVIEW_REQUIRED";
+        batch.push(
+          db.change(
+            worker.pause,
+            "HostRecord",
+            pause.metadata.id,
+            { ...pause.spec, outcome },
+            "CENTER_PAUSE_" + outcome,
+          ),
+        );
+      }
+    }
+    db.commit(batch);
+  }
+  try {
+    enforce(db, operation, mission ?? action, mission ? { mission } : {});
+    let status = "RECORDED";
+    if (action === "plan") {
+      const planned = motor!.plan();
+      if ("status" in planned && planned.status === "BLOCKED")
+        status = "BLOCKED";
+    } else if (action === "handoff") bundle(db, "center-" + key);
+    else
+      status = (
+        await motor!.run(action === "resume", (lease) => {
+          worker = { lease };
+          active.set(mission, worker);
+        })
+      ).state;
+    finish(status);
+    return json(res, 200, {
+      status,
+      sequence: db.seq,
+      ...(action === "handoff"
+        ? { file: ".squadron/center-" + key + ".yaml" }
+        : {}),
+    });
+  } catch {
+    try {
+      finish("REVIEW_REQUIRED");
+    } catch {
+      /* The PENDING record requires manual reconciliation. */
+    }
+    return json(res, 409, {
+      error:
+        "Inspect mission state, workspace and lease. Reconcile any pending effects before retrying.",
+    });
+  } finally {
+    if (worker && active.get(mission) === worker) active.delete(mission);
+  }
+}
+export async function startCenter(
+  db: Journal,
+  port: number,
+  workbench = false,
+  enableLive = false,
+) {
+  check(
+    Number.isInteger(port) && port >= 1024 && port <= 65535,
+    "Use port 1024..65535",
+  );
+  check(
+    process.platform !== "win32" && process.getuid,
+    "Private file permissions require a POSIX host",
+  );
+  enforce(db, "center.start", "loopback");
+  const host = "127.0.0.1:" + port,
+    origin = "http://" + host;
+  const folder = safe(db.root, ".squadron");
+  const permissions = lstatSync(folder);
+  check(
+    permissions.uid === process.getuid() && !(permissions.mode & 0o022),
+    "Private control directory must be owned by the operator and not writable by others",
+  );
+  if (workbench) ensureWorkbench();
+  const keyName = workbench
+    ? ".squadron/workbench.key"
+    : ".squadron/center.key";
+  const keyPath = safe(db.root, keyName);
+  const manager = new LiveManager(db);
+  const pairing = random();
+  const sessions = new Map<string, number>();
+  let owner: string | undefined;
+  let expires: ReturnType<typeof setTimeout> | undefined;
+  const stopSharing = () => {
+    clearTimeout(expires);
+    owner = undefined;
+    manager.close();
+  };
+  const active = new Map<string, Active>();
+  const assets = new Map(
+    [
+      ["/", "index.html"],
+      ["/center.css", "center.css"],
+      ["/center.js", "center.js"],
+    ].map(([url, name]) => [
+      url,
+      readFileSync(safe(pkg, "apps/control-center/" + name)),
+    ]),
+  );
+  if (!workbench)
+    assets.set(
+      "/mark.png",
+      readFileSync(safe(pkg, "packages/workbench-kit/mark.png")),
+    );
+  let windowStart = Date.now(),
+    requests = 0,
+    pairs = 0;
+  const server = createServer(
+    {
+      maxHeaderSize: 8192,
+      requestTimeout: 10000,
+      headersTimeout: 5000,
+      keepAliveTimeout: 3000,
+      connectionsCheckingInterval: 2000,
+    },
+    async (req, res) => {
+      try {
+        const now = Date.now();
+        if (now - windowStart >= 60000) {
+          windowStart = now;
+          requests = 0;
+          pairs = 0;
+        }
+        if (++requests > 180)
+          return json(res, 429, { error: "Request budget exhausted" });
+        if (
+          req.headers.host !== host ||
+          req.socket.remoteAddress !== "127.0.0.1" ||
+          (req.headers.origin !== undefined && req.headers.origin !== origin)
+        )
+          return json(res, 403, { error: "Local origin required" });
+        const url = req.url ?? "";
+        if (workbench && req.method === "GET") {
+          const file = workbenchAsset(url);
+          if (file) {
+            res.writeHead(200, { ...headers, ...file.headers });
+            res.end(file.bytes);
+            return;
+          }
+        }
+        const asset = workbench ? undefined : assets.get(url);
+        if (req.method === "GET" && asset) {
+          res.writeHead(200, {
+            ...headers,
+            "Content-Type":
+              url === "/mark.png"
+                ? "image/png"
+                : (url === "/"
+                    ? "text/html"
+                    : url.endsWith(".css")
+                      ? "text/css"
+                      : "text/javascript") + "; charset=utf-8",
+          });
+          res.end(asset);
+          return;
+        }
+        if (req.method === "GET" && url === "/api/health")
+          return json(res, 200, { status: "READY" });
+        if (
+          req.headers["sec-fetch-site"] &&
+          req.headers["sec-fetch-site"] !== "same-origin"
+        )
+          return json(res, 403, { error: "Same-origin only" });
+        const post = req.method === "POST";
+        if (
+          post &&
+          (req.headers.origin !== origin || req.headers["x-squadron"] !== "1")
+        )
+          return json(res, 403, {
+            error: "Origin and action headers required",
+          });
+        for (const [k, t] of sessions) if (t <= now) sessions.delete(k);
+        if (post && url === "/api/pair") {
+          if (++pairs > 10 || sessions.size >= 12)
+            return json(res, 429, {
+              error: "Too many pairing attempts or open sessions",
+            });
+          const x = await body(req);
+          if (
+            !x ||
+            Object.keys(x).length !== 1 ||
+            typeof x.key !== "string" ||
+            !/^[a-f0-9]{64}$/.test(x.key) ||
+            !timingSafeEqual(Buffer.from(x.key), Buffer.from(pairing))
+          )
+            return json(res, 401, {
+              error: "Pair with the current private key file",
+            });
+          if (decide(db, "center.read", "snapshot").decision !== "ALLOW")
+            return json(res, 403, { error: "Access restricted by policy" });
+          const session = random();
+          sessions.set(digest(session), Date.now() + 1800000);
+          return json(res, 200, { session });
+        }
+        const auth = req.headers.authorization?.match(
+          /^Bearer ([a-f0-9]{64})$/,
+        );
+        if (!auth || !sessions.has(digest(auth[1])))
+          return json(res, 401, { error: "Pairing required" });
+        if (post && url === "/api/logout") {
+          if (owner === digest(auth[1])) stopSharing();
+          sessions.delete(digest(auth[1]));
+          return json(res, 200, { status: "ENDED" });
+        }
+        if (decide(db, "center.read", "snapshot").decision !== "ALLOW")
+          return json(res, 403, { error: "Access restricted by policy" });
+        const cursor = /^\/api\/replay(?:\?after=([0-9]{1,12}))?$/.exec(url);
+        if (
+          cursor ||
+          [
+            "/api/git",
+            "/api/workbench",
+            "/api/planning",
+            "/api/exchange",
+            "/api/live",
+          ].includes(url)
+        ) {
+          const data = post ? await body(req) : null;
+          if ((sessions.get(digest(auth[1])) ?? 0) <= Date.now())
+            return json(res, 401, { error: "Pair again" });
+          if (
+            db.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n !==
+            db.seq
+          )
+            db.reload();
+          if (!mayInspect(db))
+            return json(res, 403, { error: "Restricted by policy" });
+          if (req.method === "GET") {
+            if (cursor) {
+              const after = Number(cursor[1] ?? 0);
+              if (after > db.seq)
+                return json(res, 409, {
+                  error: "Future cursor",
+                  sequence: db.seq,
+                });
+              return json(res, 200, replay(db, after));
+            }
+            if (url === "/api/planning")
+              return json(res, 200, planningView(db));
+            if (url === "/api/git") return json(res, 200, gitSummary(db));
+            if (url === "/api/workbench")
+              return json(res, 200, workbenchView(db, enableLive));
+            if (url === "/api/exchange") {
+              return json(
+                res,
+                200,
+                await (await import("../exchange/index.js")).exchangeView(db),
+              );
+            }
+          }
+          if (post && data) {
+            db.current();
+            if (url === "/api/live") {
+              const caller = digest(auth[1]);
+              if (!enableLive || (owner && owner !== caller))
+                return json(res, 403, {
+                  error:
+                    "Sharing requires the initiating session and explicit --live",
+                });
+              if (
+                !["stop", "revoke"].includes(data.action) &&
+                decide(db, "live.share", "control-center").decision !== "ALLOW"
+              )
+                return json(res, 403, { error: "Sharing disabled" });
+              if (data.action === "start" && owner)
+                return json(res, 409, { error: "Room already assigned" });
+              if (data.action === "start") {
+                owner = caller;
+                expires = setTimeout(
+                  stopSharing,
+                  Math.max(0, sessions.get(caller)! - Date.now()),
+                );
+              }
+              try {
+                const result = await manager.action(data as LiveRequest);
+                if (
+                  data.action === "start" &&
+                  (owner !== caller || !sessions.has(caller))
+                )
+                  return json(res, 401, { error: "Session ended" });
+                if (
+                  data.action === "stop" ||
+                  (data.action === "status" &&
+                    !["ACTIVE", "CONNECTING"].includes(result.status))
+                )
+                  stopSharing();
+                return json(res, 200, result);
+              } catch (error) {
+                if (data.action === "start" && owner === caller) stopSharing();
+                throw error;
+              }
+            }
+            if (url === "/api/planning")
+              try {
+                return json(res, 200, planningCommand(db, data));
+              } catch (e) {
+                const code = (e as Data)?.statusCode;
+                if (e instanceof Error && [400, 403, 409].includes(code))
+                  return json(res, code, {
+                    error: e.message,
+                    sequence: db.seq,
+                  });
+                throw e;
+              }
+          }
+          return json(res, 400, { error: "Unsupported method or payload" });
+        }
+        if (req.method === "GET" && url === "/api/extensions") {
+          if (
+            db.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n !==
+            db.seq
+          )
+            db.reload();
+          return json(res, 200, await extensionSnapshot(db));
+        }
+        const state = /^\/api\/state(?:\?after=([0-9]{1,12}))?$/.exec(url);
+        if (req.method === "GET" && state) {
+          if (!mayInspect(db))
+            return json(res, 403, {
+              error:
+                "Project policy restricts one or more dashboard data sources",
+            });
+          if (
+            db.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n !==
+            db.seq
+          )
+            db.reload();
+          const after = Number(state[1] ?? 0);
+          if (after > db.seq)
+            return json(res, 409, {
+              error: "Cursor ahead of this journal",
+              sequence: db.seq,
+            });
+          return json(res, 200, snapshot(db, after));
+        }
+        if (post && url === "/api/action") {
+          const payload = await body(req);
+          if (!payload)
+            return json(res, 400, { error: "Use a small JSON command" });
+          if ((sessions.get(digest(auth[1])) ?? 0) <= Date.now())
+            return json(res, 401, { error: "Pair again" });
+          if (!mayInspect(db))
+            return json(res, 403, {
+              error: "Project policy restricts control commands",
+            });
+          db.current();
+          return await perform(db, payload, res, active);
+        }
+        return json(res, 404, { error: "Unknown local route" });
+      } catch {
+        return json(res, 409, {
+          error: "Refresh and inspect the journal, policy or active lease",
+        });
+      }
+    },
+  );
+  server.maxConnections = 24;
+  server.maxRequestsPerSocket = 120;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  try {
+    writeFileSync(keyPath, pairing, { mode: 0o600, flag: "wx", flush: true });
+  } catch {
+    server.close();
+    throw new Error(
+      "Could not create private pairing file. Check permissions and inspect any prior service before recovery.",
+    );
+  }
+  const keyFile = lstatSync(keyPath);
+  const stop = () => {
+    stopSharing();
+    sessions.clear();
+    server.close();
+    server.closeAllConnections();
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  server.once("close", () => {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    try {
+      const live = lstatSync(safe(db.root, keyName));
+      if (
+        live.dev === keyFile.dev &&
+        live.ino === keyFile.ino &&
+        live.size === 64 &&
+        readFileSync(keyPath, "utf8") === pairing
+      )
+        unlinkSync(keyPath);
+    } catch {
+      /* Preserve changed or missing paths. */
+    }
+  });
+  return {
+    status: "LISTENING",
+    url: origin,
+    pairingFile: keyName,
+    sharing: enableLive ? "LOOPBACK_PREVIEW_ONLY" : "DISABLED",
+    instance: randomUUID(),
+    stop: "Ctrl+C",
+  };
+}

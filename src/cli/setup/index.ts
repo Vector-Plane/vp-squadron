@@ -1,0 +1,381 @@
+import { createInterface } from "node:readline";
+import { existsSync } from "node:fs";
+import {
+  currentSettings,
+  homes,
+  version,
+  readInput,
+  rawHash,
+} from "../../config/local.js";
+import {
+  pending,
+  proposal,
+  preview,
+  save,
+  stages,
+  type Draft,
+} from "../../config/setup.js";
+import { projectStatus, storage, diagnostics } from "../../config/doctor.js";
+import { defaults, validate, type Settings } from "../../profiles/index.js";
+import { currentProject, workspace, portfolio } from "../../workspace/index.js";
+import { installations } from "../../hosts/discovery.js";
+import { safe, check } from "../../policies/files.js";
+import { init } from "../../runbook/index.js";
+import { bindProfile } from "../../profiles/limits.js";
+import { limits } from "../../profiles/index.js";
+
+type Ask = (prompt: string) => Promise<string>;
+const show = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+const stop = (s: string) => ["cancel", "exit", "q"].includes(s);
+async function consoleView(ask: Ask, root: string, c: Settings) {
+  const home = homes().data;
+  for (;;) {
+    const project = currentProject(home, root);
+    const here = project?.root ?? root;
+    const state = projectStatus(here);
+    console.log(
+      "\nSquadron / Workspace   " +
+        c.profile +
+        "   " +
+        (project
+          ? project.workspace + "/" + project.id
+          : "Unregistered directory"),
+    );
+    if (state.adopted) {
+      for (const m of state.missions ?? []) console.log(m.id, m.state);
+      if (state.checkpoint)
+        console.log(
+          "Checkpoint",
+          state.checkpoint,
+          "· Inspect mission status before any resume.",
+        );
+    }
+    const choice = await ask(
+      "[1] Projects   [2] " +
+        (project
+          ? "Inspect"
+          : state.adopted
+            ? "Register"
+            : "Preview adoption") +
+        "   [3] Doctor   [4] Recovery   [q] Exit",
+    );
+    if (!choice || stop(choice)) return;
+    if (choice === "3") {
+      show(await diagnostics(here));
+      continue;
+    }
+    if (choice === "4") {
+      show(state);
+      console.log(
+        "From the project root, inspect checkpoint list and mission status --mission ID. Reconcile pending effects before mission resume --mission ID.",
+      );
+      continue;
+    }
+    if (choice === "1") {
+      const rows = portfolio(home, root).projects;
+      rows.forEach((p, i) =>
+        console.log(
+          i + 1,
+          p.workspace,
+          p.id,
+          p.status,
+          p.active ? "selected" : "",
+          p.current ? "here" : "",
+        ),
+      );
+      if (!rows.length) {
+        console.log(
+          "No registered projects. Open a project directory and choose 2.",
+        );
+        continue;
+      }
+      const s = await ask(
+        "Number to select for reference only. Enter to return. Commands still use the current directory.",
+      );
+      if (s && rows[Number(s) - 1]) {
+        const { workspace: group, id } = rows[Number(s) - 1];
+        show(
+          await workspace(
+            "workspace select",
+            { workspace: group, id, execute: true },
+            root,
+            home,
+          ),
+        );
+      }
+      continue;
+    }
+    if (choice !== "2") continue;
+    if (project) {
+      show(state);
+      continue;
+    }
+    if (!state.adopted) {
+      if (existsSync(safe(root, "runbook"))) {
+        console.log("Existing runbook. Review runbook restore first.");
+        continue;
+      }
+      if (
+        (await ask(
+          "Type scan to inventory eligible files here without writing.",
+        )) !== "scan"
+      )
+        continue;
+      const plan = init(root, true);
+      show(plan);
+      console.log(
+        "Creates .squadron/ and runbook/ here. Existing instructions stay intact. A sibling <project>-harness-e2e requires a separate harness init.",
+      );
+      if (JSON.stringify(plan.classification).includes("GREENFIELD"))
+        console.log(
+          "Start with blueprint list and foundry plan --file INPUT.yaml after adoption. No scaffold will run.",
+        );
+      if ((await ask("Type adopt to initialize this directory.")) !== "adopt")
+        continue;
+      check(
+        JSON.stringify(init(root, true)) === JSON.stringify(plan),
+        "Inventory changed. Preview again.",
+      );
+      init(root, false, plan);
+    }
+    const id = await ask(
+      "Project alias to register in " + c.workspace + " (Enter to skip)",
+    );
+    if (!id || stop(id)) continue;
+    const opts = { workspace: c.workspace, id, target: "." };
+    show(await workspace("workspace add", opts, root, home));
+    if ((await ask("Type register to save this mapping.")) === "register")
+      show(
+        await workspace(
+          "workspace add",
+          { ...opts, execute: true },
+          root,
+          home,
+        ),
+      );
+  }
+}
+async function review(ask: Ask, d: Draft, root: string) {
+  if (d.state === "APPLYING") {
+    check(
+      rawHash() === d.baseline || rawHash() === d.expected,
+      "Settings diverged. Preserve the draft and reconcile manually.",
+    );
+    console.log(
+      "Recovering previously confirmed setup. Existing effects will be checked.",
+    );
+    show(preview(d));
+    if ((await ask("Type resume to reconcile.")) !== "resume") return false;
+    save(d, "APPLYING");
+    return true;
+  }
+  for (;;) {
+    const stage = stages[d.step];
+    save(d, stage);
+    const c = d.proposed;
+    let response = "";
+    let update: Partial<Settings> = {};
+    if (stage === "DIAGNOSING") {
+      show(storage(root));
+      console.log(
+        "Private local storage. No telemetry, login or provider required. No services will start.",
+      );
+    } else if (stage === "PROFILE_SELECTION" && d.mode === "advanced") {
+      response = await ask(
+        "Profile STANDALONE / OFFLINE / CI_CD [" + c.profile + "]",
+      );
+      if (response) update = { profile: response };
+    } else if (stage === "INTEGRATIONS") {
+      projectStatus(root);
+      for (const i of installations(root).filter(
+        (i) => i.installation === "DETECTED",
+      ))
+        console.log(
+          i.id,
+          i.observedVersion ?? "version unknown",
+          i.permission,
+          i.health,
+        );
+      console.log(
+        "Discovery uses metadata. Repository mode uses reviewed file handoff. No automatic host changes.",
+      );
+      if (d.mode === "advanced") {
+        response = await ask(
+          "Integration manual / repository [" + c.integration + "]",
+        );
+        if (response)
+          update = { integration: response as Settings["integration"] };
+      }
+    } else if (stage === "WORKSPACE") {
+      console.log(
+        "Projects are registered separately in the console. The registry stays in your private data directory.",
+      );
+      if (d.mode === "advanced") {
+        response = await ask("Workspace ID [" + c.workspace + "]");
+        if (response) update = { workspace: response };
+      }
+    } else if (stage === "POLICIES" && d.mode === "advanced") {
+      response = await ask(
+        "Port, review days, parallel tasks, attempts, wall ms (space separated) [" +
+          [c.port, c.retentionDays, c.parallel, c.attempts, c.wallMs].join(
+            " ",
+          ) +
+          "]",
+      );
+      if (response) {
+        const [port, retentionDays, parallel, attempts, wallMs] = response
+          .split(/\s+/)
+          .map(Number);
+        update = { port, retentionDays, parallel, attempts, wallMs };
+      }
+    } else if (stage === "VALIDATING") {
+      validate(c);
+      const p = projectStatus(root);
+      if (p.adopted)
+        console.log(
+          "Project journal #" +
+            p.sequence +
+            ". Inspect skills list and plugins list before activation.",
+        );
+    } else if (stage === "REVIEW_REQUIRED") {
+      show(preview(d));
+      response = await ask(
+        "Type apply to save, back to revise or cancel to pause.",
+      );
+      if (response === "apply") {
+        save(d, "APPLYING");
+        return true;
+      }
+      if (!response) response = "cancel";
+      if (response !== "back" && !stop(response)) continue;
+    }
+    if (stop(response)) {
+      save(d, "PARTIAL");
+      console.log("Paused. Run squadron to resume.");
+      return false;
+    }
+    if (response === "back") {
+      d.mode = "advanced";
+      d.step = Math.max(1, d.step - 1);
+      if (stages[d.step] === "VALIDATING") d.step--;
+      continue;
+    }
+    try {
+      d.proposed = validate({ ...c, ...update });
+    } catch {
+      console.log(
+        "Invalid choice or profile limit. Try again, back or cancel.",
+      );
+      continue;
+    }
+    d.step++;
+  }
+}
+export async function terminal(
+  root: string,
+  configure: boolean,
+  quick: boolean,
+) {
+  const rl = createInterface({
+    input: process.stdin,
+    terminal: false,
+    crlfDelay: Infinity,
+  });
+  const lines = rl[Symbol.asyncIterator]();
+  const ask: Ask = async (prompt) => {
+    process.stdout.write(prompt + "\n> ");
+    const line = await lines.next();
+    return line.done ? "cancel" : line.value.trim();
+  };
+  try {
+    console.log(
+      "\nVECTORPLANE  /  SQUADRON    " +
+        version +
+        "   " +
+        process.platform +
+        " " +
+        process.arch +
+        "   Node " +
+        process.version,
+    );
+    let c, old;
+    try {
+      c = currentSettings();
+      old = pending();
+    } catch {
+      console.log(
+        "Setup cannot be validated. Preserve the original settings and journal. Check permissions and restore a trusted copy before continuing.",
+      );
+      if ((await ask("Type doctor to inspect, or Enter to exit.")) === "doctor")
+        show(await diagnostics(root));
+      return {
+        status: "BLOCKED",
+        reason: "Review local setup. No automatic repair.",
+      };
+    }
+    let d: Draft | undefined;
+    if (old && !["READY", "CANCELLED"].includes(old.state)) {
+      const a = await ask(
+        "Setup " + old.state + ". Choose resume, review, restart or exit.",
+      );
+      if (a === "review") {
+        show(preview(old));
+        return;
+      }
+      if (a === "resume") d = old;
+      else if (
+        a === "restart" &&
+        old.state !== "APPLYING" &&
+        (await ask(
+          "Type restart to close this draft and preserve its history.",
+        )) === "restart"
+      ) {
+        save(old, "CANCELLED");
+        configure = true;
+      } else return;
+    }
+    if (!d && (!c || configure)) {
+      console.log(
+        "First-run and configuration / local, no paid services\n1 Quick   2 Advanced   3 Import settings YAML   4 Remote (blocked)   5 Offline   6 Exit",
+      );
+      const choice =
+        (await ask(
+          "Choose a mode to start a private recoverable draft." +
+            (quick ? " [Enter for quick]" : ""),
+        )) || (quick ? "1" : "6");
+      if (choice === "4")
+        return {
+          status: "BLOCKED",
+          reason: "No authenticated remote connector is configured.",
+        };
+      if (!["1", "2", "3", "5"].includes(choice)) return;
+      const candidate =
+        choice === "3"
+          ? readInput(
+              await ask("Reviewed settings YAML relative to this directory"),
+            )
+          : choice === "2" && c
+            ? c
+            : defaults(choice === "5" ? "OFFLINE" : "STANDALONE");
+      d = proposal(
+        candidate,
+        choice === "2" ? "advanced" : "quick",
+        old?.seq ?? 0,
+      );
+      console.log(
+        "Use Enter for defaults, back to revise and cancel to pause.",
+      );
+    }
+    if (d && !(await review(ask, d, root))) return;
+    const active = currentSettings();
+    check(active, "Missing setup. Run squadron setup.");
+    const pin = rawHash();
+    bindProfile(() => {
+      check(rawHash() === pin, "Configuration changed. Reopen the console.");
+      return limits(active);
+    });
+    await consoleView(ask, root, active);
+  } finally {
+    rl.close();
+  }
+}

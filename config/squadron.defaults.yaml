@@ -1,0 +1,27 @@
+version: 3.0.0
+parallel: 3
+tasks:
+  - id: inventory
+    action: inventory
+    depends: []
+    writes: [report]
+    acceptance: Count matches the pinned inventory
+  - id: digest
+    action: digest
+    depends: [inventory]
+    writes: [summary]
+    acceptance: Fingerprint matches the inventory
+  - id: settle
+    action: wait
+    ms: 250
+    depends: [inventory]
+    writes: []
+    acceptance: Local timer elapsed
+loop:
+  kind: regression
+  maxAttempts: 3
+  maxNoProgress: 2
+  deadlineMs: 30000
+  costBudget: 3
+  exit: matched local deterministic observation
+  cleanup: release lease

@@ -1,0 +1,207 @@
+[
+  {
+    "id": "squadron.core.architecture",
+    "path": "skills/architecture",
+    "digest": "c9ce8c80ff61c5fc8c132eb40412374a7cd3469687ee7ddd2467496e6f7afd40"
+  },
+  {
+    "id": "squadron.core.compatibility",
+    "path": "skills/compatibility",
+    "digest": "202350c83c8531a9bd51fa8a8a8a24a5496bdc262c6be6a0f52f1e135a107bbc"
+  },
+  {
+    "id": "squadron.core.discovery",
+    "path": "skills/discovery",
+    "digest": "d2ab7116365eeb42673350830753d3c2b85766a834aaeb2b5ca19ff1f84cf7e6"
+  },
+  {
+    "id": "squadron.core.documentation",
+    "path": "skills/documentation",
+    "digest": "508ba8458b66af2ba18c76a9e33a5857852a15f772e48e157c614bd546d34c8c"
+  },
+  {
+    "id": "squadron.core.documentation-curation",
+    "path": "skills/documentation-curation",
+    "digest": "bc9243f30797d315b9887eea1409827affc4f2c10d000d53a0c0dc72f05f72f2"
+  },
+  {
+    "id": "squadron.core.documentation-research",
+    "path": "skills/documentation-research",
+    "digest": "d98a69f92e0563b52ea4e27c0da7722cc44c585697b889b3159ea23d6374664f"
+  },
+  {
+    "id": "squadron.core.external-harness",
+    "path": "skills/external-harness",
+    "digest": "ff7a26b51640499956e6b6844c7587f7254d22a0bd99c4001de3365c41009b3b"
+  },
+  {
+    "id": "squadron.core.foundry",
+    "path": "skills/foundry",
+    "digest": "1d149f5ec213b1518f8e3a2f10fb741ecdcce3e72e5c5a61c1012a633c2b3a6c"
+  },
+  {
+    "id": "squadron.core.independent-review",
+    "path": "skills/independent-review",
+    "digest": "0a8f652037d5809b460b5a292876318099bd3641d0f63197345e992ef0230824"
+  },
+  {
+    "id": "squadron.core.recovery",
+    "path": "skills/recovery",
+    "digest": "9569762f7136f5befb58c942637f94e7be81da5219a845af5a6c4fec30a12cec"
+  },
+  {
+    "id": "squadron.core.specification",
+    "path": "skills/specification",
+    "digest": "10637c5c432130e76820e18a813c6b530432fc599e6a050a75102670c8b25f28"
+  },
+  {
+    "id": "squadron.core.squadron",
+    "path": "skills/squadron",
+    "digest": "9ff79daf5b7e3bcf496e903fd1d21a9bbdff11245dd6344fa0fec7d4c43a374e"
+  },
+  {
+    "id": "squadron.core.technology-discovery",
+    "path": "skills/technology-discovery",
+    "digest": "1db3cc784a3f9c389365b892af5c6fd42494ac594e8b14e014f5500f19040d66"
+  },
+  {
+    "id": "squadron.governance.constitution",
+    "path": "skills/governance/constitution",
+    "digest": "ac747ef256f8590c6d9b8f871bf176e9b14d5f67bb4dbdaa9875287b6cae08d1"
+  },
+  {
+    "id": "squadron.architecture.domain-model",
+    "path": "skills/architecture/domain-model",
+    "digest": "0efdb6c3370d7349467e275d3b0a48bb4797c4ce0a6e105e7acff754eb22f445"
+  },
+  {
+    "id": "squadron.architecture.c4-review",
+    "path": "skills/architecture/c4-review",
+    "digest": "3f80d7394f330e9b8321f38fc5fec0910150dcc35c972ec3605fdbd479b2c4b5"
+  },
+  {
+    "id": "squadron.architecture.change-impact",
+    "path": "skills/architecture/change-impact",
+    "digest": "3692cb4661ad2a6c74db807dc027ead2f8c5843cdc186d60dc10cbe4a7f60687"
+  },
+  {
+    "id": "squadron.backend.api-contract",
+    "path": "skills/backend/api-contract",
+    "digest": "a5236438e7b89e260d6a7937f069204918e6073187bb836e5e051d91ff51e586"
+  },
+  {
+    "id": "squadron.backend.event-consistency",
+    "path": "skills/backend/event-consistency",
+    "digest": "5abbb4e531d0cb7d8c9c58af4778eb4019d71d6aae2073135cbdac2ac96685e0"
+  },
+  {
+    "id": "squadron.frontend.accessible-interface",
+    "path": "skills/frontend/accessible-interface",
+    "digest": "91d0e1d41dba9f742c8c283fabbf68dcda203c916b2079c8d8c32a6fc270ad2f"
+  },
+  {
+    "id": "squadron.mobile.flutter-boundary",
+    "path": "skills/mobile/flutter-boundary",
+    "digest": "9bfde840702d1f89f950b44dec4a8418b1419112f5c515f3cd2c8a18e4dfeb23"
+  },
+  {
+    "id": "squadron.database.migration-plan",
+    "path": "skills/database/migration-plan",
+    "digest": "87ed44197a3cf3d89beef4c84d5cd02ba52f9185fada1f94fb1aa01dbac7f151"
+  },
+  {
+    "id": "squadron.security.authorization-review",
+    "path": "skills/security/authorization-review",
+    "digest": "3134c41c1e07532fd551365a1af250ec392c18be8e03bda29b3cd8c797faeda3"
+  },
+  {
+    "id": "squadron.infrastructure.deployment-review",
+    "path": "skills/infrastructure/deployment-review",
+    "digest": "fbc14b60df20340f3b09ea19ed378f85a5bc080239dc2551adb6c5bf33a73d06"
+  },
+  {
+    "id": "squadron.performance.capacity-plan",
+    "path": "skills/performance/capacity-plan",
+    "digest": "cc48c2db8e5082e70bc89292de2109d4092326e3f6414281bdb862f92d41866f"
+  },
+  {
+    "id": "squadron.ai.retrieval-review",
+    "path": "skills/ai/retrieval-review",
+    "digest": "c75fa6d76f6281e4ea3b849d8d5e0843f9dc91a28a8886007ad052df33636ade"
+  },
+  {
+    "id": "squadron.quality.chaos-plan",
+    "path": "skills/quality/chaos-plan",
+    "digest": "6f1f4f2c26542e45a0f1bd96e7ea9123d4f1b761bf018b24ce666f70cf5b1d57"
+  },
+  {
+    "id": "squadron.quality.incident-triage",
+    "path": "skills/quality/incident-triage",
+    "digest": "0866f9e0d290d804bbaac7c8a96d655b058c424a92178ca0863d9c6db133a0c2"
+  },
+  {
+    "id": "squadron.orchestration.bounded-delegation",
+    "path": "skills/orchestration/bounded-delegation",
+    "digest": "f78f20690b56b69445972a978b4df052cbe7530cb60938c555de070bbd3fc4bf"
+  },
+  {
+    "id": "squadron.git.scoped-staging",
+    "path": "skills/git/scoped-staging",
+    "digest": "d6b3fd6f441b22ca97e00df080f2dd9c14d3c88af168979b77c3be156dc99b4c"
+  },
+  {
+    "id": "squadron.git.approved-commit",
+    "path": "skills/git/approved-commit",
+    "digest": "5e1492d79bdd96f3999f968d6470a866cab0d796cdf682a4191ec101c4f529dc"
+  },
+  {
+    "id": "squadron.git.branch-name",
+    "path": "skills/git/branch-name",
+    "digest": "149fcf588a074204455d5d2dae3d01bb0c0e7ca941b60c35dc180f854de67dfc"
+  },
+  {
+    "id": "squadron.git.pull-request",
+    "path": "skills/git/pull-request",
+    "digest": "aecb0b281dd9b567f8ee8b8f13b6f8975d43f7d230e6f19132711c7b5ddfce01"
+  },
+  {
+    "id": "squadron.git.conflict-plan",
+    "path": "skills/git/conflict-plan",
+    "digest": "a6273daa8c5587a1f23f561893bff184ca32b6b95bf201c1dc384352f5840137"
+  },
+  {
+    "id": "squadron.git.release-proposal",
+    "path": "skills/git/release-proposal",
+    "digest": "5f4cfc2a9b903bed560903cdfec244c9304b4457e6f84bff962cb59fe8e0a64e"
+  },
+  {
+    "id": "squadron.discovery.inventory",
+    "path": "skills/discovery/inventory",
+    "digest": "5ba3e39dad74cd88a4a9ad5d18f59aefeb87ff1ac9ad8aa6da103f02a242b4b8"
+  },
+  {
+    "id": "squadron.orchestration.checkpoint-observer",
+    "path": "skills/orchestration/checkpoint-observer",
+    "digest": "70750fcdb389c101c14dbbb93d563dd182a7ed04d0ffdaab217ca34a05ae73d9"
+  },
+  {
+    "id": "squadron.foundry.blueprint-inspection",
+    "path": "skills/foundry/blueprint-inspection",
+    "digest": "cba9ac8318f787eded961f4baf82915a06f3512f5a704f2346d497a04f3e3205"
+  },
+  {
+    "id": "squadron.git.worktree-status",
+    "path": "skills/git/worktree-status",
+    "digest": "f068e9fd081790919bca5dd628293a9a266f6365718c400c080ab60fb61f8c03"
+  },
+  {
+    "id": "squadron.git.conventional-commit",
+    "path": "skills/git/conventional-commit",
+    "digest": "922c403c00bfb08eaa85a7f482fe598667d6ec9a39795a5260654d9696c3cc35"
+  },
+  {
+    "id": "squadron.git.message-validation",
+    "path": "skills/git/message-validation",
+    "digest": "887b6b4bc558c6c9928a2a8e518563f6d27b40500618b3b0b115f247153b54d9"
+  }
+]

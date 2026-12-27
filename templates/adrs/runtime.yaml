@@ -1,0 +1,38 @@
+{
+  "apiVersion": "squadron/v3",
+  "kind": "ADR",
+  "metadata": {
+    "id": "adr-runtime",
+    "version": 1,
+    "createdAt": "2026-12-27T14:02:39.370Z",
+    "owner": "maestro",
+    "classification": "PRIVATE",
+    "provenance": "implementation-brief-v3"
+  },
+  "spec": {
+    "context": "Portable coordinator with durable local recovery",
+    "drivers": [
+      "transactional concurrency",
+      "single install"
+    ],
+    "alternatives": [
+      "file lock only: weaker fencing",
+      "external DB: operational dependency"
+    ],
+    "decision": "Node 24 TypeScript, built-in SQLite and HTTP, YAML and Ajv. Axios sibling.",
+    "rationale": "single local writer serializes journal and atomic derived views",
+    "consequences": [
+      "Node 24 required",
+      "single-machine trust boundary",
+      "SQLite API stability risk"
+    ],
+    "status": "PROPOSED",
+    "review": "pending",
+    "specs": [
+      "delivery"
+    ],
+    "evidence": [
+      "baseline"
+    ]
+  }
+}

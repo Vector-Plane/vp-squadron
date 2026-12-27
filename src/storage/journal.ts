@@ -1,0 +1,435 @@
+import { transition, schedule, type Graph } from "../graph/index.js";
+import { DatabaseSync } from "node:sqlite";
+import {
+  existsSync,
+  statSync,
+  readFileSync,
+  readdirSync,
+  mkdirSync,
+} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { atomic, check, safe, digest } from "../policies/files.js";
+import {
+  valid,
+  load,
+  entry,
+  yaml,
+  type Entry,
+  type Data,
+} from "../domain/record.js";
+export type Change = { path: string; record: Entry; action?: string };
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+const encode = (n: number) => "events/" + String(n).padStart(9, "0") + ".yaml";
+function key(p: string) {
+  check(
+    /^(?:[\w-]+\/)*[\w.-]+\.yaml$/.test(p) &&
+      !p.startsWith("events/") &&
+      p !== "index.yaml",
+    "Invalid record path",
+  );
+  return p;
+}
+export function files(base: string, prefix = ""): string[] {
+  return readdirSync(safe(base, prefix), { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((d) => {
+      const name = prefix + d.name;
+      safe(base, name);
+      return d.isDirectory()
+        ? files(base, name + "/")
+        : name.endsWith(".yaml")
+          ? [name]
+          : [];
+    });
+}
+export function replay(events: Entry[]) {
+  return advance(events, new Map(), []);
+}
+// Transactions extend the last validated prefix. Imports always replay from genesis.
+function advance(
+  events: Entry[],
+  current: Map<string, Entry>,
+  prefix: Entry[],
+) {
+  const map = new Map(current),
+    ids = new Map<string, string>(),
+    checkpoints = new Map<string, string>();
+  for (const [path, r] of current) {
+    ids.set(r.metadata.id, path);
+    if (r.kind === "Checkpoint") checkpoints.set(r.spec.mission, r.metadata.id);
+  }
+  let previous = prefix.at(-1)?.spec.digest ?? "GENESIS",
+    seq = prefix.length;
+  for (const ev of events) {
+    const { sequence, path, record, digest: hash, ...rest } = valid(ev).spec;
+    check(
+      ev.kind === "Event" &&
+        sequence === ++seq &&
+        rest.previous === previous &&
+        hash === digest(JSON.stringify({ sequence, path, record, ...rest })),
+      "Invalid event chain at " + seq,
+    );
+    const r = valid(record);
+    key(path);
+    const prior = map.get(path);
+    const s = r.spec;
+    const reserved = path.match(
+      /^missions\/[^/]+\/(mission|dag|loop|tasks|sessions|checkpoints)(?:\/[^/]+)?\.yaml$/,
+    );
+    if (reserved) {
+      const expected: Record<string, string> = {
+        mission: "Mission",
+        dag: "DAG",
+        loop: "Loop",
+        tasks: "Task",
+        sessions: "Session",
+        checkpoints: "Checkpoint",
+      };
+      check(
+        r.kind === expected[reserved[1]],
+        "Reserved path requires " + expected[reserved[1]],
+      );
+    }
+    if (path === "discovery/inventory.yaml")
+      check(r.kind === "Discovery", "Invalid inventory kind");
+    if (r.kind === "Evidence")
+      check(
+        Array.isArray(s.scenarioIds) &&
+          s.scenarioIds.every((x: unknown) => typeof x === "string"),
+        "Invalid scenario IDs",
+      );
+    if (r.kind === "DAG") schedule(s as Graph);
+    if (r.kind === "Loop")
+      check(
+        s.maxAttempts <= 10 &&
+          s.maxNoProgress <= 5 &&
+          s.deadlineMs <= 60000 &&
+          s.costBudget <= 10,
+        "Loop limits exceeded",
+      );
+    if (["Mission", "Session", "Task", "Checkpoint"].includes(r.kind)) {
+      const parts = path.split("/");
+      check(
+        parts[0] === "missions" &&
+          r.metadata.id === parts.slice(1).join("-").slice(0, -5),
+        "Inconsistent mission record",
+      );
+      if (r.kind !== "Mission") check(parts[1] === s.mission, "Wrong mission");
+      if (r.kind === "Checkpoint") {
+        check(
+          s.head === previous &&
+            s.sequence === sequence &&
+            s.parent === (checkpoints.get(s.mission) ?? null) &&
+            !prior,
+          "Broken checkpoint lineage",
+        );
+        checkpoints.set(s.mission, r.metadata.id);
+      } else {
+        const machine = r.kind.toLowerCase() as "mission" | "task" | "session";
+        if (prior) transition(prior.spec.state, s.state, machine);
+        else
+          check(
+            s.state ===
+              { mission: "PLANNING", task: "PENDING", session: "CREATED" }[
+                machine
+              ],
+            "Illegal initial state",
+          );
+        if (r.kind === "Task")
+          check(parts[3] === s.task + ".yaml", "Wrong task path");
+      }
+    }
+    check(
+      !["Index", "Event"].includes(r.kind) &&
+        (!prior ||
+          (prior.kind === r.kind && prior.metadata.id === r.metadata.id)) &&
+        r.metadata.version === (prior?.metadata.version ?? 0) + 1,
+      "Bad record history " + path,
+    );
+    check(
+      !ids.has(r.metadata.id) || ids.get(r.metadata.id) === path,
+      "Duplicate ID " + r.metadata.id,
+    );
+    ids.set(r.metadata.id, path);
+    map.set(path, r);
+    previous = hash;
+  }
+  return map;
+}
+export class Journal {
+  db: DatabaseSync;
+  book: string;
+  seq = 0;
+  records = new Map<string, Entry>();
+  events: Entry[] = [];
+  constructor(
+    readonly root: string,
+    create = false,
+    readonly readOnly = false,
+  ) {
+    check(!readOnly || !create, "Cannot create in read-only mode");
+    this.book = safe(root, "runbook");
+    const path = safe(root, ".squadron/state.sqlite");
+    for (const suffix of ["-wal", "-shm", "-journal"])
+      safe(root, path + suffix);
+    check(
+      create || existsSync(path),
+      "Missing local database. Use init or runbook restore",
+    );
+    this.db = new DatabaseSync(path, {
+      timeout: 5000,
+      readOnly,
+      enableDoubleQuotedStringLiterals: false,
+    });
+    this.db.exec("PRAGMA trusted_schema=OFF");
+    if (!readOnly)
+      this.db.exec(`PRAGMA synchronous=FULL;
+ CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS immutable BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'immutable'); END;
+ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable'); END;
+ CREATE TABLE IF NOT EXISTS writer(id INTEGER PRIMARY KEY,owner TEXT,fence INTEGER,expires INTEGER);`);
+    this.reload();
+  }
+  reload() {
+    this.events = this.db
+      .prepare("SELECT body FROM events ORDER BY seq")
+      .all()
+      .map((row) => JSON.parse(String(row.body)));
+    this.records = replay(this.events);
+    this.seq = this.events.length;
+  }
+  transaction<T>(fn: () => T) {
+    this.db.exec(this.readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+  lease(owner: string, ttl = 5000) {
+    return this.transaction(() => {
+      const row = this.db.prepare("SELECT * FROM writer WHERE id=1").get();
+      check(
+        !row || Number(row.expires) <= Date.now(),
+        "Maestro lease busy. Wait for expiry",
+      );
+      const fence = Number(row?.fence ?? 0) + 1;
+      this.db
+        .prepare("INSERT OR REPLACE INTO writer VALUES(1,?,?,?)")
+        .run(owner, fence, Date.now() + ttl);
+      return { owner, fence, ttl };
+    });
+  }
+  heartbeat(
+    l: { owner: string; fence: number; ttl?: number },
+    ttl = l.ttl ?? 5000,
+  ) {
+    check(
+      this.db
+        .prepare(
+          "UPDATE writer SET expires=? WHERE id=1 AND owner=? AND fence=? AND expires>?",
+        )
+        .run(Date.now() + ttl, l.owner, l.fence, Date.now()).changes === 1,
+      "Expired or fenced lease",
+    );
+  }
+  release(l: { owner: string; fence: number }) {
+    this.db
+      .prepare("UPDATE writer SET expires=0 WHERE owner=? AND fence=?")
+      .run(l.owner, l.fence);
+  }
+  change(
+    path: string,
+    kind: string,
+    id: string,
+    spec: Data,
+    action?: string,
+  ): Change {
+    return {
+      path,
+      action,
+      record: entry(
+        kind,
+        id,
+        spec,
+        (this.records.get(path)?.metadata.version ?? 0) + 1,
+      ),
+    };
+  }
+  current() {
+    check(
+      this.db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n === this.seq,
+      "Stale sequence. Reopen and reconcile",
+    );
+  }
+  commit(changes: Change[], lease?: { owner: string; fence: number }) {
+    check(changes.length, "Empty operation");
+    const correlation = randomUUID();
+    const fresh: Entry[] = [];
+    const next = this.transaction(() => {
+      this.current();
+      if (lease) this.heartbeat(lease);
+      else
+        check(
+          !this.db
+            .prepare("SELECT id FROM writer WHERE id=1 AND expires>?")
+            .get(Date.now()),
+          "Maestro lease busy. Retry after completion",
+        );
+      let previous = this.events.at(-1)?.spec.digest ?? "GENESIS";
+      for (const { path, record, action } of changes) {
+        const filename = safe(this.book, key(path));
+        if (existsSync(filename))
+          check(
+            same(
+              load(filename),
+              this.records.get(path) ?? (this.seq === 0 ? record : undefined),
+            ),
+            "Projection conflict " + path,
+          );
+        const sequence = this.seq + fresh.length + 1;
+        const data = {
+          sequence,
+          path,
+          record,
+          previous,
+          action: action ?? record.kind.toUpperCase() + "_RECORDED",
+          correlation,
+        };
+        previous = digest(JSON.stringify(data));
+        const event = entry("Event", "event-" + sequence, {
+          ...data,
+          digest: previous,
+        });
+        check(
+          Buffer.byteLength(yaml(event)) <= 16000000,
+          "Projection exceeds 16 MB. Narrow the scope",
+        );
+        fresh.push(event);
+        this.db
+          .prepare("INSERT INTO events VALUES(?,?)")
+          .run(sequence, JSON.stringify(event));
+      }
+      const result = advance(fresh, this.records, this.events);
+      if (lease) this.heartbeat(lease);
+      return result;
+    });
+    this.events.push(...fresh);
+    this.seq = this.events.length;
+    this.records = next;
+    this.project(true, fresh);
+  }
+  index(events = this.events) {
+    const e = events.at(-1)!;
+    const r = entry(
+      "Index",
+      "index",
+      {
+        sequence: events.length,
+        head: e.spec.digest,
+        records: [...new Set<string>(events.map((x) => x.spec.path))].sort(),
+      },
+      events.length,
+    );
+    r.metadata.createdAt = e.metadata.createdAt;
+    return r;
+  }
+  project(repair = false, batch?: Entry[]) {
+    check(!repair || !this.readOnly, "Read-only journal cannot repair files");
+    this.transaction(() => {
+      this.current();
+      check(this.seq, "Empty journal");
+      const put = (p: string, r: Entry, old?: Entry) => {
+        const path = safe(this.book, p);
+        if (existsSync(path)) {
+          // Skip expensive parsing only for byte-identical canonical serializations.
+          const size = statSync(path).size;
+          check(size <= 16000000, "Oversized YAML");
+          if (size > 2048 && readFileSync(path).equals(Buffer.from(yaml(r))))
+            return;
+          const v = load(path);
+          if (same(v, r)) return;
+          check(repair && old && same(v, old), "Conflicting projection " + p);
+        }
+        check(repair, "Missing projection " + p);
+        atomic(path, yaml(r));
+      };
+      for (const e of batch ?? this.events) put(encode(e.spec.sequence), e);
+      for (const p of batch
+        ? new Set<string>(batch.map((e) => e.spec.path))
+        : this.records.keys()) {
+        const r = this.records.get(p)!;
+        const prior = this.events.findLast(
+          (e) =>
+            e.spec.path === p &&
+            e.spec.record.metadata.version === r.metadata.version - 1,
+        )?.spec.record;
+        put(p, r, prior);
+      }
+      let old: Entry | undefined;
+      const idx = safe(this.book, "index.yaml");
+      if (repair && existsSync(idx)) {
+        const n = load(idx)?.spec?.sequence;
+        if (Number.isInteger(n) && n > 0 && n < this.seq)
+          old = this.index(this.events.slice(0, n));
+      }
+      put("index.yaml", this.index(), old);
+      if (!batch)
+        check(
+          files(this.book).length === this.seq + this.records.size + 1,
+          "Unregistered YAML in runbook",
+        );
+    });
+  }
+  restore(events: Entry[]) {
+    check(
+      !this.seq && events.length,
+      "Import needs empty database and nonempty history",
+    );
+    replay(events);
+    check(
+      events.every((e) => Buffer.byteLength(yaml(e)) <= 16000000),
+      "Oversized event",
+    );
+    this.transaction(() => {
+      this.current();
+      for (const ev of events)
+        this.db
+          .prepare("INSERT INTO events VALUES(?,?)")
+          .run(ev.spec.sequence, JSON.stringify(ev));
+    });
+    this.reload();
+    this.project(true);
+  }
+}
+export function layout(root: string) {
+  for (const p of [
+    ".squadron",
+    "runbook",
+    ...[
+      "governance",
+      "runtime",
+      "agents",
+      "architecture/decisions",
+      "architecture/contracts",
+      "specifications",
+      "discovery",
+      "knowledge",
+      "missions",
+      "events",
+      "quality/evidence",
+      "quality/findings",
+      "operations",
+      "publication",
+      "schemas",
+    ].map((d) => "runbook/" + d),
+  ])
+    mkdirSync(safe(root, p), { recursive: true, mode: 0o700 });
+}
+export function checksum(path: string) {
+  return digest(readFileSync(path));
+}

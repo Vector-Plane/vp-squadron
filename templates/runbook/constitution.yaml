@@ -1,0 +1,24 @@
+{
+  "apiVersion": "squadron/v3",
+  "kind": "Constitution",
+  "metadata": {
+    "id": "constitution",
+    "version": 1,
+    "createdAt": "2026-12-27T14:02:39.355Z",
+    "owner": "maestro",
+    "classification": "PRIVATE",
+    "provenance": "implementation-brief-v3"
+  },
+  "spec": {
+    "principles": [
+      "independent verification",
+      "portable records"
+    ],
+    "constraints": [
+      "no automatic commit, deploy or provider calls",
+      "no credentials"
+    ],
+    "security": "local approved workspace, fail closed",
+    "testing": "external sibling Axios only"
+  }
+}

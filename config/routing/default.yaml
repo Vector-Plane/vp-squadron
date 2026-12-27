@@ -1,0 +1,31 @@
+version: 1
+residency: local
+ttlDays: 30
+samplesForConfidence: 10
+weights:
+  inventory:
+    {
+      quality: 35,
+      domainFit: 15,
+      reliability: 15,
+      latency: 10,
+      cost: 5,
+      recovery: 10,
+      compatibility: 10,
+    }
+  engineering:
+    {
+      quality: 35,
+      domainFit: 15,
+      reliability: 20,
+      latency: 5,
+      cost: 5,
+      recovery: 10,
+      compatibility: 10,
+    }
+effort:
+  LOW: 500
+  MEDIUM: 1000
+  HIGH: 2000
+  XHIGH: 5000
+  MAX: 10000

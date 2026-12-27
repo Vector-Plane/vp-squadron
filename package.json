@@ -1,0 +1,82 @@
+{
+  "name": "@vectorplane/squadron",
+  "version": "3.0.0",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE.md",
+  "description": "Provider-neutral local engineering mission coordinator",
+  "type": "module",
+  "engines": {
+    "node": ">=24.14 <25"
+  },
+  "bin": {
+    "squadron": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "config",
+    "site",
+    "templates",
+    "schemas",
+    "skills",
+    "SQUADRON.md",
+    "DESIGN.md",
+    "docs",
+    "examples",
+    "SECURITY.md",
+    "plugins",
+    "apps/control-center",
+    "packages/workbench-kit/mark.png",
+    "packages/workbench-kit/LICENSE.md",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md",
+    "GOVERNANCE.md",
+    "CODE_OF_CONDUCT.md",
+    "LICENSE.md",
+    "apps/workbench/out",
+    "apps/workbench/NOTICES.md"
+  ],
+  "scripts": {
+    "build": "tsc && node --input-type=module -e \"import {chmodSync} from 'node:fs';chmodSync('dist/cli/index.js',0o755)\"",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "squadron": "node dist/cli/index.js",
+    "prepack": "npm run build",
+    "build:ui": "npm --prefix apps/workbench run build"
+  },
+  "dependencies": {
+    "ajv": "8.21.0",
+    "ignore": "7.0.18",
+    "ipaddr.js": "2.5.0",
+    "semver": "7.8.6",
+    "smol-toml": "1.9.1",
+    "tweetnacl": "1.0.3",
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/semver": "7.8.0",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript-eslint": "8.77.0"
+  },
+  "exports": {
+    "./plugin-sdk": "./dist/plugins/sdk.js",
+    "./governance": "./dist/governance/index.js",
+    "./skills": "./dist/skills/index.js",
+    "./trusted-commit": "./dist/skills/authorization.js",
+    "./host-adapter": "./dist/hosts/discovery.js",
+    "./ui-sdk": "./dist/control-api/contracts.js",
+    "./exchange-sdk": "./dist/exchange/sdk.js"
+  },
+  "bundleDependencies": [
+    "ajv",
+    "ignore",
+    "ipaddr.js",
+    "semver",
+    "smol-toml",
+    "typescript",
+    "yaml",
+    "tweetnacl"
+  ]
+}

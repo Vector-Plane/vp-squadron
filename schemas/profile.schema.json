@@ -1,0 +1,10 @@
+{
+  "type":"object","additionalProperties":false,"required":["version","profiles"],
+  "properties":{"version":{"const":1},"profiles":{"type":"array","minItems":7,"maxItems":7,
+    "items":{"type":"object","additionalProperties":false,"required":["id","status","requires","network","service","parallel"],
+    "properties":{"id":{"type":"string","pattern":"^[A-Z_]+$"},"status":{"enum":["LOCAL","BLOCKED"]},
+       "requires":{"type":"string","minLength":3},"network":{"enum":["disabled","opt-in"]},
+       "service":{"enum":["loopback","disabled"]},"parallel":{"type":"integer","minimum":1,"maximum":6}
+    }}
+  }}
+}

@@ -1,0 +1,7 @@
+version: 1
+deny: []
+maxParallel: 6
+maxAttempts: 100
+maxWallMs: 300000
+reserveMs: 1000
+scopes: []

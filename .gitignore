@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.tgz
+.squadron/
+.env*
+*.sqlite*
+*.log
+.next/
+apps/workbench/out/
+*.tsbuildinfo
+release/output/
+
+# Keep the operator's private journal and pairing material out of source control.
+/runbook/
+/PENDENCIAS-*.md
+center.key
+workbench.key
+/apps/workbench/next-env.d.ts

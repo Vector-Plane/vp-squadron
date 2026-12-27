@@ -1,0 +1,90 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "version",
+    "publisher",
+    "id",
+    "group",
+    "en",
+    "pt",
+    "permission",
+    "route",
+    "source",
+    "activation",
+    "dependencies",
+    "retention",
+    "navigation",
+    "evidence"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "squadron/v3"
+    },
+    "kind": {
+      "const": "WorkbenchSurface"
+    },
+    "version": {
+      "const": "1.0.0"
+    },
+    "publisher": {
+      "const": "vectorplane"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}$"
+    },
+    "group": {
+      "enum": [
+        "workspace",
+        "assurance",
+        "operations"
+      ]
+    },
+    "en": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48
+    },
+    "pt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48
+    },
+    "permission": {
+      "type": "string",
+      "pattern": "^[a-z]+[.][a-z]+$"
+    },
+    "route": {
+      "type": "string",
+      "pattern": "^#[a-z][a-z0-9-]+$"
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}$"
+    },
+    "activation": {
+      "const": "on-demand"
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,38}$"
+      },
+      "uniqueItems": true,
+      "maxItems": 8
+    },
+    "retention": {
+      "const": "memory"
+    },
+    "navigation": {
+      "const": "keyboard"
+    },
+    "evidence": {
+      "const": "wb-case-api"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$id": "squadron.setup.v1",
+  "type":"object", "additionalProperties":false,
+  "required":["version","profile","workspace","integration","storage","port","documentation","retentionDays","parallel","attempts","wallMs","paid","telemetry"],
+  "properties":{
+    "version":{"const":1},
+    "profile":{"enum":["STANDALONE","OFFLINE","CI_CD","LOCAL_TEAM","SELF_HOSTED","ENTERPRISE","DISTRIBUTED"]},
+    "workspace":{"type":"string","pattern":"^[a-z][a-z0-9-]{0,31}$"},
+    "integration":{"enum":["manual","repository"]},
+    "storage":{"const":"local"},
+    "port":{"type":"integer","minimum":1024,"maximum":65535},
+    "documentation":{"enum":["offline","reviewed"]},
+    "retentionDays":{"type":"integer","minimum":1,"maximum":3650},
+    "parallel":{"type":"integer","minimum":1,"maximum":6},
+    "attempts":{"type":"integer","minimum":1,"maximum":100},
+    "wallMs":{"type":"integer","minimum":1000,"maximum":300000},
+    "paid":{"const":false},"telemetry":{"const":false}
+  }
+}

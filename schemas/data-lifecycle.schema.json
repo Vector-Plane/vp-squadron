@@ -1,0 +1,162 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec", "integrity"],
+  "properties": {
+    "apiVersion": { "const": "squadron/data/v1" },
+    "kind": { "enum": ["Snapshot", "Transfer"] },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner",
+        "createdAt",
+        "version",
+        "classification",
+        "provenance"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "owner": { "const": "local-operator" },
+        "createdAt": { "type": "string", "maxLength": 24 },
+        "version": { "const": 1 },
+        "classification": { "const": "PRIVATE" },
+        "provenance": { "const": "squadron-cli" }
+      }
+    },
+    "integrity": { "$ref": "#/definitions/hash" },
+    "spec": { "type": "object" }
+  },
+  "if": { "properties": { "kind": { "const": "Snapshot" } } },
+  "then": {
+    "properties": {
+      "spec": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "sequence",
+          "head",
+          "runtime",
+          "policies",
+          "policyHash",
+          "events",
+          "reviewDays"
+        ],
+        "properties": {
+          "project": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "sequence": { "type": "integer", "minimum": 1 },
+          "head": { "$ref": "#/definitions/hash" },
+          "runtime": { "$ref": "#/definitions/hash" },
+          "policyHash": { "$ref": "#/definitions/hash" },
+          "reviewDays": { "$ref": "#/definitions/window" },
+          "policies": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "governance",
+              "skills",
+              "foundry",
+              "documentation",
+              "data"
+            ],
+            "properties": {
+              "governance": { "$ref": "governance-policy.schema.json" },
+              "skills": { "$ref": "skill-policy.schema.json" },
+              "foundry": {
+                "const": {
+                  "version": 1,
+                  "requireExecute": true,
+                  "allowShellHooks": false,
+                  "allowReplacementOfUserChanges": false,
+                  "maxAttempts": 3
+                }
+              },
+              "documentation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "network",
+                  "maxSources",
+                  "maxPackItems",
+                  "allowRedirects",
+                  "retainBodies",
+                  "automatic"
+                ],
+                "properties": {
+                  "version": { "const": 1 },
+                  "network": { "enum": ["offline", "explicit-online"] },
+                  "maxSources": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4
+                  },
+                  "maxPackItems": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 6
+                  },
+                  "allowRedirects": { "const": false },
+                  "retainBodies": { "const": false },
+                  "automatic": { "const": true }
+                }
+              },
+              "data": { "$ref": "data-policy.schema.json" }
+            }
+          },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "object" }
+          }
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "spec": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope", "reviewDays", "publicCount", "pages"],
+        "properties": {
+          "scope": { "enum": ["summary", "public"] },
+          "reviewDays": { "$ref": "#/definitions/window" },
+          "publicCount": { "type": "integer", "minimum": 0, "maximum": 150 },
+          "pages": {
+            "type": "array",
+            "maxItems": 150,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "version", "title", "summary"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,39}$"
+                },
+                "version": { "type": "integer", "minimum": 1 },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 3000
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 3000
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "window": { "type": "integer", "minimum": 1, "maximum": 3650 }
+  }
+}

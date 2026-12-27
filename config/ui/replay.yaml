@@ -1,0 +1,16 @@
+apiVersion: squadron/v3
+kind: WorkbenchSurface
+id: replay
+version: 1.0.0
+publisher: vectorplane
+route: "#replay"
+group: operations
+en: Replay
+pt: Histórico
+permission: data.read
+source: events
+activation: on-demand
+dependencies: []
+retention: memory
+navigation: keyboard
+evidence: wb-case-api

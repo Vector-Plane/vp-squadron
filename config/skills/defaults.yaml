@@ -1,0 +1,8 @@
+version: 1
+overlays: []
+git:
+  maxSubject: 72
+  scopes: []
+  types: []
+  requireSignoff: false
+  requiredAttributionConflict: false

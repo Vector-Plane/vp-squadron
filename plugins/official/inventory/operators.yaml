@@ -1,0 +1,19 @@
+apiVersion: squadron.plugins/v1
+kind: Operators
+extensions:
+  - point: discovery.code-analysis
+    contractVersion: 1
+    capability: inventory.summary
+    effectClass: READ
+    operator: inventory.summary
+    input: empty-v1
+    output: inventory-v1
+    scope: project-aggregates
+  - point: skills.validator
+    contractVersion: 1
+    capability: inventory.consistency
+    effectClass: READ
+    operator: inventory.consistency
+    input: empty-v1
+    output: consistency-v1
+    scope: project-aggregates

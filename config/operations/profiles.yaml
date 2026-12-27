@@ -1,0 +1,9 @@
+version: 1
+profiles:
+  - {id: STANDALONE, status: LOCAL, network: opt-in, service: loopback, parallel: 6, requires: Private local storage and a trusted OS user}
+  - {id: OFFLINE, status: LOCAL, network: disabled, service: loopback, parallel: 6, requires: Reviewed local assets and offline evidence}
+  - {id: CI_CD, status: LOCAL, network: disabled, service: disabled, parallel: 2, requires: Explicit configuration and isolated local runner}
+  - {id: LOCAL_TEAM, status: BLOCKED, network: disabled, service: disabled, parallel: 1, requires: Authenticated membership and concurrent user isolation}
+  - {id: SELF_HOSTED, status: BLOCKED, network: disabled, service: disabled, parallel: 1, requires: Reviewed TLS and server identity with scoped administration}
+  - {id: ENTERPRISE, status: BLOCKED, network: disabled, service: disabled, parallel: 1, requires: Organizational grants and audited tenant separation}
+  - {id: DISTRIBUTED, status: BLOCKED, network: disabled, service: disabled, parallel: 1, requires: Authenticated isolated workers and distributed consensus}

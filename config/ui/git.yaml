@@ -1,0 +1,16 @@
+apiVersion: squadron/v3
+kind: WorkbenchSurface
+id: git
+version: 1.0.0
+publisher: vectorplane
+route: "#git"
+group: assurance
+en: Git intelligence
+pt: Git
+permission: git.read
+source: git
+activation: on-demand
+dependencies: []
+retention: memory
+navigation: keyboard
+evidence: wb-case-api

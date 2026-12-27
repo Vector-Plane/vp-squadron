@@ -1,0 +1,8 @@
+apiVersion: squadron.exchange/v1
+kind: Pack
+id: local.inventory
+version: 1.0.0
+license: UNLICENSED
+members:
+  - skill:squadron.discovery.inventory@1.0.0
+  - plugin:squadron.inventory@1.0.0

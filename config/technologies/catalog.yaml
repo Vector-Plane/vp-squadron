@@ -1,0 +1,208 @@
+# Reviewed metadata only. New URLs must also pass the compiled access policy.
+version: 1
+reviewedAt: '2026-12-27'
+entries:
+  - ecosystem: npm
+    name: node
+    kind: runtime
+    publisher: Node.js
+    url: https://nodejs.org/docs/latest-v24.x/api/http.html
+    authority: Node.js release archive and official 24.x API index
+    repository: https://github.com/nodejs/node
+    topics: [runtime, http, server, api, sqlite, cli, scaffold, architecture]
+    range: 24.x
+    fetch: true
+    markers: [node.js v24., http.createserver]
+    note: The 24.x HTTP reference documents createServer and request listeners. Confirm options against the specific patch.
+  - ecosystem: npm
+    name: typescript
+    kind: compiler
+    publisher: Microsoft
+    url: https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-9.html
+    authority: Official TypeScript handbook and Microsoft TypeScript repository
+    repository: https://github.com/microsoft/TypeScript
+    release: https://github.com/microsoft/TypeScript/releases/tag/v5.9.3
+    topics: [compiler, api, compilerOptions, tsconfig, migration, build]
+    range: 5.9.x
+    fetch: true
+    markers: [typescript 5.9, node20]
+    note: The 5.9 release notes describe the node20 module target. Recheck the deployment runtime before changing module semantics.
+    signature: lib/typescript.d.ts
+    symbols: [createSourceFile, createProgram, ScriptTarget, parseJsonConfigFileContent]
+  - ecosystem: npm
+    name: npm
+    kind: manager
+    publisher: npm
+    url: https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json/
+    authority: npm CLI documentation under docs.npmjs.com
+    repository: https://github.com/npm/cli
+    topics: [lockfile, packages, dependency, build, install, cli]
+    range: 11.x
+    fetch: true
+    markers: [package-lock.json, lockfileversion, packages]
+    note: npm lockfiles encode a particular dependency tree. Check lockfileVersion before interpreting package entries.
+  - ecosystem: pub
+    name: flutter
+    kind: framework
+    publisher: Flutter
+    url: https://docs.flutter.dev/app-architecture/guide
+    authority: Official Flutter guide and Flutter framework release repository
+    repository: https://github.com/flutter/flutter
+    release: https://github.com/flutter/flutter/releases/tag/3.35.4
+    topics: [app, architecture, ui, widget, material, mobile, scaffold, sdk]
+    fetch: true
+    markers: [view models, repositories, services]
+    note: The architecture guide separates UI responsibilities from data access. Adapt the separation to the size of the app.
+  - ecosystem: pub
+    name: dart
+    kind: language
+    publisher: Dart
+    url: https://dart.dev/docs
+    authority: dart.dev documentation reached through the Dart guides entry
+    repository: https://github.com/dart-lang/sdk
+    topics: [language, sdk, async, stream, compiler]
+  - ecosystem: npm
+    name: yaml
+    kind: library
+    publisher: Eemeli Aro
+    url: https://eemeli.org/yaml/
+    authority: Package homepage and eemeli/yaml project documentation
+    repository: https://github.com/eemeli/yaml
+    topics: [yaml, parse, serialize, document, security, aliases]
+    range: 2.x
+    fetch: true
+    markers: [parsedocument, maxaliascount, uniquekeys]
+    note: The YAML v2 API exposes document diagnostics, duplicate-key checks and limits on aliases. Review diagnostics before conversion.
+    signature: dist/index.d.ts
+    symbols: [parseDocument, stringify, Document, isAlias]
+  - ecosystem: npm
+    name: ajv
+    kind: library
+    publisher: Ajv
+    url: https://ajv.js.org/guide/getting-started.html
+    authority: Package homepage and Ajv project documentation
+    repository: https://github.com/ajv-validator/ajv
+    topics: [schema, validation, json, compile, errors]
+    fetch: true
+    markers: [ajv, compile, validate]
+    note: The Ajv guide recommends compiling schemas once and reusing validators.
+    signature: dist/ajv.d.ts
+    symbols: [Ajv, ValidateFunction, JSONSchemaType]
+  - ecosystem: npm
+    name: semver
+    kind: library
+    publisher: npm
+    url: https://github.com/npm/node-semver
+    authority: npm repository and package source metadata
+    repository: https://github.com/npm/node-semver
+    topics: [versions, range, compatibility]
+    signature: index.js
+    symbols: [SemVer, satisfies, validRange]
+  - ecosystem: npm
+    name: smol-toml
+    kind: library
+    publisher: Squirrel Chat
+    url: https://github.com/squirrelchat/smol-toml
+    authority: Published package source metadata and upstream project README
+    repository: https://github.com/squirrelchat/smol-toml
+    topics: [toml, parse, serialization]
+    signature: dist/index.d.ts
+    symbols: [parse, stringify]
+  - ecosystem: npm
+    name: ipaddr.js
+    kind: library
+    publisher: whitequark
+    url: https://github.com/whitequark/ipaddr.js
+    authority: Published package source metadata and upstream project README
+    repository: https://github.com/whitequark/ipaddr.js
+    topics: [address, ip, dns, network, security]
+    signature: lib/ipaddr.d.ts
+    symbols: [IPv4, IPv6, parse, range]
+  - ecosystem: npm
+    name: ignore
+    kind: library
+    publisher: kaelzhang
+    url: https://github.com/kaelzhang/node-ignore
+    authority: Published package source metadata and upstream project README
+    repository: https://github.com/kaelzhang/node-ignore
+    topics: [discovery, gitignore, paths]
+    signature: index.d.ts
+    symbols: [ignore, ignores, isPathValid]
+  - ecosystem: npm
+    name: eslint
+    kind: tool
+    publisher: ESLint
+    url: https://eslint.org
+    authority: Official project homepage in published package metadata
+    repository: https://github.com/eslint/eslint
+    topics: [lint, quality, config]
+    signature: lib/types/index.d.ts
+    symbols: [ESLint, Linter]
+  - ecosystem: npm
+    name: prettier
+    kind: tool
+    publisher: Prettier
+    url: https://prettier.io
+    authority: Official project homepage in published package metadata
+    repository: https://github.com/prettier/prettier
+    topics: [formatting, check, tooling]
+    signature: index.d.ts
+    symbols: [format, check, resolveConfig]
+  - ecosystem: npm
+    name: typescript-eslint
+    kind: tool
+    publisher: typescript-eslint
+    url: https://typescript-eslint.io/packages/typescript-eslint/
+    authority: Project documentation matched to installed package metadata
+    repository: https://github.com/typescript-eslint/typescript-eslint
+    topics: [lint, typescript, config]
+    signature: dist/index.d.ts
+    symbols: [parser, plugin, config]
+  - ecosystem: npm
+    name: '@types/node'
+    kind: declarations
+    publisher: DefinitelyTyped
+    url: https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node
+    authority: Declaration package repository, independent of the runtime
+    repository: https://github.com/DefinitelyTyped/DefinitelyTyped
+    topics: [declarations, http, node]
+    signature: http.d.ts
+    symbols: [Server, createServer, IncomingMessage]
+  - ecosystem: npm
+    name: '@types/semver'
+    kind: declarations
+    publisher: DefinitelyTyped
+    url: https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/semver
+    authority: Declaration package repository, independent of the library
+    repository: https://github.com/DefinitelyTyped/DefinitelyTyped
+    topics: [declarations, versions, ranges]
+    signature: index.d.ts
+    symbols: [semverParse, semverValid]
+  - ecosystem: npm
+    name: react
+    kind: framework
+    publisher: React
+    url: https://react.dev/
+    authority: React documentation entry point, version unverified
+    topics: [ui, components]
+  - ecosystem: pypi
+    name: python
+    kind: runtime
+    publisher: Python Software Foundation
+    url: https://docs.python.org/3/
+    authority: Python documentation entry point, version unverified
+    topics: [library, language, runtime]
+  - ecosystem: cargo
+    name: rust
+    kind: language
+    publisher: Rust
+    url: https://doc.rust-lang.org/stable/
+    authority: Rust documentation entry point, version unverified
+    topics: [language, ownership, compiler]
+  - ecosystem: go
+    name: go
+    kind: language
+    publisher: Go
+    url: https://go.dev/doc/
+    authority: Go documentation entry point, version unverified
+    topics: [language, sdk, runtime]

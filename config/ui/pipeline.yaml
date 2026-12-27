@@ -1,0 +1,16 @@
+apiVersion: squadron/v3
+kind: WorkbenchSurface
+id: pipeline
+version: 1.0.0
+publisher: vectorplane
+route: "#pipeline"
+group: workspace
+en: Pipeline
+pt: Fluxo
+permission: mission.inspect
+source: items
+activation: on-demand
+dependencies: []
+retention: memory
+navigation: keyboard
+evidence: wb-case-api

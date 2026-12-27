@@ -1,0 +1,115 @@
+import { accessSync, constants, existsSync, statfsSync } from "node:fs";
+import { doctor } from "../agents/index.js";
+import { installations, harnesses } from "../hosts/discovery.js";
+import { inventory } from "../skills/registry.js";
+import { pluginInventory } from "../plugins/registry.js";
+import { safe, check } from "../policies/files.js";
+import { currentSettings, homes, version } from "./local.js";
+import { pending } from "./setup.js";
+import { Journal } from "../storage/journal.js";
+import { dataStatus } from "../backup/inventory.js";
+import { policy } from "../governance/index.js";
+import { portfolio } from "../workspace/index.js";
+import { distribution } from "../distribution/index.js";
+import type { Data } from "../domain/record.js";
+
+export function storage(root: string) {
+  const s = statfsSync(root);
+  let writable = true;
+  try {
+    accessSync(root, constants.W_OK);
+  } catch {
+    writable = false;
+  }
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    freeBytes: s.bavail * s.bsize,
+    writable,
+  };
+}
+export function projectStatus(root: string, full = false) {
+  if (!existsSync(safe(root, ".squadron/state.sqlite")))
+    return { adopted: false as const };
+  const db = new Journal(root, false, true);
+  try {
+    const data = dataStatus(db);
+    const p = policy(db);
+    const rows = [...db.records.values()];
+    const latest = rows.findLast((r) => r.kind === "Checkpoint");
+    const summary = {
+      adopted: true as const,
+      sequence: db.seq,
+      protocol: db.records.get("manifest.yaml")?.spec.protocol,
+      checkpoint: latest?.metadata.id ?? null,
+      missions: rows
+        .filter((r) => r.kind === "Mission")
+        .map((r) => ({ id: r.metadata.id, state: r.spec.state })),
+      maxParallel: p.maxParallel,
+      maxWallMs: p.maxWallMs,
+      ...data,
+    };
+    if (!full) return summary;
+    check(
+      db.db.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
+      "Store integrity check failed",
+    );
+    db.project();
+    const plugins = pluginInventory(db);
+    return {
+      ...summary,
+      journal: "VALID",
+      skills: inventory(db).length,
+      plugins: plugins.plugins.length,
+      harness: harnesses(root)[0],
+      service: existsSync(safe(root, ".squadron/center.key"))
+        ? "PAIRING_FILE_PRESENT"
+        : "UNKNOWN",
+      port: "Checked only at explicit bind",
+    };
+  } finally {
+    db.db.close();
+  }
+}
+export async function diagnostics(root: string) {
+  const report: Data = {
+    ...doctor(),
+    ...storage(root),
+    version,
+
+    status: "LOCAL",
+    signatures: "NOT_CHECKED",
+  };
+  try {
+    const c = currentSettings(),
+      d = pending();
+    report.setup = {
+      status: c ? "READY" : "NOT_INITIALIZED",
+      profile: c?.profile,
+      checkpoint: d?.state,
+    };
+    report.registry = portfolio(homes().data, root).status;
+    report.distribution = await distribution(
+      "distribution inspect",
+      {},
+      root,
+      homes().data,
+    );
+    if (report.registry === "BLOCKED") report.status = "BLOCKED";
+  } catch {
+    report.status = "BLOCKED";
+    report.repair =
+      "Preserve user files. Inspect ownership, settings schema, setup journal and installed package. Restore a reviewed copy manually before setup.";
+  }
+  try {
+    report.project = projectStatus(root, true);
+    report.installations = installations(root);
+  } catch {
+    report.status = "BLOCKED";
+    report.project = {
+      status: "BLOCKED",
+      next: "Inspect project policy, runbook validate, skills validate and plugins list before repair.",
+    };
+  }
+  return report;
+}

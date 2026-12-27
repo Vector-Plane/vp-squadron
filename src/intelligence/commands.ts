@@ -1,0 +1,162 @@
+import { project } from "./public.js";
+import { existsSync } from "node:fs";
+import { blueprints } from "../foundry/index.js";
+import { check, atomic, id, safe } from "../policies/files.js";
+import { yaml, type Data } from "../domain/record.js";
+import type { Journal } from "../storage/journal.js";
+import {
+  paths,
+  select,
+  collect,
+  settings,
+  commit,
+  metrics,
+  projections,
+  consultation,
+  packChange,
+  refresh,
+  type Options,
+} from "./registry.js";
+import { generate } from "./generation.js";
+
+export function blueprint(command: string, key: string, version?: string) {
+  const catalog = blueprints();
+  if (command === "blueprint list") return catalog;
+  if (command === "blueprint validate")
+    return { status: "VALID", entries: catalog.length };
+  check(command === "blueprint inspect", "Unknown blueprint command");
+  const found = catalog.find(
+    (b) => b.id === key && (!version || b.version === version),
+  );
+  check(found, "Unknown blueprint ID or version");
+  return found;
+}
+
+export async function intelligence(
+  db: Journal,
+  command: string,
+  o: Options,
+  input?: Data,
+) {
+  const c = collect(db.root, db.records, undefined, o);
+  const stack = c.stack;
+  if (command === "docs project")
+    return project(db, c, input, !!o.execute && !o.dry);
+  if (
+    ["foundry plan", "foundry scaffold", "foundry reconcile"].includes(command)
+  )
+    return generate(db, c, command, input, o);
+  const items = select(c, o),
+    ids = new Set(items.map((t) => t.id));
+  const selected = () => c.sources.filter((s) => ids.has(s.id));
+  if (o.online) {
+    check(
+      !o.dry && ["docs refresh", "docs resolve"].includes(command),
+      "Online mode is restricted to explicit docs resolve or refresh",
+    );
+    await refresh(db, c, o);
+  }
+  const sources = selected();
+  const statistics = metrics(sources);
+  const batch = projections(db.root, db.records, c);
+  const consultations = [...db.records.values()].filter(
+    (r) => r.kind === "Consultation",
+  );
+  const stats = {
+    ...statistics,
+    consultations: consultations.length,
+    cacheHits: consultations
+      .flatMap((r) => r.spec.items)
+      .filter((row) => row.cacheHit).length,
+  };
+  const filter = (findings: Data[]) =>
+    findings.filter(
+      (f) =>
+        (!o.component || o.component === f.component) &&
+        (!o.technology || ids.has(f.technologyId)),
+    );
+  const projected = (path: string) =>
+    batch.find((b) => b.path === path)?.record.spec ??
+    db.records.get(path)?.spec;
+  let result: unknown;
+  switch (command) {
+    case "foundry discover":
+      result = {
+        ...stack.lifecycle,
+        classification: stack.lifecycle.classification,
+        gate: c.current.gate,
+        inventory: c.current.coverage,
+        technology: stats,
+        managed: db.records.has(paths.manifest),
+        reference:
+          stack.lifecycle.classification === "GREENFIELD"
+            ? "Supply intent and constraints"
+            : "Compare conventions before authorizing any edit",
+        gaps: filter(stack.findings),
+      };
+      break;
+    case "stack inspect":
+    case "stack resolve":
+      result = {
+        ...stack,
+        items,
+        matched: items.length,
+        edges: stack.edges.filter((e) => ids.has(e.from) || ids.has(e.to)),
+        findings: filter(stack.findings),
+      };
+      break;
+    case "stack drift":
+      result = {
+        fingerprint: stack.fingerprint,
+        delta: stack.delta,
+        findings: filter(projected(paths.drift)!.findings),
+      };
+      break;
+    case "docs status":
+      result = {
+        ...stats,
+        refresh: db.records.get(paths.refresh)?.spec ?? null,
+      };
+      break;
+    case "docs discover":
+    case "docs resolve":
+    case "docs refresh":
+      result = {
+        ...stats,
+        sources,
+        mode: o.online ? "allowlisted-https" : "offline",
+      };
+      break;
+    case "docs query":
+    case "docs export": {
+      const pack = consultation(
+        o.task ?? (o.mission ?? "manual") + "/documentation",
+        o.topic ?? "architecture and api",
+        sources,
+        items,
+        settings(db.root).maxPackItems,
+      );
+      if (!items.length) pack.status = "BLOCKED";
+      else if (o.topic && !pack.lexicalHit && pack.status === "VERIFIED")
+        pack.status = "PARTIALLY_VERIFIED";
+      batch.push(packChange(db, pack));
+      if (command === "docs export" && o.execute && !o.dry) {
+        const path = safe(
+          db.root,
+          ".squadron/docs-" + id(o.task ?? String(db.seq)) + ".yaml",
+        );
+        check(!existsSync(path), "Choose a new task ID");
+        commit(db, batch);
+        atomic(path, yaml(pack));
+        return { path, status: pack.status };
+      }
+      result = pack;
+      break;
+    }
+    default:
+      throw Error("Unknown registry command");
+  }
+  if (!o.dry && !["stack inspect", "docs status"].includes(command))
+    commit(db, batch);
+  return result;
+}

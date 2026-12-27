@@ -1,0 +1,83 @@
+apiVersion: squadron/v3
+kind: Skill
+metadata:
+  id: squadron.git.release-proposal
+  name: release-proposal
+  namespace: squadron.git
+  version: 1.0.0
+  description: Draft a change log and release or rollback proposal.
+  owner: Squadron maintainers
+  license: UNLICENSED
+  provenance: bundled-source
+  status: REVIEW_REQUIRED
+  classification: PRIVATE
+spec:
+  applicability:
+    intents:
+    - release-proposal
+    roles:
+    - release
+    minimumGrade: G2
+    excludes:
+    - production
+    - automatic-push
+    - rewrite-history
+    risk: medium
+    scope: global
+    technologies: []
+  capabilities:
+    required:
+    - skill.read
+    optional: []
+    executionMode: manual
+    requestedPermissions:
+    - resource: project
+      action: skill.read
+    effects: handoff
+  policies:
+  - squadron.core.no-escalation
+  - squadron.core.local-only
+  - squadron.git.no-automatic-coauthors
+  - squadron.git.require-approval
+  dependencies: []
+  conflicts: []
+  inputs:
+    scope: project-relative
+    task: stable-id
+  outputs:
+    artifact: release-notes
+    acceptance: Review release-notes against the authorized task and current scope.
+    evidence: Input hashes and observed release-notes with limitations
+  resources:
+    references:
+    - SQUADRON.md
+    - SKILL.md
+    cache: match-version-and-digest
+  workflow:
+    steps:
+    - preflight
+    - observe
+    - validate
+    - checkpoint
+    condition: Approved context and available capabilities
+    maxAttempts: 2
+    timeoutMs: 30000
+    contextBytes: 4096
+    checkpoint: journal
+    idempotency: read-only
+    cleanup: Release the lease and retain redacted evidence
+  validation:
+    validators:
+    - manual-review
+    independentReview: Separate qualified reviewer for critical decisions
+  lifecycle:
+    migration: Review the proposed delta and resolve a new lock
+    rollback: Replan using the prior reviewed digest
+    revocation: Block pinned calls and preserve checkpoints
+  telemetry:
+    metrics:
+    - duration-ms
+    - context-bytes
+    - result
+    redaction: digests-only
+  example: Distinguish a built package from an approved deployment.

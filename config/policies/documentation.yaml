@@ -1,0 +1,7 @@
+version: 1
+network: explicit-online
+maxSources: 4
+maxPackItems: 6
+allowRedirects: false
+retainBodies: false
+automatic: true

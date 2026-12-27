@@ -1,0 +1,81 @@
+apiVersion: squadron/v3
+kind: Skill
+metadata:
+  id: squadron.security.authorization-review
+  name: authorization-review
+  namespace: squadron.security
+  version: 1.0.0
+  description: Review identity, permissions and privacy in an authorized design.
+  owner: Squadron maintainers
+  license: UNLICENSED
+  provenance: bundled-source
+  status: REVIEW_REQUIRED
+  classification: PRIVATE
+spec:
+  applicability:
+    intents:
+    - authorization-review
+    roles:
+    - security
+    minimumGrade: G3
+    excludes:
+    - production
+    - automatic-push
+    - rewrite-history
+    risk: high
+    scope: global
+    technologies: []
+  capabilities:
+    required:
+    - skill.read
+    optional: []
+    executionMode: manual
+    requestedPermissions:
+    - resource: project
+      action: skill.read
+    effects: handoff
+  policies:
+  - squadron.core.no-escalation
+  - squadron.core.local-only
+  dependencies: []
+  conflicts: []
+  inputs:
+    scope: project-relative
+    task: stable-id
+  outputs:
+    artifact: control-matrix
+    acceptance: Review control-matrix against the authorized task and current scope.
+    evidence: Input hashes and observed control-matrix with limitations
+  resources:
+    references:
+    - SQUADRON.md
+    - SKILL.md
+    cache: match-version-and-digest
+  workflow:
+    steps:
+    - preflight
+    - observe
+    - validate
+    - checkpoint
+    condition: Approved context and available capabilities
+    maxAttempts: 2
+    timeoutMs: 30000
+    contextBytes: 4096
+    checkpoint: journal
+    idempotency: read-only
+    cleanup: Release the lease and retain redacted evidence
+  validation:
+    validators:
+    - manual-review
+    independentReview: Separate qualified reviewer for critical decisions
+  lifecycle:
+    migration: Review the proposed delta and resolve a new lock
+    rollback: Replan using the prior reviewed digest
+    revocation: Block pinned calls and preserve checkpoints
+  telemetry:
+    metrics:
+    - duration-ms
+    - context-bytes
+    - result
+    redaction: digests-only
+  example: Describe the expected denial when a synthetic viewer requests an owner-only action.

@@ -1,0 +1,5 @@
+version: 1
+requireExecute: true
+allowShellHooks: false
+allowReplacementOfUserChanges: false
+maxAttempts: 3

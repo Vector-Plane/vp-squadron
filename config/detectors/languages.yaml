@@ -1,0 +1,38 @@
+version: 1
+languages:
+  - { name: typescript, ecosystem: npm, extensions: [ts, tsx, mts, cts] }
+  - { name: javascript, ecosystem: web, extensions: [js, jsx, mjs, cjs] }
+  - { name: dart, ecosystem: pub, extensions: [dart] }
+  - { name: python, ecosystem: pypi, extensions: [py] }
+  - { name: rust, ecosystem: cargo, extensions: [rs] }
+  - { name: go, ecosystem: go, extensions: [go] }
+  - { name: java, ecosystem: maven, extensions: [java] }
+  - { name: kotlin, ecosystem: maven, extensions: [kt, kts] }
+  - { name: scala, ecosystem: maven, extensions: [scala] }
+  - { name: csharp, ecosystem: nuget, extensions: [cs] }
+  - { name: fsharp, ecosystem: nuget, extensions: [fs] }
+  - { name: php, ecosystem: composer, extensions: [php] }
+  - { name: ruby, ecosystem: gem, extensions: [rb] }
+  - { name: swift, ecosystem: swift, extensions: [swift] }
+  - { name: c, ecosystem: native, extensions: [c] }
+  - { name: cpp, ecosystem: native, extensions: [cpp, cc, cxx] }
+  - { name: julia, ecosystem: julia, extensions: [jl] }
+  - { name: lua, ecosystem: luarocks, extensions: [lua] }
+  - { name: r, ecosystem: cran, extensions: [r] }
+  - { name: elixir, ecosystem: hex, extensions: [ex, exs] }
+  - { name: erlang, ecosystem: hex, extensions: [erl] }
+  - { name: zig, ecosystem: zig, extensions: [zig] }
+  - { name: haskell, ecosystem: hackage, extensions: [hs] }
+  - { name: clojure, ecosystem: clojars, extensions: [clj] }
+  - { name: ocaml, ecosystem: opam, extensions: [ml] }
+  - { name: perl, ecosystem: cpan, extensions: [pl] }
+  - { name: crystal, ecosystem: shards, extensions: [cr] }
+  - { name: shell, ecosystem: system, extensions: [sh] }
+  - { name: protobuf, ecosystem: contract, extensions: [proto] }
+  - { name: graphql, ecosystem: contract, extensions: [graphql] }
+  - { name: sql, ecosystem: database, extensions: [sql] }
+  - { name: html, ecosystem: web, extensions: [html] }
+  - { name: css, ecosystem: web, extensions: [css] }
+  - { name: terraform, ecosystem: terraform, extensions: [tf] }
+  - { name: svelte, ecosystem: npm, extensions: [svelte] }
+  - { name: vue, ecosystem: npm, extensions: [vue] }

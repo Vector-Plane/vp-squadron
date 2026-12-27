@@ -1,0 +1,173 @@
+{
+  "apiVersion": "squadron/v3",
+  "kind": "Spec",
+  "metadata": {
+    "id": "delivery",
+    "version": 1,
+    "createdAt": "2026-12-27T14:02:39.370Z",
+    "owner": "maestro",
+    "classification": "PRIVATE",
+    "provenance": "implementation-brief-v3"
+  },
+  "spec": {
+    "purpose": "Durable provider-neutral engineering",
+    "stakeholders": [
+      "engineers",
+      "maintainers"
+    ],
+    "stories": [
+      "Resume my mission after interruption"
+    ],
+    "scope": "local runtime",
+    "nonScope": "production deployment",
+    "contracts": [
+      "squadron/v3"
+    ],
+    "workflows": [
+      "adopt, plan, run, verify, hand off"
+    ],
+    "risks": [
+      "stale worker",
+      "data disclosure"
+    ],
+    "failures": [
+      "corrupt checkpoint",
+      "unavailable reviewer"
+    ],
+    "status": "PROPOSED",
+    "requirements": [
+      {
+        "id": "FR-01",
+        "type": "functional",
+        "acceptance": "preserve adoption and refresh affected facts",
+        "tasks": [
+          "wave2"
+        ],
+        "scenarios": [
+          "case1"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-02",
+        "type": "functional",
+        "acceptance": "reject unqualified specialists",
+        "tasks": [
+          "wave2"
+        ],
+        "scenarios": [
+          "case2"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-03",
+        "type": "functional",
+        "acceptance": "filter providers and explain decisions",
+        "tasks": [
+          "wave2"
+        ],
+        "scenarios": [
+          "case3"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-04",
+        "type": "functional",
+        "acceptance": "reject cycles and serialize overlapping writes",
+        "tasks": [
+          "wave2"
+        ],
+        "scenarios": [
+          "case4"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-05",
+        "type": "functional",
+        "acceptance": "recover interrupted worker without repeating completed effects",
+        "tasks": [
+          "wave3"
+        ],
+        "scenarios": [
+          "case5"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-06",
+        "type": "functional",
+        "acceptance": "check traceability and independent approval",
+        "tasks": [
+          "wave1"
+        ],
+        "scenarios": [
+          "case6"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-07",
+        "type": "functional",
+        "acceptance": "reject stale or invalid YAML and repair missing projections",
+        "tasks": [
+          "wave1"
+        ],
+        "scenarios": [
+          "case7"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-08",
+        "type": "functional",
+        "acceptance": "observe real bounded HTTP workflows externally",
+        "tasks": [
+          "wave4"
+        ],
+        "scenarios": [
+          "case8"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-09",
+        "type": "functional",
+        "acceptance": "block incomplete evidence",
+        "tasks": [
+          "wave4"
+        ],
+        "scenarios": [
+          "case9"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-10",
+        "type": "functional",
+        "acceptance": "render public allowlist only",
+        "tasks": [
+          "wave5"
+        ],
+        "scenarios": [
+          "case10"
+        ],
+        "evidence": []
+      },
+      {
+        "id": "FR-11",
+        "type": "nonfunctional",
+        "acceptance": "reject unsafe inputs and writes",
+        "tasks": [
+          "wave6"
+        ],
+        "scenarios": [
+          "case11"
+        ],
+        "evidence": []
+      }
+    ]
+  }
+}

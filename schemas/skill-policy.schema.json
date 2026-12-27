@@ -1,0 +1,136 @@
+{
+  "type": "object",
+  "required": [
+    "version",
+    "overlays",
+    "git"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "overlays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "scope",
+          "target",
+          "deny",
+          "mandatory",
+          "exclude",
+          "contextBytes"
+        ],
+        "properties": {
+          "scope": {
+            "enum": [
+              "global",
+              "organization",
+              "workspace",
+              "project",
+              "component",
+              "domain",
+              "specialist",
+              "mission",
+              "task"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "deny": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "uniqueItems": true,
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "mandatory": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$",
+              "maxLength": 80
+            },
+            "uniqueItems": true,
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$",
+              "maxLength": 80
+            },
+            "uniqueItems": true,
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "contextBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384
+          }
+        },
+        "additionalProperties": false
+      },
+      "uniqueItems": true,
+      "minItems": 0,
+      "maxItems": 100
+    },
+    "git": {
+      "type": "object",
+      "required": [
+        "maxSubject",
+        "scopes",
+        "types",
+        "requireSignoff",
+        "requiredAttributionConflict"
+      ],
+      "properties": {
+        "maxSubject": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 72
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "maxLength": 100
+          },
+          "uniqueItems": true,
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "maxLength": 100
+          },
+          "uniqueItems": true,
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "requireSignoff": {
+          "type": "boolean"
+        },
+        "requiredAttributionConflict": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,276 @@
+catalogVersion: 1
+blueprints:
+  - id: node-web
+    version: 1.0.0
+    status: AVAILABLE
+    language: javascript
+    architecture: client-server
+    workload: web-api
+    versions:
+      node: 24.22.2
+      npm: 11.19.1
+    dependencies: []
+    constraints:
+      - Local only
+      - No third-party runtime packages
+    tooling:
+      - node
+      - npm
+    platform: node
+    compatibility: exact toolchain pins only
+    inputs: intent.schema.json
+    options:
+      - title
+      - port
+    origin: Squadron internal static templates
+    license: UNLICENSED — maintainer decision pending
+    revision: cfbadb60b663a1162f3da42361dc2b797923237bbccc57e693f32f7baf248690
+    ownership: Only paths in the generated manifest remain managed
+    templates:
+      - path: .editorconfig
+        source: editorconfig.tmpl
+        sha256: 3a151560c443f6fe8a734313554126e8625ff1ae0642d44115f9bd097b873390
+      - path: .gitignore
+        source: node/ignore.tmpl
+        sha256: 1fa29d4ba4942459a569f64c3b8082d02495d17a69cde35319a12a49139f65c8
+      - path: README.md
+        source: web/README.md.tmpl
+        sha256: 48a17be262e3c752785b9152991eaed18f31d873a53a7f34319cea3ee99cb4bf
+      - path: server.mjs
+        source: web/server.mjs.tmpl
+        sha256: c61130b231b7bfc6157e4be8b36a00834cf583d5b1d5433604cfdf5e410c00f5
+      - path: public/app.js
+        source: web/public/app.js.tmpl
+        sha256: e8caea866a91671066c9c961d4d4ab96c643ac7f311665d065593c3b7ac105e4
+      - path: public/index.html
+        source: web/public/index.html.tmpl
+        sha256: bddef4ca7373bc4054739a707e294b7a2dd4056dbb9a28e25f65fd705663893c
+      - path: package.json
+        source: web/package.json.tmpl
+        sha256: 15d1a126103ddc4bf4872e11ec5c079f59dea048d7c8438dee31e99d991672c6
+      - path: package-lock.json
+        source: node/package-lock.json.tmpl
+        sha256: 8f76c4fcf1c43eaec7b88b7dada7f8753a371c7d08910136b4d8789687ad843f
+      - path: .nvmrc
+        source: node/nvmrc.tmpl
+        sha256: 9185b9f67843cabfa8054f65ce47ce0b52036b0bfe07ae5a6b834d97cc127140
+      - path: .env.example
+        source: web/env.tmpl
+        sha256: 117623a888941aaedf22315c321cd6b3093b27acc5f9123872fd83a860f35e5f
+    commands:
+      - npm ci --ignore-scripts
+      - npm run build
+      - npm start
+    gates:
+      - review
+      - preflight
+      - configuration
+      - build
+      - launch
+      - independent verification
+    update: Three-way reconciliation with immutable generated digests
+    deprecated: false
+    references:
+      - https://nodejs.org/api/cli.html
+      - https://docs.npmjs.com/cli/v11/commands/npm-ci/
+      - https://nodejs.org/api/http.html
+    provenance: Original templates pinned to the locally exercised toolchain
+  - id: node-cli
+    version: 1.0.0
+    status: AVAILABLE
+    language: javascript
+    architecture: cli
+    workload: cli
+    versions:
+      node: 24.22.2
+      npm: 11.19.1
+    dependencies: []
+    constraints:
+      - Local only
+      - No third-party runtime packages
+    tooling:
+      - node
+      - npm
+    platform: node
+    compatibility: exact toolchain pins only
+    inputs: intent.schema.json
+    options:
+      - title
+    origin: Squadron internal static templates
+    license: UNLICENSED — maintainer decision pending
+    revision: 9cd99a4ed27d69a72bc2124d0080d08136ac2792d921ad9967887d983ceb53f5
+    ownership: Only paths in the generated manifest remain managed
+    templates:
+      - path: .editorconfig
+        source: editorconfig.tmpl
+        sha256: 3a151560c443f6fe8a734313554126e8625ff1ae0642d44115f9bd097b873390
+      - path: .gitignore
+        source: node/ignore.tmpl
+        sha256: 1fa29d4ba4942459a569f64c3b8082d02495d17a69cde35319a12a49139f65c8
+      - path: README.md
+        source: cli/README.md.tmpl
+        sha256: 9af5ad011d48a0f663910d8887bd4a0376a6670e91b7b6b04f388115c42f220d
+      - path: main.mjs
+        source: cli/main.mjs.tmpl
+        sha256: 6b189de647bf4c48af7e9c1f6f05cdaf00c82db40f8df532b32b1887d771828e
+      - path: package.json
+        source: cli/package.json.tmpl
+        sha256: e304a8bc8bab945c8913a04bb13984b230aab27d6d2aad40e3e9f7a693108bae
+      - path: package-lock.json
+        source: node/package-lock.json.tmpl
+        sha256: 8f76c4fcf1c43eaec7b88b7dada7f8753a371c7d08910136b4d8789687ad843f
+      - path: .nvmrc
+        source: node/nvmrc.tmpl
+        sha256: 9185b9f67843cabfa8054f65ce47ce0b52036b0bfe07ae5a6b834d97cc127140
+    commands:
+      - npm ci --ignore-scripts
+      - npm run build
+      - npm start
+    gates:
+      - review
+      - preflight
+      - configuration
+      - build
+      - launch
+      - independent verification
+    update: Three-way reconciliation with immutable generated digests
+    deprecated: false
+    references:
+      - https://nodejs.org/api/cli.html
+      - https://docs.npmjs.com/cli/v11/commands/npm-ci/
+    provenance: Original templates pinned to the locally exercised toolchain
+  - id: flutter-web
+    version: 1.0.0
+    status: AVAILABLE
+    language: dart
+    architecture: feature-modules
+    workload: flutter
+    versions:
+      flutter: 3.35.4
+      dart: 3.9.2
+    dependencies:
+      - flutter SDK
+    constraints:
+      - Web target
+      - Populated offline Flutter artifact and pub caches
+    tooling:
+      - flutter
+      - dart
+    platform: web
+    compatibility: exact toolchain pins only
+    inputs: intent.schema.json
+    options:
+      - title
+    origin: Squadron internal static templates
+    license: UNLICENSED — maintainer decision pending
+    revision: f2091774974e2c88fac21b8e016897662ad8fe22856fd75f6db757a86eda27db
+    ownership: Only paths in the generated manifest remain managed
+    templates:
+      - path: .editorconfig
+        source: editorconfig.tmpl
+        sha256: 3a151560c443f6fe8a734313554126e8625ff1ae0642d44115f9bd097b873390
+      - path: .gitignore
+        source: flutter/ignore.tmpl
+        sha256: c7e8de30b276d7c70132e2166615757251aefe7c8afd344022af9b044478fc06
+      - path: README.md
+        source: flutter/README.md.tmpl
+        sha256: c90c97801d2790071531edcc6c3acfac22796f7ce90e1ed6f6963e1c6b7f34cd
+      - path: pubspec.yaml
+        source: flutter/pubspec.yaml.tmpl
+        sha256: 882838c3843a6919e904fb534b340432550e6067c40b9f2dffee530661e70653
+      - path: pubspec.lock
+        source: flutter/pubspec.lock.tmpl
+        sha256: 586ef444a62079b931e07d4c953e409ecf305def04a2f275e981873b4d791179
+      - path: lib/main.dart
+        source: flutter/lib/main.dart.tmpl
+        sha256: b767d439f0e973b26a879fead2be36091a333010824ca334493a743895939f79
+      - path: analysis_options.yaml
+        source: flutter/analysis_options.yaml.tmpl
+        sha256: a7a6eadb29a7778f93065350a2bf2194f7988d6898c8d18c888a592c51561cbf
+      - path: web/index.html
+        source: flutter/web/index.html.tmpl
+        sha256: c1b54b09c121927c616a0bbc1ee007f674b23e39b86a0a1884eb3aefa129ff87
+    commands:
+      - flutter pub get --offline --enforce-lockfile
+      - flutter analyze --no-pub
+      - flutter build web --no-pub
+    gates:
+      - review
+      - preflight
+      - configuration
+      - build
+      - launch
+      - independent verification
+    update: Three-way reconciliation with immutable generated digests
+    deprecated: false
+    references:
+      - https://docs.flutter.dev/app-architecture/guide
+      - https://docs.flutter.dev/platform-integration/web/building
+    provenance: Original templates pinned to the locally exercised toolchain
+references:
+  - architecture: modular-monolith
+    workloads:
+      - full-stack-saas
+      - backend
+      - bff
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: library
+    workloads:
+      - sdk
+      - library
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: native
+    workloads:
+      - ios
+      - android
+      - desktop
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: services
+    workloads:
+      - distributed
+      - integration
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: messages
+    workloads:
+      - event-driven
+      - streaming
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: serverless
+    workloads:
+      - edge
+      - serverless
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: data
+    workloads:
+      - batch
+      - data-engineering
+      - ml
+      - ai
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: infrastructure
+    workloads:
+      - iac
+      - platform
+      - database
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: feature-modules
+    workloads:
+      - spa
+      - ssr
+      - mobile
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered
+  - architecture: hybrid
+    workloads:
+      - monorepo
+      - hybrid
+    status: REFERENCE_ONLY
+    reason: No reviewed generator and compatibility matrix registered

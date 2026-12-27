@@ -1,0 +1,8 @@
+version: 1
+pins:
+  - id: squadron.inventory
+    version: 1.0.0
+    digest: f11adf9ae75a44ea80bc0dc806c92984163f50abeb3ffc0f7676498e6c6941ec
+    owner: squadron
+    license: UNLICENSED
+    origin: official

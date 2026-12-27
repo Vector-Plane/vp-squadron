@@ -1,0 +1,22 @@
+protocol: 3.0.0
+mission: REQUIRED
+feature: REQUIRED
+task: REQUIRED
+attempt: REQUIRED
+objective: REQUIRED
+specialist: REQUIRED
+executor: UNASSIGNED
+selectionEvidence: []
+effort: HIGH
+inputs: []
+allowedResources: []
+excludedResources: []
+dependencies: []
+knowledge: []
+acceptance: []
+output: REQUIRED
+validation: []
+budget: {attempts: 1, externalCalls: 0}
+checkpoint: before mutation and after each milestone
+stop: unknown effect, missing permission or stale revision
+returnFields: [status, changedFiles, revision, decisions, evidence, findings, gaps, checkpoint]

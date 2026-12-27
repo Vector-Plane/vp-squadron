@@ -1,0 +1,18 @@
+# {{title}}
+
+A loopback web client and HTTP service. The page reads readiness from the same origin.
+There is no user data, authentication or business behavior in this foundation.
+
+Use the pinned Node and npm versions. Run `npm ci --ignore-scripts`, then
+`npm run build` for syntax checks and `npm start` to launch.
+Open http://127.0.0.1:{{port}}/ or override PORT with a value from 1024 through 65535.
+The client requires a modern browser supporting Fetch and AbortSignal.timeout.
+
+GET /health reports process health. GET /ready reports listener readiness.
+The service writes structured timing and correlation details to standard output.
+Keep correlation IDs synthetic. Do not expose the listener publicly.
+SIGINT and SIGTERM drain connections for up to five seconds.
+
+Keep browser code in public/ and add reviewed business contracts separately.
+Never bundle credentials into the client. Verify real HTTP requests from the
+sibling observer, and check keyboard and visual behavior in a browser.
