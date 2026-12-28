@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { id, outsideProjects, safe } from "../policies/files.js";
 import { Journal } from "../storage/journal.js";
-import type { Invocation } from "./arguments.js";
+import { assuranceReader, type Invocation } from "./arguments.js";
 
 // This path never opens the normal writer. MCP owns stdout until it closes.
 export async function readCommand(root: string, invocation: Invocation) {
@@ -35,11 +35,16 @@ export async function readCommand(root: string, invocation: Invocation) {
     const reader = new Journal(root, false, true);
     try {
       reader.project();
-      if (command === "mission passport") {
-        return (await import("../assurance/passport.js")).missionPassport(
+      if (assuranceReader(command)) {
+        const view = (await import("../assurance/passport.js")).missionPassport(
           reader,
           id(String(v.mission)),
         );
+        if (command === "mission validation-plan")
+          return (await import("../assurance/validation.js")).validationPlan(
+            view,
+          );
+        return view;
       }
       if (command === "git worktree-plan") {
         enforce(reader, "git.read", "repository");

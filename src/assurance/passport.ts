@@ -110,7 +110,7 @@ export function missionPassport(db: MissionJournal, mission: string) {
     policyHash,
     requirements,
     plannedPolicyHash: sha256(locks?.spec.policyHash),
-    subject: { target, observed, comparison, planDigest: hash(dag) },
+    subject: { target, observed, comparison, planDigest: hash(dag) } as const,
     inventory: {
       engine: current.engine,
       coverage: current.coverage,

@@ -30,6 +30,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
   mission passport --mission ID        local revision and checkpoint evidence, read-only
+  mission validation-plan --mission ID inventory-based validation preview, no execution
   checkpoint list                      api serve --port 4317
   runbook validate|index|reconcile|status|migrate
   runbook restore [--execute]          Preview by default. Requires a reviewed runbook and no existing database.

@@ -9,8 +9,15 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission pause", ["execute"]],
   ["mission status", []],
   ["mission passport", []],
+  ["mission validation-plan", []],
   ["checkpoint list", []],
 ]);
+
+export function assuranceReader(command: string) {
+  return (
+    command === "mission passport" || command === "mission validation-plan"
+  );
+}
 
 function validMissionArgs(
   raw: string,
@@ -19,7 +26,7 @@ function validMissionArgs(
   const extra = missionOptions.get(raw);
   if (
     !extra ||
-    (raw === "mission passport" && !flags.mission) ||
+    (assuranceReader(raw) && !flags.mission) ||
     (flags.plan && flags["dry-run"]) ||
     (flags.execute && (flags.plan || flags["dry-run"]))
   )
@@ -180,12 +187,12 @@ export function parseInvocation(argv: string[]) {
   // A misplaced question may have been consumed as an option value.
   const readerCommand =
     asking ||
+    assuranceReader(raw) ||
     [
       "agents capabilities",
       "architecture fitness",
       "git worktree-plan",
       "kernel status",
-      "mission passport",
       "runtime status",
       "mcp serve",
       "session list",
@@ -232,7 +239,7 @@ export function parseInvocation(argv: string[]) {
     const allowed = ["target", "offline", "json", "non-interactive"];
     if (asking)
       allowed.push("preview", "agent", "optimize", "consensus", "budget");
-    if (raw === "mission passport") allowed.push("mission");
+    if (assuranceReader(raw)) allowed.push("mission");
     if (raw === "mcp serve") allowed.push("profile");
     if (raw === "session list")
       allowed.push("profile", "mission", "dry-run", "plan");

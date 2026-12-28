@@ -362,3 +362,13 @@ export function tracePlugin(s: Record<string, any>) {
     }
   }
 }
+
+// Internal preview types only. The executable operator allowlist is unchanged.
+export type {
+  AssuranceCapability,
+  AssuranceCapabilityDescriptor,
+  AssuranceError,
+  ValidationFacts,
+  ValidationPlannerPort,
+  ValidationProposal,
+} from "./assurance.js";
