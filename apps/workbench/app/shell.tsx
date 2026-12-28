@@ -151,7 +151,7 @@ export default function Shell({
     "squad-room": () => <Room {...props} key={theme} stale={stale} />,
     exchange: () => <Exchange {...props} />,
     sharing: () => <Sharing {...props} />,
-    replay: () => <Replay {...props} />,
+    replay: () => (stale ? null : <Replay {...props} key={s.project.id} />),
   };
   const results = modules
     .flatMap((m) => {
