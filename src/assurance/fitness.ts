@@ -4,9 +4,10 @@ import { discover, read } from "../discovery/index.js";
 import { safeLabel } from "../discovery/analyze.js";
 import { digest, target } from "../policies/files.js";
 
-const version = "architecture-fitness/1";
+const version = "architecture-fitness/2";
+const referenceLimit = 50000;
 const core =
-  /^src\/(?:core|kernel|domain|graph|maestro|policies|assurance|governance)\//;
+  /^src\/(?:core|kernel|domain|graph|maestro|policies|assurance|governance|control-api|planning|recovery)\//;
 const plugin = /^(?:src\/)?plugins\//;
 const providers =
   /^(?:openai|@anthropic-ai\/sdk|@google\/(?:generative-ai|genai)|@azure\/openai|@aws-sdk\/client-bedrock-runtime|@ai-sdk\/[^/]+)(?:\/|$)/;
@@ -14,6 +15,11 @@ const database =
   /^(?:node:sqlite|sqlite3?|better-sqlite3|pg|mysql2?|mongodb|@prisma\/client)(?:\/|$)/;
 
 type Finding = { rule: string; paths: string[]; dependency?: string };
+type ImportGap =
+  "UNKNOWN_IMPORT" | "UNRESOLVED_LOCAL_IMPORT" | "OUT_OF_SCOPE_IMPORT";
+type GapDetail =
+  | { code: "NO_SOURCE" | "NESTED_PROJECT" | "EXCLUDED_INPUT" | "SYNTAX_ERROR" }
+  | { code: ImportGap; path: string; line: number };
 
 // Tarjan components identify cyclic groups without enumerating simple cycles.
 function cycles(graph: Map<string, Set<string>>) {
@@ -92,15 +98,19 @@ function inspect(root: string) {
     .filter((f) => f.analysis === "AST" && /^(src|plugins)\//.test(f.path))
     .map(({ path, sha256 }) => ({ path, sha256 }));
   const graph = new Map(files.map((f) => [f.path, new Set<string>()]));
-  const gaps = new Set<string>();
+  const details = new Map<string, GapDetail>();
+  function gap(detail: GapDetail) {
+    details.set(JSON.stringify(detail), detail);
+    if (details.size > referenceLimit) throw Error("Gap budget");
+  }
   const findings = new Map<string, Finding>();
   function report(finding: Finding) {
     findings.set(digest(JSON.stringify([version, finding])), finding);
   }
-  if (!files.length) gaps.add("NO_SOURCE");
+  if (!files.length) gap({ code: "NO_SOURCE" });
   for (const e of snapshot.excluded) {
     if (e.reason === "nested-project") {
-      gaps.add("NESTED_PROJECT");
+      gap({ code: "NESTED_PROJECT" });
       continue;
     }
     if (
@@ -110,7 +120,7 @@ function inspect(root: string) {
         )) ||
       e.path.startsWith("redacted-")
     )
-      gaps.add("EXCLUDED_INPUT");
+      gap({ code: "EXCLUDED_INPUT" });
   }
   let count = 0;
   const sources = new Map<string, ts.SourceFile>();
@@ -124,10 +134,15 @@ function inspect(root: string) {
       false,
     );
     sources.set(path, file);
-    function dependency(arg: ts.Node | undefined) {
-      if (++count > 50000) throw Error("Edge budget");
+    // Locate the inspected statement, never the untrusted target or expression.
+    function importGap(code: ImportGap, site: ts.Node) {
+      const { line } = file.getLineAndCharacterOfPosition(site.getStart(file));
+      gap({ code, path, line: line + 1 });
+    }
+    function dependency(site: ts.Node, arg: ts.Node | undefined) {
+      if (++count > referenceLimit) throw Error("Edge budget");
       if (!arg || !ts.isStringLiteralLike(arg) || !safeLabel(arg.text)) {
-        gaps.add("UNKNOWN_IMPORT");
+        importGap("UNKNOWN_IMPORT", site);
         return;
       }
       const name = arg.text;
@@ -142,19 +157,20 @@ function inspect(root: string) {
       if (name.startsWith(".")) {
         const targets = localTargets(path, name).filter((t) => graph.has(t));
         if (targets.length === 1) graph.get(path)!.add(targets[0]);
-        else gaps.add("UNRESOLVED_LOCAL_IMPORT");
+        else importGap("UNRESOLVED_LOCAL_IMPORT", site);
       } else if (name.startsWith("/") || name.startsWith("file:"))
-        gaps.add("OUT_OF_SCOPE_IMPORT");
+        importGap("OUT_OF_SCOPE_IMPORT", site);
     }
     function visit(node: ts.Node) {
-      if (ts.isImportDeclaration(node)) dependency(node.moduleSpecifier);
+      if (ts.isImportDeclaration(node)) dependency(node, node.moduleSpecifier);
       else if (ts.isExportDeclaration(node) && node.moduleSpecifier)
-        dependency(node.moduleSpecifier);
-      else if (ts.isExternalModuleReference(node)) dependency(node.expression);
+        dependency(node, node.moduleSpecifier);
+      else if (ts.isExternalModuleReference(node))
+        dependency(node, node.expression);
       else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
-        dependency(node.argument.literal);
+        dependency(node, node.argument.literal);
       else if (ts.isCallExpression(node) && directLoader(node.expression)) {
-        dependency(node.arguments[0]);
+        dependency(node, node.arguments[0]);
         // Visit nested calls without treating the recognized loader as an alias.
         ts.forEachChild(node, (child) => {
           if (child !== node.expression) visit(child);
@@ -164,7 +180,7 @@ function inspect(root: string) {
         (ts.isIdentifier(node) && node.text === "require") ||
         (ts.isElementAccessExpression(node) && directLoader(node))
       )
-        gaps.add("UNKNOWN_IMPORT");
+        importGap("UNKNOWN_IMPORT", node);
       ts.forEachChild(node, visit);
     }
     visit(file);
@@ -187,11 +203,13 @@ function inspect(root: string) {
       readFile: (name) => sources.get(name)?.text,
     },
   );
-  if (program.getSyntacticDiagnostics().length) gaps.add("SYNTAX_ERROR");
+  if (program.getSyntacticDiagnostics().length) gap({ code: "SYNTAX_ERROR" });
   for (const paths of cycles(graph)) report({ rule: "IMPORT_CYCLE", paths });
   const edges = [...graph].flatMap(([from, targets]) =>
     [...targets].map((to) => ({ from, to })),
   );
+  const gapDetails = [...details.values()];
+  const gaps = new Set(gapDetails.map((detail) => detail.code));
   const evidence = {
     version,
     engine: snapshot.engine,
@@ -199,6 +217,7 @@ function inspect(root: string) {
     files,
     edges,
     gaps: [...gaps].sort(),
+    gapDetails,
     findings: [...findings].map(([id, f]) => ({ id, ...f })),
   };
   return {
