@@ -21,6 +21,18 @@ You can use any of these tools independently. No native integration is required.
 >
 > Build from source with Node.js 24.14 or later in the 24.x line. Linux x64 is the locally exercised platform. No paid model, cloud account or IDE extension is required. The [Community License](LICENSE.md) permits internal business use and restricts commercial redistribution.
 
+## Feature status
+
+| Checked in local builds | Partial | Planned |
+| --- | --- | --- |
+| ☑ Project discovery | ◐ Model routing | ☐ Provider failover |
+| ☑ Mission planning | ◐ Task scheduling | ☐ Cross-node handoff |
+| ☑ Local mission journal | ◐ Mission recovery | ☐ Encrypted backups |
+| ☑ Pause and resume | ◐ Terminal workspace | ☐ IDE controls |
+| ☑ Checkpoint history | ◐ Context management | ☐ Context limit alerts |
+| ☑ Read-only event replay | ◐ Multi-client sync | ☐ Project chat |
+| ☑ Local advisory inbox | ◐ Expert consultation | ☐ Email reminders |
+
 ## Contents
 
 | Goal | Start here |
