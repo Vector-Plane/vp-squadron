@@ -9,6 +9,7 @@ import type { Data, Entry } from "../domain/record.js";
 import { agents } from "../agents/index.js";
 import { installations, harnesses } from "../hosts/discovery.js";
 import { decide, enforce } from "../governance/index.js";
+import { reviewCoverage } from "../specs/index.js";
 import { gates } from "../quality/index.js";
 
 // No generic record serialization. Project data is untrusted even for a local operator.
@@ -134,68 +135,13 @@ function missionProjection(db: Journal, records: Entry[]) {
     .reverse();
 }
 
-// Return only counts. A current lease is evidence for a task, never for the
-// number of live processes or agents in the operator's host.
-export function observeStatus(db: Journal) {
+function observation<T extends object>(
+  db: Journal,
+  project: (records: Entry[]) => T,
+) {
   const policy = enforce(db, "mission.inspect", "journal").policyHash;
   check(mayInspect(db), "Aggregate access restricted by policy");
-  const records = [...db.records.values()];
-  const missions = missionProjection(db, records);
-  const observed = Date.now();
-  const tasks = {
-    total: 0,
-    completed: 0,
-    blocked: 0,
-    inProgress: 0,
-    active: 0,
-  };
-  const waves = { total: 0, completed: 0, active: 0 };
-  for (const mission of missions) {
-    const base = "missions/" + mission.id + "/";
-    const dag = db.records.get(base + "dag.yaml");
-    check(
-      db.records.get(base + "mission.yaml")?.kind === "Mission" &&
-        dag?.kind === "DAG",
-      "Missing mission plan",
-    );
-    const byTask = new Map(mission.tasks.map((t) => [t.id, t]));
-    // Independent work can finish out of order. A checkpoint index isn't
-    // a count, and older checkpoints don't carry one.
-    for (const wave of schedule(dag.spec as Graph).waves) {
-      let complete = true,
-        active = false;
-      for (const id of wave) {
-        const task = byTask.get(id);
-        const record = db.records.get(base + "tasks/" + id + ".yaml");
-        check(
-          task &&
-            record?.kind === "Task" &&
-            record.spec.mission === mission.id &&
-            record.spec.task === id,
-          "Inconsistent task",
-        );
-        tasks.total++;
-        if (task.state === "COMPLETED") tasks.completed++;
-        else complete = false;
-        if (task.state === "BLOCKED") tasks.blocked++;
-        if (task.state === "IN_PROGRESS") tasks.inProgress++;
-        if (task.activeUntil && task.activeUntil > observed) {
-          tasks.active++;
-          active = true;
-        }
-      }
-      waves.total++;
-      if (complete) waves.completed++;
-      if (active) waves.active++;
-    }
-  }
-  check(
-    tasks.total === records.filter((r) => r.kind === "Task").length,
-    "Unmapped tasks",
-  );
-  const last = db.events.findLast((e) =>
-    ["Mission", "Task", "Checkpoint"].includes(e.spec.record.kind),
-  );
+  const result = project([...db.records.values()]);
   check(
     mayInspect(db) &&
       enforce(db, "mission.inspect", "journal").policyHash === policy,
@@ -208,13 +154,86 @@ export function observeStatus(db: Journal) {
     scope: "local",
     readOnly: true,
     sequence: db.seq,
-    observedAt: new Date(observed).toISOString(),
-    lastMissionEventAt: date(last?.metadata.createdAt),
-    missions: { total: missions.length },
-    waves,
-    tasks,
-    agents: "UNKNOWN",
+    ...result,
   };
+}
+
+export function observeReview(db: Journal) {
+  return observation(db, (records) => ({
+    ...reviewCoverage(records),
+    observedAt: new Date().toISOString(),
+  }));
+}
+
+// Return only counts. A current lease is evidence for a task, never for the
+// number of live processes or agents in the operator's host.
+export function observeStatus(db: Journal) {
+  return observation(db, (records) => {
+    const missions = missionProjection(db, records);
+    const observed = Date.now();
+    const tasks = {
+      total: 0,
+      completed: 0,
+      blocked: 0,
+      inProgress: 0,
+      active: 0,
+    };
+    const waves = { total: 0, completed: 0, active: 0 };
+    for (const mission of missions) {
+      const base = "missions/" + mission.id + "/";
+      const dag = db.records.get(base + "dag.yaml");
+      check(
+        db.records.get(base + "mission.yaml")?.kind === "Mission" &&
+          dag?.kind === "DAG",
+        "Missing mission plan",
+      );
+      const byTask = new Map(mission.tasks.map((t) => [t.id, t]));
+      // Independent work can finish out of order. A checkpoint index isn't
+      // a count, and older checkpoints don't carry one.
+      for (const wave of schedule(dag.spec as Graph).waves) {
+        let complete = true,
+          active = false;
+        for (const id of wave) {
+          const task = byTask.get(id);
+          const record = db.records.get(base + "tasks/" + id + ".yaml");
+          check(
+            task &&
+              record?.kind === "Task" &&
+              record.spec.mission === mission.id &&
+              record.spec.task === id,
+            "Inconsistent task",
+          );
+          tasks.total++;
+          if (task.state === "COMPLETED") tasks.completed++;
+          else complete = false;
+          if (task.state === "BLOCKED") tasks.blocked++;
+          if (task.state === "IN_PROGRESS") tasks.inProgress++;
+          if (task.activeUntil && task.activeUntil > observed) {
+            tasks.active++;
+            active = true;
+          }
+        }
+        waves.total++;
+        if (complete) waves.completed++;
+        if (active) waves.active++;
+      }
+    }
+    check(
+      tasks.total === records.filter((r) => r.kind === "Task").length,
+      "Unmapped tasks",
+    );
+    const last = db.events.findLast((e) =>
+      ["Mission", "Task", "Checkpoint"].includes(e.spec.record.kind),
+    );
+    return {
+      observedAt: new Date(observed).toISOString(),
+      lastMissionEventAt: date(last?.metadata.createdAt),
+      missions: { total: missions.length },
+      waves,
+      tasks,
+      agents: "UNKNOWN",
+    };
+  });
 }
 
 export function snapshot(db: Journal, after: number = 0) {

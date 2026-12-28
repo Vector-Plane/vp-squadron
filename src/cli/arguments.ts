@@ -205,6 +205,7 @@ export function parseInvocation(argv: string[]) {
       "git worktree-plan",
       "kernel status",
       "observe status",
+      "observe review",
       "runtime status",
       "mcp serve",
       "session list",

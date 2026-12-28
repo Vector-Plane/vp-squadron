@@ -100,6 +100,7 @@ export async function main() {
       exchangeRead ||
       command === "runtime status" ||
       command === "observe status" ||
+      command === "observe review" ||
       command.startsWith("decision ")
     )
       return unavailable(command);

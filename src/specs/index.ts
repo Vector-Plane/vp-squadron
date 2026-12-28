@@ -221,3 +221,46 @@ export function trace(records: Entry[], strict = false) {
     approval: "BLOCKED",
   };
 }
+
+// Structural coverage of the recorded journal. References and proposed
+// decisions do not establish implementation, acceptance or permission.
+export function reviewCoverage(records: Entry[]) {
+  const { unverified, approval } = trace(records);
+  const evidence = new Set(
+    records.filter((r) => r.kind === "Evidence").map((r) => r.metadata.id),
+  );
+  const linked = new Set<string>();
+  const decisions = {
+    total: 0,
+    withoutEvidence: 0,
+    baselineOnly: 0,
+    withReferences: 0,
+  };
+  for (const { kind, spec } of records) {
+    if (kind !== "ADR") continue;
+    decisions.total++;
+    for (const id of spec.specs) linked.add(id);
+    if (!spec.evidence.length) decisions.withoutEvidence++;
+    else if (spec.evidence.some((id: string) => evidence.has(id)))
+      decisions.withReferences++;
+    else decisions.baselineOnly++;
+  }
+  const specifications = { total: 0, withoutDecision: 0 };
+  const requirements = {
+    total: 0,
+    withoutEvidence: 0,
+    withReferences: 0,
+    unverified: unverified.length,
+  };
+  for (const { kind, metadata, spec } of records) {
+    if (kind !== "Spec") continue;
+    specifications.total++;
+    if (!linked.has(metadata.id)) specifications.withoutDecision++;
+    for (const requirement of spec.requirements) {
+      requirements.total++;
+      if (requirement.evidence.length) requirements.withReferences++;
+      else requirements.withoutEvidence++;
+    }
+  }
+  return { specifications, requirements, decisions, approval };
+}
