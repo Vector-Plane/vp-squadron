@@ -59,9 +59,10 @@ export function Icon({ id }: { id: string }) {
     </svg>
   );
 }
-export function Mark() {
+export function Mark({ src = "/mark.png" }: { src?: string }) {
   return (
     <span className="brand">
+      <img src={src} width="28" height="28" alt="" />
       <b>Squadron</b>
     </span>
   );

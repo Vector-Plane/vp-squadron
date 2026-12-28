@@ -8,6 +8,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission resume", ["execute"]],
   ["mission pause", ["execute"]],
   ["mission status", []],
+  ["mission passport", []],
   ["checkpoint list", []],
 ]);
 
@@ -18,6 +19,7 @@ function validMissionArgs(
   const extra = missionOptions.get(raw);
   if (
     !extra ||
+    (raw === "mission passport" && !flags.mission) ||
     (flags.plan && flags["dry-run"]) ||
     (flags.execute && (flags.plan || flags["dry-run"]))
   )
@@ -183,6 +185,7 @@ export function parseInvocation(argv: string[]) {
       "architecture fitness",
       "git worktree-plan",
       "kernel status",
+      "mission passport",
       "runtime status",
       "mcp serve",
       "session list",
@@ -229,6 +232,7 @@ export function parseInvocation(argv: string[]) {
     const allowed = ["target", "offline", "json", "non-interactive"];
     if (asking)
       allowed.push("preview", "agent", "optimize", "consensus", "budget");
+    if (raw === "mission passport") allowed.push("mission");
     if (raw === "mcp serve") allowed.push("profile");
     if (raw === "session list")
       allowed.push("profile", "mission", "dry-run", "plan");

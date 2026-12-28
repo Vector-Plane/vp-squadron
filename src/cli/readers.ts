@@ -35,6 +35,12 @@ export async function readCommand(root: string, invocation: Invocation) {
     const reader = new Journal(root, false, true);
     try {
       reader.project();
+      if (command === "mission passport") {
+        return (await import("../assurance/passport.js")).missionPassport(
+          reader,
+          id(String(v.mission)),
+        );
+      }
       if (command === "git worktree-plan") {
         enforce(reader, "git.read", "repository");
         enforce(reader, "skill.read", "project");
