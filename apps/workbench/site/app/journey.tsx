@@ -84,6 +84,10 @@ export function Journey({ pt, repo }: { pt: boolean; repo: string }) {
           "O Exchange local permite inspecionar pacotes e permissões. A publicação comunitária e a ativação de adaptadores de terceiros ainda precisam de validação independente.",
         ],
         [
+          "Consultas a especialistas",
+          "Os agentes executam as tarefas. A prévia da CLI permite associar uma dúvida a uma tarefa e uma resposta local de triagem. A resposta não autoriza execução. O encaminhamento a especialistas, o chat e os avisos por e-mail estão em planejamento.",
+        ],
+        [
           "Onde ficam os dados",
           "O Kernel local controla as missões. Use a CLI ou o Workbench e confira os limites de cada IDE. O compartilhamento temporário é opcional. Agentes externos podem processar dados segundo seus próprios termos.",
         ],
@@ -104,6 +108,10 @@ export function Journey({ pt, repo }: { pt: boolean; repo: string }) {
         [
           "SDK and Exchange",
           "Inspect packages and requested permissions in the local Exchange. Community publishing and third-party adapter activation still need independent validation.",
+        ],
+        [
+          "Human Intelligence Network",
+          "Agents carry out the work. The CLI preview records a question against a task and a local triage response. Replies grant no execution rights. Expert routing, contextual chat and email reminders are planned.",
         ],
         [
           "Where your data goes",

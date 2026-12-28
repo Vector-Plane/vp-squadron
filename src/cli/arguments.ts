@@ -1,3 +1,4 @@
+import { parseDecision } from "../collaboration/decision.js";
 import { parseArgs } from "node:util";
 import { check, id } from "../policies/files.js";
 
@@ -153,6 +154,16 @@ export function parseInvocation(argv: string[]) {
   const duplicateOption =
     tokens.filter((t) => t.kind === "option").length !== Object.keys(v).length;
 
+  if (/^decision\b/.test(raw)) {
+    try {
+      if (duplicateOption || positionals.length !== 2) throw Error();
+      parseDecision(raw, v);
+    } catch {
+      return rejectArguments(
+        "Use the documented local advisory arguments once.",
+      );
+    }
+  }
   if (
     /^(mission|checkpoint)\b/.test(raw) &&
     (positionals.length !== 2 || duplicateOption || !validMissionArgs(raw, v))
@@ -216,6 +227,7 @@ export function parseInvocation(argv: string[]) {
             "agents",
             "architecture",
             "kernel",
+            "decision",
             "mcp",
             "session",
             "setup",

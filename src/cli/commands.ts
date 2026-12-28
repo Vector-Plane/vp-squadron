@@ -42,7 +42,8 @@ export async function main() {
   try {
     root = target(String(v.target ?? "."));
   } catch (error) {
-    if (readerCommand || exchangeRead) return unavailable(command);
+    if (readerCommand || exchangeRead || command.startsWith("decision "))
+      return unavailable(command);
     throw error;
   }
   const tty = !!(
@@ -95,7 +96,11 @@ export async function main() {
     pin = rawHash();
     c = currentSettings();
   } catch (error) {
-    if (exchangeRead || command === "runtime status")
+    if (
+      exchangeRead ||
+      command === "runtime status" ||
+      command.startsWith("decision ")
+    )
       return unavailable(command);
     throw error;
   }
@@ -137,6 +142,10 @@ export async function main() {
     );
   }
 
+  if (command.startsWith("decision ")) {
+    const { decisionCommand } = await import("./decision.js");
+    return decisionCommand(root, invocation);
+  }
   if (readerCommand || exchangeRead) return readCommand(root, invocation);
   const args = { ...o, retentionDays: selected?.retentionDays ?? 30 };
   if (

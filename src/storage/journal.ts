@@ -254,6 +254,22 @@ export class Journal implements MissionJournal {
       "Store integrity check failed",
     );
   }
+  // Consultation records share the writer lock but stay outside YAML projections.
+  async decision(
+    command: import("../collaboration/decision.js").DecisionCommand,
+  ) {
+    const { consult } = await import("./consultations.js");
+    return this.transaction(() => {
+      this.current();
+      check(command.execute === !this.readOnly, "Wrong journal mode");
+      const writer = this.writerStatus();
+      check(
+        !command.execute || !writer || writer.expires <= Date.now(),
+        "Writer active",
+      );
+      return consult(this, this.#db, command);
+    });
+  }
   // Observation only. Never expose the writer fence to projection clients.
   writerStatus() {
     const row = this.#db

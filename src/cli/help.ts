@@ -29,6 +29,11 @@ cd into the approved workspace first. --target must be an existing descendant or
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
+  decision inbox --mission ID          local advisory requests only, no mail or approval
+  decision inspect --mission ID --id HASH
+  decision request --mission ID --task TASK --topic TOPIC [--digest HASH --execute]
+    topics: architecture, database, product, security, integration, platform
+  decision respond --mission ID --id HASH --version 1 --action clarify|defer|abstain --execute
   mission passport --mission ID        local revision and checkpoint evidence, read-only
   mission validation-plan --mission ID inventory-based validation preview, no execution
   checkpoint list                      api serve --port 4317
