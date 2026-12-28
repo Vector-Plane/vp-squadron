@@ -204,6 +204,7 @@ export function parseInvocation(argv: string[]) {
       "architecture fitness",
       "git worktree-plan",
       "kernel status",
+      "observe status",
       "runtime status",
       "mcp serve",
       "session list",
@@ -227,6 +228,7 @@ export function parseInvocation(argv: string[]) {
             "agents",
             "architecture",
             "kernel",
+            "observe",
             "decision",
             "mcp",
             "session",
@@ -242,6 +244,7 @@ export function parseInvocation(argv: string[]) {
     readerCommand ||
     raw === "git" ||
     /^git worktree\b/.test(raw) ||
+    (/^observe\b/.test(raw) && !/^observe (timeline|trace)$/.test(raw)) ||
     (/^runtime\b/.test(raw) && !/^runtime (list|health)$/.test(raw)) ||
     (raw !== "agents list" &&
       /^(ask|agents|architecture|kernel|mcp)\b/.test(raw)) ||

@@ -66,6 +66,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   graph export      impact plan --path FILE   mission simulate --file graph.yaml --dry-run
   policy explain --action NAME     approval status|revoke --id ID     tools list|inspect|authorize|invoke
   trust inventory|sbom    provenance record|verify --id ID --path FILE    release propose|readiness
+  observe status [--offline]            local mission, wave and task totals
   observe timeline|trace   budget status|forecast    conformance catalog|run|report
   Use --execute only for reviewed operations. It cannot grant restricted authority.
 --target defaults to . after adoption. Input files relative to target. Handoff import reads from workspace.

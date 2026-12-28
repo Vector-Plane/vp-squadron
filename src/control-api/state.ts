@@ -3,7 +3,9 @@ import { portfolio } from "../workspace/index.js";
 import { dataStatus } from "../backup/inventory.js";
 import { storage } from "../config/doctor.js";
 import type { Journal } from "../storage/journal.js";
-import type { Data } from "../domain/record.js";
+import { schedule, type Graph } from "../graph/index.js";
+import { check } from "../policies/files.js";
+import type { Data, Entry } from "../domain/record.js";
 import { agents } from "../agents/index.js";
 import { installations, harnesses } from "../hosts/discovery.js";
 import { decide, enforce } from "../governance/index.js";
@@ -51,6 +53,170 @@ export function mayInspect(db: Journal) {
     (action) => decide(db, action, "control-center").decision === "ALLOW",
   );
 }
+function missionProjection(db: Journal, records: Entry[]) {
+  const read = (name: string): Data =>
+    db.records.get(name + ".yaml")?.spec ?? {};
+  // Match only the current Maestro writer. Never expose its fence to clients.
+  const writer = db.writerStatus();
+  return records
+    .filter((r) => r.kind === "Mission")
+    .map((r) => {
+      const name = r.metadata.id.slice(0, -8);
+      const base = "missions/" + name + "/";
+      const dag = read(base + "dag");
+      const loop = read(base + "loop");
+      const budget = read("operations/budgets/" + name);
+      const session = read(base + "sessions/" + r.spec.session);
+      const executing =
+        r.spec.state === "RUNNING" &&
+        writer &&
+        writer.owner === r.spec.session &&
+        session.state === "ACTIVE" &&
+        session.session === r.spec.session &&
+        session.mission === name &&
+        budget.mission === name &&
+        db.records.get("operations/budgets/" + name + ".yaml")?.kind ===
+          "Budget" &&
+        [
+          writer.expires,
+          budget.started,
+          budget.wallLimitMs,
+          budget.recoveryReserveMs,
+          loop.deadlineMs,
+        ].every((v) => n(v) !== null);
+      const tasks = ((dag.tasks as Graph["tasks"]) ?? []).map((t) => {
+        const task = read(base + "tasks/" + t.id);
+        const attempt = budget.attempts?.[task.attemptId];
+        const active =
+          executing &&
+          attempt?.status === "RESERVED" &&
+          attempt.session === task.session &&
+          attempt.task === t.id &&
+          task.session === r.spec.session &&
+          task.state === "IN_PROGRESS" &&
+          n(attempt.started) !== null &&
+          n(task.started) !== null;
+        const until = active
+          ? Math.min(
+              writer.expires,
+              budget.started + budget.wallLimitMs - budget.recoveryReserveMs,
+              task.started + loop.deadlineMs,
+              t.action === "wait" ? attempt.started + (t.ms ?? NaN) : Infinity,
+            )
+          : 0;
+        return {
+          id: label(t.id),
+          activeUntil: until > Date.now() ? until : null,
+          owner: label(task.owner),
+          role: label(task.role),
+          effort: enumValue(task.effort),
+          session: label(task.session),
+          action: label(t.action),
+          state: enumValue(task.state),
+          depends: t.depends.map(label),
+          attempt: n(task.attempt),
+          documentation: enumValue(task.documentation?.status),
+          resources: t.writes.length,
+        };
+      });
+      return {
+        id: label(name),
+        state: enumValue(r.spec.state),
+        at: date(r.metadata.createdAt),
+        tasks,
+        waves: dag.waves?.length ?? 0,
+        parallel: n(dag.parallel),
+        maxAttempts: n(loop.maxAttempts),
+        deadlineMs: n(loop.deadlineMs),
+        session: label(r.spec.session),
+      };
+    })
+    .reverse();
+}
+
+// Return only counts. A current lease is evidence for a task, never for the
+// number of live processes or agents in the operator's host.
+export function observeStatus(db: Journal) {
+  const policy = enforce(db, "mission.inspect", "journal").policyHash;
+  check(mayInspect(db), "Aggregate access restricted by policy");
+  const records = [...db.records.values()];
+  const missions = missionProjection(db, records);
+  const observed = Date.now();
+  const tasks = {
+    total: 0,
+    completed: 0,
+    blocked: 0,
+    inProgress: 0,
+    active: 0,
+  };
+  const waves = { total: 0, completed: 0, active: 0 };
+  for (const mission of missions) {
+    const base = "missions/" + mission.id + "/";
+    const dag = db.records.get(base + "dag.yaml");
+    check(
+      db.records.get(base + "mission.yaml")?.kind === "Mission" &&
+        dag?.kind === "DAG",
+      "Missing mission plan",
+    );
+    const byTask = new Map(mission.tasks.map((t) => [t.id, t]));
+    // Independent work can finish out of order. A checkpoint index isn't
+    // a count, and older checkpoints don't carry one.
+    for (const wave of schedule(dag.spec as Graph).waves) {
+      let complete = true,
+        active = false;
+      for (const id of wave) {
+        const task = byTask.get(id);
+        const record = db.records.get(base + "tasks/" + id + ".yaml");
+        check(
+          task &&
+            record?.kind === "Task" &&
+            record.spec.mission === mission.id &&
+            record.spec.task === id,
+          "Inconsistent task",
+        );
+        tasks.total++;
+        if (task.state === "COMPLETED") tasks.completed++;
+        else complete = false;
+        if (task.state === "BLOCKED") tasks.blocked++;
+        if (task.state === "IN_PROGRESS") tasks.inProgress++;
+        if (task.activeUntil && task.activeUntil > observed) {
+          tasks.active++;
+          active = true;
+        }
+      }
+      waves.total++;
+      if (complete) waves.completed++;
+      if (active) waves.active++;
+    }
+  }
+  check(
+    tasks.total === records.filter((r) => r.kind === "Task").length,
+    "Unmapped tasks",
+  );
+  const last = db.events.findLast((e) =>
+    ["Mission", "Task", "Checkpoint"].includes(e.spec.record.kind),
+  );
+  check(
+    mayInspect(db) &&
+      enforce(db, "mission.inspect", "journal").policyHash === policy,
+    "Stale policy",
+  );
+  db.current();
+  return {
+    schema: "squadron/v3",
+    status: "OBSERVED",
+    scope: "local",
+    readOnly: true,
+    sequence: db.seq,
+    observedAt: new Date(observed).toISOString(),
+    lastMissionEventAt: date(last?.metadata.createdAt),
+    missions: { total: missions.length },
+    waves,
+    tasks,
+    agents: "UNKNOWN",
+  };
+}
+
 export function snapshot(db: Journal, after: number = 0) {
   if (!mayInspect(db)) throw Error("Aggregate access restricted by policy");
 
@@ -82,66 +248,7 @@ export function snapshot(db: Journal, after: number = 0) {
   const stack = read("discovery/technology-stack").coverage ?? {};
   const allowed = (action: string) =>
     decide(db, action, "control-center").decision === "ALLOW";
-  // Match only the current Maestro writer. Never expose its fence to clients.
-  const writer = db.writerStatus();
-  const missions = by("Mission")
-    .map((r) => {
-      const name = r.metadata.id.slice(0, -8);
-      const base = "missions/" + name + "/";
-      const dag = read(base + "dag");
-      const loop = read(base + "loop");
-      const budget = read("operations/budgets/" + name);
-      const executing =
-        r.spec.state === "RUNNING" &&
-        writer &&
-        writer.owner === r.spec.session &&
-        read(base + "sessions/" + r.spec.session).state === "ACTIVE";
-      const tasks = (dag.tasks ?? []).map((t: Data) => {
-        const task = read(base + "tasks/" + t.id);
-        const attempt = budget.attempts?.[task.attemptId];
-        const active =
-          executing &&
-          attempt?.status === "RESERVED" &&
-          attempt.session === task.session &&
-          attempt.task === t.id &&
-          task.session === r.spec.session &&
-          task.state === "IN_PROGRESS";
-        const until = active
-          ? Math.min(
-              writer.expires,
-              budget.started + budget.wallLimitMs - budget.recoveryReserveMs,
-              task.started + loop.deadlineMs,
-              t.action === "wait" ? attempt.started + t.ms : Infinity,
-            )
-          : 0;
-        return {
-          id: label(t.id),
-          activeUntil: until > Date.now() ? until : null,
-          owner: label(task.owner),
-          role: label(task.role),
-          effort: enumValue(task.effort),
-          session: label(task.session),
-          action: label(t.action),
-          state: enumValue(task.state),
-          depends: t.depends.map(label),
-          attempt: n(task.attempt),
-          documentation: enumValue(task.documentation?.status),
-          resources: t.writes.length,
-        };
-      });
-      return {
-        id: label(name),
-        state: enumValue(r.spec.state),
-        at: date(r.metadata.createdAt),
-        tasks,
-        waves: dag.waves?.length ?? 0,
-        parallel: n(dag.parallel),
-        maxAttempts: n(loop.maxAttempts),
-        deadlineMs: n(loop.deadlineMs),
-        session: label(r.spec.session),
-      };
-    })
-    .reverse();
+  const missions = missionProjection(db, records);
   const extensions = records.filter((r) =>
     ["SkillRecord", "PluginRecord"].includes(r.kind),
   );

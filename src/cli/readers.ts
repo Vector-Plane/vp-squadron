@@ -35,6 +35,8 @@ export async function readCommand(root: string, invocation: Invocation) {
     const reader = new Journal(root, false, true);
     try {
       reader.project();
+      if (command === "observe status")
+        return (await import("../control-api/state.js")).observeStatus(reader);
       if (assuranceReader(command)) {
         const view = (await import("../assurance/passport.js")).missionPassport(
           reader,

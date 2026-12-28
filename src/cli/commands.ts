@@ -99,6 +99,7 @@ export async function main() {
     if (
       exchangeRead ||
       command === "runtime status" ||
+      command === "observe status" ||
       command.startsWith("decision ")
     )
       return unavailable(command);
