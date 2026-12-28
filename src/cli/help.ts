@@ -29,6 +29,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
+  decision status --mission ID         counts only, latest 100 local requests
   decision inbox --mission ID          local advisory requests only, no mail or approval
   decision inspect --mission ID --id HASH
   decision request --mission ID --task TASK --topic TOPIC [--digest HASH --execute]

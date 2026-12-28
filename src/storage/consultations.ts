@@ -19,6 +19,25 @@ const limits = {
   ...standaloneMail,
 } as const;
 
+const windowSize = 100;
+function summary(items: readonly { state: string }[], truncated: boolean) {
+  return {
+    status: "OBSERVED",
+    scope: "local",
+    readOnly: true,
+    ...limits,
+    authority: "NOT_ESTABLISHED",
+    membership: "UNVERIFIED",
+    grants: "NOT_EVALUATED",
+    window: { limit: windowSize, observed: items.length, truncated },
+    counts: {
+      requested: items.filter((item) => item.state === "REQUESTED").length,
+      answered: items.filter((item) => item.state === "ANSWERED").length,
+      invalidated: items.filter((item) => item.state === "INVALIDATED").length,
+    },
+  };
+}
+
 // One request event, at most one advisory disposition. The owner-local
 // notification is readable by the inbox only. It has no sendable address.
 const events = `CREATE TABLE consultation_events(
@@ -113,6 +132,7 @@ export function consult(
       sql.exec(outbox);
     }
   } else if (!ready) {
+    if (command.kind === "inbox" && command.summary) return summary([], false);
     return command.kind === "inbox"
       ? { status: "OBSERVED", ...limits, mission, readOnly: true, items: [] }
       : blocked("CONSULTATION_UNAVAILABLE");
@@ -134,10 +154,10 @@ export function consult(
     LEFT JOIN consultation_outbox o ON o.id=r.id
     LEFT JOIN consultation_events a ON a.id=r.id AND a.version=2
     WHERE r.mission=? AND r.version=1 AND (? IS NULL OR r.id=?)
-    ORDER BY r.rowid DESC LIMIT 101`,
+    ORDER BY r.rowid DESC LIMIT ?`,
     )
-    .all(mission, ref, ref);
-  const items = rows.slice(0, 100).map((row) => {
+    .all(mission, ref, ref, windowSize + 1);
+  const items = rows.slice(0, windowSize).map((row) => {
     const task = String(row.task),
       topic = String(row.topic),
       action = row.action;
@@ -168,6 +188,7 @@ export function consult(
       email: row.email,
     };
   });
+  if (!byId && command.summary) return summary(items, rows.length > windowSize);
   if (!byId)
     return {
       status: "OBSERVED",
@@ -175,7 +196,7 @@ export function consult(
       mission,
       readOnly: true,
       items,
-      truncated: rows.length > 100,
+      truncated: rows.length > windowSize,
     };
   const item = items[0];
   if (command.kind === "inspect")

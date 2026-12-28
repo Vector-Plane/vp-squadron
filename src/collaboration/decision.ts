@@ -34,8 +34,12 @@ export function parseDecision(command: string, flags: Flags) {
     return { ...input, mission, execute };
   }
   switch (command) {
+    case "decision status":
     case "decision inbox":
-      return finish({ kind: "inbox" as const });
+      return finish({
+        kind: "inbox" as const,
+        summary: command === "decision status",
+      });
     case "decision inspect":
       return finish({ kind: "inspect" as const, id: hex("id") }, "id");
     case "decision request": {
