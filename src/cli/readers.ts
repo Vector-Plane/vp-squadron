@@ -7,6 +7,19 @@ import { id, outsideProjects, safe } from "../policies/files.js";
 import { Journal } from "../storage/journal.js";
 import { assuranceReader, type Invocation } from "./arguments.js";
 
+// Both views use the same short-lived read scope, including the policy and
+// freshness checks in the control API. Never hold a reader across user input.
+export async function readStatus(root: string) {
+  const { observeStatus } = await import("../control-api/state.js");
+  const reader = new Journal(root, false, true);
+  try {
+    reader.project();
+    return observeStatus(reader);
+  } finally {
+    reader.close();
+  }
+}
+
 // This path never opens the normal writer. MCP owns stdout until it closes.
 export async function readCommand(root: string, invocation: Invocation) {
   const {
@@ -19,6 +32,7 @@ export async function readCommand(root: string, invocation: Invocation) {
   } = invocation;
   const o = invocation.options;
   try {
+    if (command === "observe status") return await readStatus(root);
     const fitness = command === "architecture fitness";
     if (fitness) {
       // A subtree must never silently escape a parent project's inventory policy.
@@ -49,8 +63,6 @@ export async function readCommand(root: string, invocation: Invocation) {
           return { status: "BLOCKED", reason: "POLICY_CHANGED" };
         return { ...plan, policyHash };
       }
-      if (command === "observe status")
-        return (await import("../control-api/state.js")).observeStatus(reader);
       if (command === "observe review")
         return (await import("../control-api/state.js")).observeReview(reader);
       if (assuranceReader(command)) {

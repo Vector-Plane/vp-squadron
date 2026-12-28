@@ -571,6 +571,7 @@ export async function live(db: Journal, command: string, o: Data) {
     command === "live start" &&
       process.stdin.isTTY &&
       process.stdout.isTTY &&
+      !o["non-interactive"] &&
       !o.json &&
       !process.env.CI &&
       Number(o.port ?? 8787) === 8787,

@@ -28,15 +28,29 @@ import { installations } from "../../hosts/discovery.js";
 import { safe, check } from "../../policies/files.js";
 import { init } from "../../runbook/index.js";
 import { bindProfile } from "../../profiles/limits.js";
+import { readStatus } from "../readers.js";
+import { jsonOutput } from "../output.js";
+import { wrapAscii } from "../help.js";
+import { journalCustody } from "../../storage/custody.js";
 
 type Ask = (prompt: string) => Promise<string>;
-const show = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+const show = (value: unknown) => console.log(jsonOutput(value));
 const stop = (s: string) => ["cancel", "exit", "q"].includes(s);
+
+function snapshotScope(root: string) {
+  try {
+    return journalCustody(root);
+  } catch {
+    return null;
+  }
+}
+
 async function consoleView(ask: Ask, root: string, c: Settings) {
   const home = homes().data;
   for (;;) {
     const project = currentProject(home, root);
     const here = project?.root ?? root;
+    const custody = snapshotScope(here);
     const state = projectStatus(here);
     console.log(
       "\nSquadron / Workspace   " +
@@ -56,15 +70,70 @@ async function consoleView(ask: Ask, root: string, c: Settings) {
         );
     }
     const choice = await ask(
-      "[1] Projects   [2] " +
-        (project
-          ? "Inspect"
-          : state.adopted
-            ? "Register"
-            : "Preview adoption") +
-        "   [3] Doctor   [4] Recovery   [q] Exit",
+      wrapAscii(
+        "[1] Projects   [2] " +
+          (project
+            ? "Inspect"
+            : state.adopted
+              ? "Register"
+              : "Preview adoption") +
+          "   [3] Doctor   [4] Recovery   [q] Exit\n/status   /help   /exit",
+      ),
     );
-    if (!choice || stop(choice)) return;
+    if (!choice || stop(choice) || choice === "/exit") return;
+    if (choice === "/help") {
+      console.log(
+        wrapAscii(
+          "/status  Read a local mission snapshot\n/help    Show console commands\n/exit    Close this console only",
+        ),
+      );
+      continue;
+    }
+    if (choice === "/status") {
+      if (!custody || !state.adopted) {
+        console.log(
+          wrapAscii(
+            "Snapshot requires an adopted project with verified local journal ownership.",
+          ),
+        );
+        continue;
+      }
+      try {
+        const verifyScope = () => {
+          check(
+            JSON.stringify(currentProject(home, root)) ===
+              JSON.stringify(project) && journalCustody(here) === custody,
+            "Workspace changed",
+          );
+        };
+        verifyScope();
+        const { sequence, observedAt, missions, waves, tasks, agents } =
+          await readStatus(here);
+        verifyScope();
+        console.log(
+          wrapAscii(
+            [
+              "Squadron / Local snapshot #" + sequence,
+              observedAt,
+              "Missions  " + missions.total,
+              "Waves     " + waves.completed + "/" + waves.total + " complete",
+              "Tasks     " + tasks.completed + "/" + tasks.total + " complete",
+              "Blocked   " + tasks.blocked,
+              "Active tasks  " + tasks.active,
+              "Agents    " + agents,
+            ].join("\n"),
+          ),
+        );
+      } catch {
+        console.log(
+          wrapAscii(
+            "Snapshot unavailable. Check access and reopen the workspace.",
+          ),
+        );
+        return;
+      }
+      continue;
+    }
     if (choice === "3") {
       show(await diagnostics(here));
       continue;

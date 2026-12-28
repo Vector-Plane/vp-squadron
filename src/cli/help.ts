@@ -1,5 +1,8 @@
-export const help = `Squadron 3.0.0 | JSON output | Node 24
+import { version } from "../config/version.js";
+
+const usage = `Squadron ${version} | JSON output | Node 24
   squadron (interactive setup or workspace console)
+    In the workspace console: /help /status /exit
   setup [--quick | --non-interactive --config FILE.yaml] [--execute]
   config show                         config validate [--config FILE.yaml]
   config plan (--quick | --config FILE.yaml)
@@ -83,3 +86,29 @@ cd into the approved workspace first. --target must be an existing descendant or
   Use --execute only for reviewed operations. It cannot grant restricted authority.
 --target defaults to . after adoption. Input files relative to target. Handoff import reads from workspace.
 Run traffic using node dist/cli.js run in the reviewed sibling. No provider, commit or deployment calls.`;
+
+export function help(columns: number) {
+  return wrapAscii(usage, columns);
+}
+
+// For trusted ASCII labels and the command reference only. Break long lists
+// at alias separators and keep pipes independent of terminal dimensions.
+export function wrapAscii(text: string, columns = process.stdout.columns) {
+  if (!Number.isInteger(columns) || columns < 1) return text;
+  const lines: string[] = [];
+  const indent = columns >= 24 ? "    " : "";
+  for (let line of text.split("\n")) {
+    while (line.length > columns) {
+      const prefix = line.slice(0, columns);
+      const split = Math.max(
+        prefix.lastIndexOf(" "),
+        prefix.lastIndexOf("|") + 1,
+      );
+      const end = split > indent.length ? split : columns;
+      lines.push(line.slice(0, end).trimEnd());
+      line = indent + line.slice(end).trimStart();
+    }
+    lines.push(line);
+  }
+  return lines.join("\n");
+}

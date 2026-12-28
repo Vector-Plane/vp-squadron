@@ -196,6 +196,20 @@ profiles:
     learnings: []
     knowledge: [constitution]
     qualificationEvidence: []
+  - id: specialist-applied-mathematics
+    role: applied-mathematics
+    minimum: G3
+    domain: distributed-systems
+    capabilities: [graph-algorithms, bounded-scheduling, queueing, statistical-evaluation]
+    skills: [architecture, external-harness]
+    tools: [reviewed-workspace, documentation-pack]
+    policies: [local-residency, scoped-access]
+    restrictions: [no-credentials, no-publication]
+    profile: Analyze complex algorithms, state invariants and counterexamples. Compare bounded feasible strategies against measured workloads and report uncertainty.
+    rules: [reference-sources, stop-on-ambiguity, independent-review]
+    learnings: []
+    knowledge: [constitution, documentation-index]
+    qualificationEvidence: []
   - id: specialist-performance
     role: performance
     minimum: G2

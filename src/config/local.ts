@@ -10,7 +10,7 @@ import {
 import { outsideProjects, check, digest, safe } from "../policies/files.js";
 import { load } from "../domain/record.js";
 import { validate, type Settings } from "../profiles/index.js";
-export const version = "3.0.0";
+export { version } from "./version.js";
 export function location(base: string) {
   check(
     isAbsolute(base) && !/[\x00-\x1f\x7f]/.test(base),

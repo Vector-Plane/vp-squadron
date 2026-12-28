@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { help } from "./help.js";
+import { diagnostic, jsonOutput } from "./output.js";
 async function main() {
   const args = process.argv.slice(2);
   const flags = args.slice(
@@ -7,11 +7,13 @@ async function main() {
     args.includes("--") ? args.indexOf("--") : args.length,
   );
   if (flags.includes("--help") || flags.includes("-h")) {
-    console.log(help);
+    const { help } = await import("./help.js");
+    console.log(help(process.stdout.isTTY ? process.stdout.columns : 0));
     return;
   }
   if (args.length === 1 && ["--version", "-V", "version"].includes(args[0])) {
-    console.log("3.0.0");
+    const { version } = await import("../config/version.js");
+    console.log(version);
     return;
   }
   const [major, minor] = process.versions.node.split(".").map(Number);
@@ -59,14 +61,10 @@ function unsuccessful(value: unknown): boolean {
 process.umask(0o077);
 main()
   .then((result) => {
-    if (result !== undefined) console.log(JSON.stringify(result, null, 2));
+    if (result !== undefined) console.log(jsonOutput(result));
     if (unsuccessful(result)) process.exitCode = 2;
   })
   .catch((e) => {
-    console.error(
-      JSON.stringify({
-        error: e instanceof Error ? e.message : "Operation failed",
-      }),
-    );
+    console.error(JSON.stringify({ error: diagnostic(e) }));
     process.exitCode = 1;
   });

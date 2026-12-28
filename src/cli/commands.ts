@@ -60,6 +60,12 @@ export async function main() {
     !v["dry-run"]
   );
   const o = invocation.options;
+  if (command === "live start" && o.execute && !o.dry && !tty)
+    return {
+      status: "BLOCKED",
+      reason:
+        "Live sharing requires an interactive terminal. Omit --execute for a preview.",
+    };
   if (!command || (command === "setup" && tty && !v.config && !v.execute)) {
     if (!tty)
       return {
