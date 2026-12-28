@@ -9,6 +9,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homes } from "../config/local.js";
 import { journalCustody } from "../storage/custody.js";
 import { atomic, check, digest, safe } from "../policies/files.js";
+import { diagnose } from "./schedule.js";
 import { MissionQueue } from "./queue.js";
 
 const denied = {
@@ -16,7 +17,7 @@ const denied = {
   reason: "LOCAL_SUPERVISOR_UNAVAILABLE_OR_DENIED",
 };
 const commands =
-  /^(status|pause|stop|(?:submit|resume) [A-Za-z0-9][A-Za-z0-9_.-]{0,31})$/;
+  /^(status|doctor|pause|drain|stop|(?:submit|resume) [A-Za-z0-9][A-Za-z0-9_.-]{0,31}|schedule [A-Za-z0-9][A-Za-z0-9_.-]{0,31}(?: [0-9T:.Z-]{24}){2})$/;
 
 function listen(server: Server, path: string) {
   return new Promise<void>((resolve, reject) => {
@@ -30,10 +31,15 @@ function listen(server: Server, path: string) {
 
 // Each connection carries exactly one bounded, newline-delimited request.
 // OS access to the private directory is the local trust boundary.
-function frame(s: Socket, limit: number, done: (line: string) => void) {
+function frame(
+  s: Socket,
+  limit: number,
+  timeout: number,
+  done: (line: string) => void,
+) {
   let data = "";
   s.setEncoding("utf8");
-  const deadline = setTimeout(() => s.destroy(), limit === 64 ? 5000 : 60000);
+  const deadline = setTimeout(() => s.destroy(), timeout);
   s.once("close", () => clearTimeout(deadline));
   s.on("data", (part: string) => {
     data += part;
@@ -51,7 +57,7 @@ function frame(s: Socket, limit: number, done: (line: string) => void) {
     done(data.slice(0, -1));
   });
 }
-function client(locator: string, command: string) {
+function endpoint(locator: string) {
   const file = lstatSync(locator);
   check(
     file.isFile() &&
@@ -68,13 +74,31 @@ function client(locator: string, command: string) {
     info.isSocket() && info.uid === process.getuid?.() && !(info.mode & 0o077),
     "Untrusted endpoint",
   );
+  return path;
+}
+function client(
+  locator: string,
+  command: string,
+  root: string,
+  custody: string,
+) {
+  const path = endpoint(locator);
+  const probing = command === "doctor";
+  const sentAt = Date.now();
   return new Promise<unknown>((resolve) => {
     const socket = createConnection(path, () => socket.write(command + "\n"));
     socket.on("error", () => socket.destroy());
     socket.on("close", () => resolve({ ...denied, outcome: "UNKNOWN" }));
-    frame(socket, 4096, (line) => {
+    frame(socket, 8192, probing ? 5000 : 60000, (line) => {
       try {
-        resolve(JSON.parse(line));
+        const value: unknown = JSON.parse(line);
+        if (probing) {
+          check(
+            endpoint(locator) === path && journalCustody(root) === custody,
+            "Changed owner",
+          );
+          resolve(diagnose(value, sentAt));
+        } else resolve(value);
       } catch {
         resolve(denied);
       }
@@ -97,12 +121,17 @@ async function serve(root: string, state: string, locator: string) {
   let queue: MissionQueue;
   const server = createServer((socket) => {
     socket.on("error", () => socket.destroy());
-    frame(socket, 64, (line) => {
+    frame(socket, 96, 5000, (line) => {
       let result: unknown = denied;
       try {
         check(commands.test(line), "Unknown command");
-        const [verb, mission = ""] = line.split(" ");
-        result = queue.request(verb, mission);
+        const [verb, mission = "", due, latest] = line.split(" ");
+        result = queue.request(
+          verb === "schedule" ? "submit" : verb,
+          mission,
+          due,
+          latest,
+        );
       } catch {
         /* never reflect command arguments or journal content */
       }
@@ -128,19 +157,33 @@ async function serve(root: string, state: string, locator: string) {
     guard.close();
   }
 }
-export async function supervise(root: string, verb: string, mission: string) {
+export async function supervise(
+  root: string,
+  verb: string,
+  mission: string,
+  due = "",
+  latest = "",
+) {
   try {
     check(
       process.platform === "linux" && realpathSync(".") === root,
       "Unsupported host",
     );
-    journalCustody(root);
+    const custody = journalCustody(root);
     const state = homes().state;
     const locator = safe(state, "endpoint-" + digest(root));
     if (verb === "serve") return await serve(root, state, locator);
-    const line = mission ? verb + " " + mission : verb;
+    check(
+      !(due || latest) || (verb === "submit" && due && latest),
+      "Invalid schedule",
+    );
+    const line = due
+      ? ["schedule", mission, due, latest].join(" ")
+      : mission
+        ? verb + " " + mission
+        : verb;
     check(commands.test(line), "Bad request");
-    return await client(locator, line);
+    return await client(locator, line, root, custody);
   } catch {
     return denied;
   }

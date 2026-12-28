@@ -10,7 +10,17 @@ import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
 import type { Lease } from "../domain/journal.js";
 
+import {
+  describeWindow,
+  lifetime,
+  scheduleBinding,
+  startWindow,
+  validateWindow,
+  type StartWindow,
+} from "./schedule.js";
+
 type Job = {
+  window?: StartWindow;
   mission: string;
   action: "submit" | "resume";
   expires: number;
@@ -20,7 +30,7 @@ type Job = {
   recovered: boolean;
 };
 const capacity = 16;
-const lifetime = 16 * 60 * 60 * 1000;
+
 const hash = (values: unknown[]) => digest(JSON.stringify(values));
 const blocked = {
   status: "BLOCKED",
@@ -80,6 +90,9 @@ export class MissionQueue {
   private busy = false;
   private stalled = false;
   private closing = false;
+  private draining = false;
+  private wake?: NodeJS.Timeout;
+  private writerCheckAt: number | null = null;
   private readonly cancel = new AbortController();
   private last: { state: string; sequence: number } | null = null;
   private readonly custody: string;
@@ -106,14 +119,17 @@ export class MissionQueue {
       if (existsSync(this.file)) {
         const st = lstatSync(this.file);
         check(
-          st.uid === process.getuid?.() &&
+          st.isFile() &&
+            st.nlink === 1 &&
+            st.uid === process.getuid?.() &&
             !(st.mode & 0o077) &&
             st.size <= 32768,
           "Unsafe queue",
         );
         const stored = JSON.parse(readFileSync(this.file, "utf8"));
         check(
-          stored.version === 1 &&
+          (stored.version === 1 || stored.version === 2) &&
+            typeof stored.stalled === "boolean" &&
             Array.isArray(stored.jobs) &&
             stored.jobs.length <= capacity,
           "Invalid queue",
@@ -137,9 +153,23 @@ export class MissionQueue {
               ),
             "Invalid intent",
           );
+          if (stored.version === 2) {
+            check(Object.hasOwn(j, "window"), "Missing schedule information");
+            if (j.window !== null) {
+              validateWindow(j.window, j.binding, j.expires);
+              check(
+                j.action === "submit" && !(j.window.missed && j.claimed),
+                "Invalid scheduled intent",
+              );
+            } else delete j.window;
+          } else check(!Object.hasOwn(j, "window"), "Unknown schedule version");
           ids.add(j.mission);
         }
-        this.stalled = stored.stalled === true;
+        check(
+          stored.jobs.filter((j: Job) => j.claimed !== null).length <= 1,
+          "Multiple owners",
+        );
+        this.stalled = stored.stalled;
         if (stored.last) {
           const { state, sequence } = stored.last;
           check(
@@ -157,11 +187,15 @@ export class MissionQueue {
     }
   }
   private save(jobs: Job[]) {
+    // Legacy readers must refuse a dated intent instead of running it now.
+    const timed = jobs.some((j) => j.window);
     atomic(
       this.file,
       JSON.stringify({
-        version: 1,
-        jobs,
+        version: timed ? 2 : 1,
+        jobs: timed
+          ? jobs.map((j) => ({ ...j, window: j.window ?? null }))
+          : jobs,
         last: this.last,
         stalled: this.stalled,
       }),
@@ -176,7 +210,7 @@ export class MissionQueue {
     );
     enforce(db, "host.read", "maestro");
   }
-  request(verb: string, mission: string) {
+  request(verb: string, mission: string, due?: string, latest?: string) {
     if (verb === "stop") {
       const cancelled = this.closing
         ? 0
@@ -184,11 +218,23 @@ export class MissionQueue {
       this.stop();
       return { status: "DRAINING", cancelled };
     }
-    check(!this.closing, "Draining");
+    check(
+      !this.closing &&
+        (!this.draining || ["status", "doctor", "pause"].includes(verb)),
+      "Draining",
+    );
     const db = this.active?.db ?? new Journal(this.root, false, true);
     try {
       this.guard(db);
-      if (verb === "status") {
+      if (verb === "drain") {
+        db.current();
+        this.draining = true;
+        if (!this.active) this.cancel.abort();
+        clearTimeout(this.wake);
+        if (!this.busy) this.closed();
+        return { status: "DRAINING", cancelled: 0 };
+      }
+      if (verb === "status" || verb === "doctor") {
         enforce(db, "mission.inspect", "journal");
         const observation = observeStatus(db);
         const writer = db.writerStatus();
@@ -198,18 +244,52 @@ export class MissionQueue {
               writer.expires > Date.now(),
             "Stale worker",
           );
+        const now = Date.now();
+        const windows = this.jobs.flatMap((j) =>
+          j.window
+            ? [
+                {
+                  ...describeWindow(j.window),
+                  state: j.claimed
+                    ? "CLAIMED"
+                    : j.window.missed
+                      ? "MISSED"
+                      : now >= j.window.latest
+                        ? "OVERDUE"
+                        : now >= j.window.due
+                          ? "DUE"
+                          : "SCHEDULED",
+                },
+              ]
+            : [],
+        );
+        this.guard(db);
+        db.current();
         return {
           status: "OBSERVED",
+          observedAt: new Date(now).toISOString(),
+          nextWriterCheck: this.writerCheckAt
+            ? new Date(this.writerCheckAt).toISOString()
+            : null,
+          windows,
           instance: this.instance,
           started: this.started,
           phase: this.stalled
             ? "BLOCKED"
             : this.active
               ? "RUNNING"
-              : this.busy
-                ? "RECOVERING"
-                : "IDLE",
-          queueDepth: this.jobs.length - (this.busy ? 1 : 0),
+              : this.writerCheckAt !== null
+                ? "WAITING_WRITER"
+                : this.busy
+                  ? "RECOVERING"
+                  : this.jobs.some((j) => !j.window?.missed)
+                    ? "WAITING"
+                    : this.jobs.length
+                      ? "REVIEW_REQUIRED"
+                      : "IDLE",
+          queueDepth:
+            this.jobs.length -
+            (this.busy && this.writerCheckAt === null ? 1 : 0),
           activeTasks: this.active ? observation.tasks.active : 0,
           executor: "native-local",
           agents: "UNKNOWN",
@@ -236,12 +316,18 @@ export class MissionQueue {
         plan.state === (verb === "submit" ? "PLANNING" : "SUSPENDED"),
         "Mission unavailable",
       );
+      const now = Date.now();
+      const window =
+        due !== undefined
+          ? startWindow(binding, now, due, latest ?? "")
+          : undefined;
       const job: Job = {
+        ...(window ? { window } : {}),
         action: verb,
         mission,
-        binding,
+        binding: scheduleBinding(binding, window),
         session: plan.session ?? null,
-        expires: Date.now() + lifetime,
+        expires: now + lifetime,
         claimed: null,
         recovered: false,
       };
@@ -250,6 +336,7 @@ export class MissionQueue {
       setImmediate(() => this.start());
       return {
         status: "QUEUED",
+        ...(window ? describeWindow(window) : {}),
         expiresAt: new Date(job.expires).toISOString(),
       };
     } finally {
@@ -272,6 +359,7 @@ export class MissionQueue {
       throw e;
     }
     this.closing = true;
+    clearTimeout(this.wake);
     this.cancel.abort();
     if (this.active) {
       try {
@@ -284,34 +372,143 @@ export class MissionQueue {
     }
     if (!this.busy) this.closed();
   }
+  private reconcile(now: number) {
+    const expired = (j: Job) =>
+      !j.claimed && j.window && !j.window.missed && now >= j.window.latest;
+    if (this.jobs.some(expired))
+      this.save(
+        this.jobs.map((j) =>
+          expired(j) && j.window
+            ? { ...j, window: { ...j.window, missed: true } }
+            : j,
+        ),
+      );
+  }
   start() {
-    if (this.busy || this.closing || this.stalled || !this.jobs.length) return;
+    clearTimeout(this.wake);
+    if (
+      this.busy ||
+      this.closing ||
+      this.draining ||
+      this.stalled ||
+      !this.jobs.length
+    )
+      return;
+    const now = Date.now();
+    try {
+      this.reconcile(now);
+    } catch {
+      this.stalled = true;
+      return;
+    }
+    // An outstanding claim always takes precedence over unrelated work.
+    const job =
+      this.jobs.find((j) => j.claimed) ??
+      this.jobs.find(
+        (j) => !j.window || (!j.window.missed && now >= j.window.due),
+      );
+    if (!job) {
+      const due = Math.min(
+        ...this.jobs.map((j) =>
+          j.window && !j.window.missed ? j.window.due : Infinity,
+        ),
+      );
+      if (Number.isFinite(due))
+        this.wake = setTimeout(
+          () => this.start(),
+          Math.max(1, Math.min(1000, due - Date.now())),
+        );
+      return;
+    }
     this.busy = true;
-    this.perform(this.jobs[0])
-      .then(
-        (result) => {
-          this.last = result;
-        },
-        () => {
+    void this.settle(job);
+  }
+  private async settle(job: Job) {
+    try {
+      let result;
+      try {
+        result = await this.perform(job);
+      } catch {
+        if (this.closing) return;
+        // Never remove a failed or uncertain claim. Only a durably parked,
+        // unclaimed occurrence allows unrelated dispatch to proceed.
+        this.reconcile(Date.now());
+        if (!this.jobs.find((j) => j.mission === job.mission)?.window?.missed) {
           this.stalled = true;
           this.last = { state: blocked.status, sequence: 0 };
-        },
-      )
-      .finally(() => {
-        this.active = undefined;
-        this.busy = false;
-        if (this.closing) {
-          this.stalled = false;
-          this.save([]);
-          this.closed();
-          return;
+          this.save(this.jobs);
         }
-        this.save(this.stalled ? this.jobs : this.jobs.slice(1));
-        setImmediate(() => this.start());
-      });
+        return;
+      }
+      if (result && !this.closing) {
+        this.last = result;
+        this.save(this.jobs.filter((j) => j.mission !== job.mission));
+      }
+    } catch {
+      // The previous atomic snapshot remains the reconciliation input.
+      this.stalled = true;
+    } finally {
+      this.active = undefined;
+      this.busy = false;
+      if (this.closing || this.draining) this.closed();
+      else setImmediate(() => this.start());
+    }
   }
+  // Observe contention only before the first claim. This connection has
+  // no write access and cannot renew, release or borrow another lease.
+  private async waitForWriter(j: Job) {
+    const end = performance.now() + 60_000;
+    const probe = new Journal(this.root, false, true);
+    try {
+      this.guard(probe);
+      for (let checks = 0; ; checks++) {
+        const writer = probe.writerStatus();
+        const now = Date.now();
+        const remaining = end - performance.now();
+        check(
+          this.custody === journalCustody(this.root) &&
+            this.jobs.includes(j) &&
+            now < j.expires &&
+            (!j.window || now < j.window.latest) &&
+            remaining > 0,
+          "Admission expired",
+        );
+        if (!writer) return;
+        check(Number.isSafeInteger(writer.expires), "Invalid writer");
+        if (writer.expires <= now) return;
+        check(
+          checks < 64 && writer.expires - now <= 30500,
+          "Writer wait needs reconciliation",
+        );
+        const wait = Math.max(
+          1,
+          Math.min(
+            1000,
+            Math.ceil(remaining),
+            writer.expires - now,
+            (j.window?.latest ?? j.expires) - now,
+          ),
+        );
+        this.writerCheckAt = now + wait;
+        try {
+          await delay(wait, undefined, { signal: this.cancel.signal });
+        } catch (error) {
+          if (!this.cancel.signal.aborted) throw error;
+        }
+        if (this.draining || this.closing) return;
+        this.reconcile(Date.now());
+      }
+    } finally {
+      this.writerCheckAt = null;
+      probe.close();
+    }
+  }
+
   private async perform(j: Job) {
-    if (j.claimed) {
+    if (!j.claimed) {
+      await this.waitForWriter(j);
+      if (this.draining || this.closing) return;
+    } else {
       const probe = new Journal(this.root, false, true);
       let wait = 0;
       try {
@@ -325,8 +522,14 @@ export class MissionQueue {
       } finally {
         probe.close();
       }
-      if (wait > 0)
-        await delay(wait, undefined, { signal: this.cancel.signal });
+      if (wait > 0) {
+        try {
+          await delay(wait, undefined, { signal: this.cancel.signal });
+        } catch (error) {
+          if (!this.cancel.signal.aborted) throw error;
+        }
+        if (this.draining || this.closing) return;
+      }
     }
     check(
       !this.closing &&
@@ -345,7 +548,7 @@ export class MissionQueue {
         j.action,
         this.custody,
       );
-      check(j.binding === binding, "Plan changed");
+      check(j.binding === scheduleBinding(binding, j.window), "Plan changed");
       if (
         j.claimed &&
         plan.session === j.claimed &&
@@ -356,7 +559,8 @@ export class MissionQueue {
       const resume = recovering || j.action === "resume";
       if (recovering) {
         check(
-          !j.recovered &&
+          !j.window &&
+            !j.recovered &&
             plan.session === j.claimed &&
             ["RUNNING", "VERIFYING"].includes(plan.state),
           "Unknown or exhausted claim",
@@ -402,10 +606,20 @@ export class MissionQueue {
         db.heartbeat(lease, 30000);
         this.guard(db);
         check(Date.now() < j.expires && !existsSync(motor.flag), "Stale claim");
-        this.save([
-          { ...j, claimed: lease.owner, recovered: recovering },
-          ...this.jobs.slice(1),
-        ]);
+        const now = Date.now();
+        check(this.jobs.includes(j), "Intent changed");
+        check(
+          !j.window ||
+            (!j.window.missed && now >= j.window.due && now < j.window.latest),
+          "Outside start window",
+        );
+        this.save(
+          this.jobs.map((other) =>
+            other === j
+              ? { ...j, claimed: lease.owner, recovered: recovering }
+              : other,
+          ),
+        );
         this.active = { db, motor, lease };
       });
       return { state: String(result.state), sequence: db.seq };

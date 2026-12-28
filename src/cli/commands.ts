@@ -173,6 +173,8 @@ export async function main() {
       root,
       invocation.positionals[1],
       String(v.mission ?? ""),
+      String(v["due-at"] ?? ""),
+      String(v["latest-start"] ?? ""),
     );
   }
   if (command.startsWith("decision ")) {

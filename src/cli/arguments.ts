@@ -109,6 +109,8 @@ for (const k of [
   "action",
   "environment",
   "after",
+  "due-at",
+  "latest-start",
   "id",
   "mission",
   "provider",
@@ -154,6 +156,11 @@ export function parseInvocation(argv: string[]) {
   const raw = asking ? "ask" : positionals.join(" ");
   if (v.provider !== undefined && raw !== "agents recommend")
     return rejectArguments("Provider scope requires agents recommend.");
+  const timed = v["due-at"] !== undefined || v["latest-start"] !== undefined;
+  if (timed && (raw !== "maestro submit" || !v["due-at"] || !v["latest-start"]))
+    return rejectArguments(
+      "Use both UTC window arguments with maestro submit.",
+    );
   const duplicateOption =
     tokens.filter((t) => t.kind === "option").length !== Object.keys(v).length;
 
@@ -163,11 +170,13 @@ export function parseInvocation(argv: string[]) {
   if (/^maestro\b/.test(raw)) {
     const job = raw === "maestro submit" || raw === "maestro resume";
     if (
-      !/^maestro (serve|status|submit|resume|pause|stop)$/.test(raw) ||
+      !/^maestro (serve|status|doctor|submit|resume|pause|drain|stop)$/.test(
+        raw,
+      ) ||
       duplicateOption ||
       positionals.length !== 2 ||
       !v.offline ||
-      !!v.execute !== (raw !== "maestro status") ||
+      !!v.execute !== (raw !== "maestro status" && raw !== "maestro doctor") ||
       (job
         ? !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(String(v.mission ?? ""))
         : v.mission !== undefined) ||
@@ -179,6 +188,8 @@ export function parseInvocation(argv: string[]) {
             "json",
             "non-interactive",
             "mission",
+            "due-at",
+            "latest-start",
           ].includes(k),
       )
     )

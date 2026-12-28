@@ -80,6 +80,11 @@ cd into the approved workspace first. --target must be an existing descendant or
   maestro status --offline              local supervisor and queue totals
   maestro submit|resume --mission ID --offline --execute
     Run a planned or explicitly paused local mission. One bounded crash recovery.
+  maestro submit --mission ID --due-at UTC --latest-start UTC --offline --execute
+    One local claim window, UTC ISO with milliseconds and Z, within 16h.
+    Missed windows require manual review. Closing the client leaves work queued.
+  maestro doctor --offline              inspect timing and required intervention
+  maestro drain --offline --execute     finish current work and retain queue for restart
   maestro pause|stop --offline --execute   pause current work or cancel queue and drain
   observe review [--offline]            SPEC and ADR reference gaps, no approval
   observe timeline|trace   budget status|forecast    conformance catalog|run|report
