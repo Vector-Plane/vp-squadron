@@ -168,6 +168,8 @@ async function perform(
     db.commit([audit(db, decision), ...items, command("RECORDED")]);
     return json(res, 200, { status: "RECORDED", sequence: db.seq });
   }
+  if (action === "plan" && db.records.has(motor!.base + "mission.yaml"))
+    return json(res, 409, { error: "Mission already planned." });
   db.commit([audit(db, decision), command("PENDING")]);
   let worker: Active | undefined;
   function finish(status: string) {
@@ -199,10 +201,15 @@ async function perform(
     } else if (action === "handoff") bundle(db, "center-" + key);
     else
       status = (
-        await motor!.run(action === "resume", (lease) => {
-          worker = { lease };
-          active.set(mission, worker);
-        })
+        await motor!.run(
+          action === "resume",
+          (lease) => {
+            worker = { lease };
+            active.set(mission, worker);
+          },
+          undefined,
+          db.records.get(path),
+        )
       ).state;
     finish(status);
     return json(res, 200, {
@@ -214,7 +221,13 @@ async function perform(
     });
   } catch {
     try {
-      finish("REVIEW_REQUIRED");
+      // The lease callback precedes the first dispatch mutation. A known
+      // admission refusal cannot turn into a permanent ambiguous effect.
+      finish(
+        (action === "run" || action === "resume") && !worker
+          ? "REJECTED"
+          : "REVIEW_REQUIRED",
+      );
     } catch {
       /* The PENDING record requires manual reconciliation. */
     }

@@ -1,3 +1,4 @@
+import { checkpointIntegrity } from "../domain/continuity.js";
 import { transition, schedule, type Graph } from "../graph/index.js";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -129,6 +130,20 @@ function advance(
             !prior,
           "Broken checkpoint lineage",
         );
+        // New cuts must be complete before the transaction can publish them.
+        // Pre-contract checkpoints remain inspectable under the old schema.
+        if (s.cutVersion !== undefined)
+          check(
+            s.cutVersion === 1 &&
+              path ===
+                "missions/" +
+                  s.mission +
+                  "/checkpoints/" +
+                  sequence +
+                  ".yaml" &&
+              checkpointIntegrity(map, s) === "CONSISTENT",
+            "Invalid mission checkpoint cut",
+          );
         checkpoints.set(s.mission, r.metadata.id);
       } else {
         const machine = r.kind.toLowerCase() as "mission" | "task" | "session";

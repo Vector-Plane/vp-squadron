@@ -1,3 +1,4 @@
+import { continuityView, unresolvedCommands } from "../domain/continuity.js";
 import { dispatch, missingWaveCheckpoints } from "./dispatch.js";
 import { budget, lock, simulate } from "../assurance/planning.js";
 import { enforce, decide, audit } from "../governance/index.js";
@@ -20,7 +21,7 @@ import type {
   LeaseAdmission,
   MissionJournal,
 } from "../domain/journal.js";
-import { entry, type Data } from "../domain/record.js";
+import { entry, type Data, type Entry } from "../domain/record.js";
 import { safe, check, atomic, id } from "../policies/files.js";
 import { discover } from "../discovery/index.js";
 import { schedule, transition, type Graph, type Task } from "../graph/index.js";
@@ -175,6 +176,7 @@ export class Maestro {
     resume = false,
     onLease?: (lease: Lease) => void,
     admission?: LeaseAdmission,
+    controlReceipt?: Entry,
   ) {
     const db = this.db;
     const funds = budget(db, this.name);
@@ -182,7 +184,6 @@ export class Maestro {
     const lease = db.lease(randomUUID(), 30000, admission);
     let session = lease.owner;
     try {
-      onLease?.(lease);
       db.current();
       const mission = this.get("mission"),
         graph = this.get("dag") as Graph,
@@ -208,15 +209,25 @@ export class Maestro {
           !this.status().tasks.some((t) => t.state === "BLOCKED"),
           "Escalated. Review the blocker and create a new mission ID",
         );
-        const cp = db.events.findLast((e) =>
-          e.spec.path.startsWith(this.base + "checkpoints/"),
-        )?.spec.record.spec;
         check(
-          !cp ||
-            (cp.fingerprint === mission.fingerprint && !cp.ambiguous.length),
-          "Unresolved effects or stale checkpoint",
+          continuityView(db)(this.name).checkpoint.status === "CONSISTENT",
+          "Checkpoint missing, stale or incomplete. Reconcile before resume",
         );
       }
+      check(!existsSync(this.flag), "Pending pause requires reconciliation");
+      if (controlReceipt)
+        check(
+          controlReceipt === db.events.at(-1)?.spec.record &&
+            controlReceipt.spec.category === "control-command" &&
+            controlReceipt.spec.status === "PENDING" &&
+            controlReceipt.spec.mission === this.name &&
+            controlReceipt.spec.action === (resume ? "resume" : "run"),
+          "Mismatched command receipt",
+        );
+      check(
+        unresolvedCommands(db.records, this.name, controlReceipt) === 0,
+        "Unresolved command. Reconcile the original receipt before dispatch",
+      );
       check(
         funds.remaining() > 0,
         "Mission wall budget exhausted. Review scope and replan.",
@@ -232,6 +243,24 @@ export class Maestro {
         );
       };
       recheck();
+      const prior = db.records.get(inventory)?.spec;
+      const registry = collect(db.root, db.records);
+      const max = settings(db.root).maxPackItems;
+      db.heartbeat(lease, 30000);
+      check(
+        prior &&
+          prior.revision === mission.revision &&
+          registry.current.revision === mission.revision &&
+          registry.current.fingerprint === mission.fingerprint &&
+          prior.fingerprint === mission.fingerprint,
+        "Workspace drift. Reconcile and plan a new mission",
+      );
+      check(
+        !existsSync(this.flag) && funds.remaining() > 0,
+        "Admission expired or paused",
+      );
+      recheck();
+      onLease?.(lease);
       db.commit(
         [
           audit(db, decision),
@@ -239,17 +268,7 @@ export class Maestro {
         ],
         lease,
       );
-      const prior = db.records.get(inventory)?.spec;
-      const registry = collect(db.root, db.records);
-      const max = settings(db.root).maxPackItems;
-      db.heartbeat(lease, 30000);
       commit(db, projections(db.root, db.records, registry), lease);
-      check(
-        prior &&
-          registry.current.fingerprint === mission.fingerprint &&
-          prior.fingerprint === mission.fingerprint,
-        "Workspace drift. Reconcile and plan a new mission",
-      );
       const routing = route({ role: "discovery", effort: "LOW" });
       check(
         routing.selected === "local-ast",
@@ -315,6 +334,7 @@ export class Maestro {
             {
               session,
               mission: this.name,
+              cutVersion: 1,
               sequence: seq,
               parent: priorCheckpoint?.spec.record.metadata.id ?? null,
               reason,
@@ -651,8 +671,10 @@ export class Maestro {
       }
       recheck();
       write(move("VERIFYING"));
+      const final = discover(db.root);
       check(
-        discover(db.root).fingerprint === mission.fingerprint,
+        final.revision === mission.revision &&
+          final.fingerprint === mission.fingerprint,
         "Workspace drift during execution",
       );
       if (funds.remaining() <= 0) {

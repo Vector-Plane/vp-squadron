@@ -61,6 +61,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Checkpoint history | 🟡 Context management | 🟡 Session handoff bundles |
 | 🟡 Mission recovery | ⬜ Context limit alerts | ⬜ Cross-node handoff |
+| ✅ Source drift checks on resume | 🟡 Intent change proposals | 🟡 Interrupted claim reconciliation |
 | ⬜ Continuous operation profiles | ⬜ Preventive context handoff | ⬜ Automatic mission continuation |
 
 </details>
@@ -120,6 +121,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Runtime inventory refresh | 🟡 Mission overview | ✅ Local session pairing |
 | ✅ Harness inventory refresh | 🟡 Queue diagnostics | ✅ Session logout |
 | 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
+| 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
 
 ### Workbench, Kanban & Squad Room 3D
 
@@ -241,6 +243,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Data inventory | 🟡 Runbook restore | ⬜ Encrypted backups |
 | 🟡 Local backup bundles | 🟡 Local archive restore | ⬜ Off-device backups |
 | 🟡 Backup verification | ⬜ Isolated recovery mode | ⬜ Restore drills |
+| ✅ Standalone journal inspection | ⬜ Restore quarantine | ⬜ Recovery key rotation |
 
 ### Distribution & Release Engineering
 
@@ -572,6 +575,7 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 
 | Task | Commands |
 | --- | --- |
+| [Inspect a stopped project](docs/operations/README.md#inspect-a-stopped-project) | `recovery inspect --offline --json` |
 | Check local readiness | `doctor --json`, `config validate`, `profiles list`, `workspace list` |
 | Inspect a project | `discover --incremental`, `stack inspect --dry-run`, `knowledge query --scope project`, `docs status` |
 | Explain a decision | `agents list`, `route explain --role discovery --illustrate`, `spec validate --strict`, `adr list` |

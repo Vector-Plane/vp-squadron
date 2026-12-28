@@ -1,3 +1,4 @@
+import { unresolvedCommands, continuityView } from "../domain/continuity.js";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -54,18 +55,7 @@ function admission(
   );
   const plan = motor.get("mission");
   check(!existsSync(motor.flag), "Pending pause");
-  for (const [path, record] of db.records) {
-    if (
-      path.startsWith("operations/center/") &&
-      record.spec.mission === mission
-    )
-      check(
-        !["PENDING", "REVIEW_REQUIRED"].includes(record.spec.status) &&
-          (record.spec.status !== "PAUSE_REQUESTED" ||
-            record.spec.outcome === "PAUSED"),
-        "Uncertain effect",
-      );
-  }
+  check(unresolvedCommands(db.records, mission) === 0, "Uncertain effect");
   const binding = hash([
     db.root,
     custody,
@@ -318,6 +308,11 @@ export class MissionQueue {
         plan.state === (verb === "submit" ? "PLANNING" : "SUSPENDED"),
         "Mission unavailable",
       );
+      if (verb === "resume")
+        check(
+          continuityView(db)(mission).checkpoint.status === "CONSISTENT",
+          "Checkpoint requires review",
+        );
       const now = Date.now();
       const window =
         due !== undefined
@@ -601,8 +596,15 @@ export class MissionQueue {
         j.claimed &&
         plan.session === j.claimed &&
         ["FINISHED", "SUSPENDED", "BLOCKED"].includes(plan.state)
-      )
+      ) {
+        // The terminal transition and its checkpoint are separate commits.
+        // Retain an interrupted claim for reconciliation until both agree.
+        check(
+          continuityView(db)(j.mission).checkpoint.status === "CONSISTENT",
+          "Unsettled terminal checkpoint",
+        );
         return { state: String(plan.state), sequence: db.seq };
+      }
       const recovering = j.claimed !== null;
       const resume = recovering || j.action === "resume";
       if (recovering) {
@@ -620,22 +622,11 @@ export class MissionQueue {
           "Stale session",
         );
       }
-      if (resume) {
-        const cp = db.events.findLast((e) =>
-          e.spec.path.startsWith(motor.base + "checkpoints/"),
-        )?.spec.record.spec;
+      if (resume)
         check(
-          cp &&
-            cp.session === plan.session &&
-            cp.executor === "native-local" &&
-            cp.fingerprint === plan.fingerprint &&
-            cp.revision === plan.revision &&
-            cp.lockDigest === motor.get("locks").digest &&
-            cp.ambiguous?.length === 0 &&
-            (recovering || cp.reason === "PAUSED"),
+          continuityView(db)(j.mission).checkpoint.status === "CONSISTENT",
           "Checkpoint requires review",
         );
-      }
       const result = await motor.run(
         resume,
         (lease) => {

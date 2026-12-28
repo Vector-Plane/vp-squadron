@@ -24,6 +24,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   init --target PATH [--dry-run]        doctor --target PATH
   discover [--incremental]             knowledge query [--scope project]
   kernel status [--offline]             journal head and projection consistency
+  recovery inspect --offline --json     read-only local journal diagnosis
   runtime status [--offline]            local resource sample and parallel limit
   architecture fitness [--target DIR]   agents capabilities
   ask --preview [--optimize] [--consensus] [--agent NAME] [--budget BYTES] "QUESTION"

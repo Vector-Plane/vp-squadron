@@ -1,3 +1,4 @@
+import { continuityView } from "../domain/continuity.js";
 import { currentSettings, homes, version } from "../config/local.js";
 import { portfolio } from "../workspace/index.js";
 import { dataStatus } from "../backup/inventory.js";
@@ -59,6 +60,7 @@ function missionProjection(db: Journal, records: Entry[]) {
     db.records.get(name + ".yaml")?.spec ?? {};
   // Match only the current Maestro writer. Never expose its fence to clients.
   const writer = db.writerStatus();
+  const continuity = continuityView(db);
   return records
     .filter((r) => r.kind === "Mission")
     .map((r) => {
@@ -122,6 +124,7 @@ function missionProjection(db: Journal, records: Entry[]) {
       });
       return {
         id: label(name),
+        continuity: continuity(name),
         state: enumValue(r.spec.state),
         at: date(r.metadata.createdAt),
         tasks,

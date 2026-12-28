@@ -1,0 +1,233 @@
+// Keep this entry point runnable without the CLI, application package graph,
+// plugin registry, configuration or a working provider. No repair or dispatch.
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  statfsSync,
+} from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+const store = ".squadron/state.sqlite";
+const index = "runbook/index.yaml";
+const limit = 64 * 1024 * 1024;
+
+function report(reason: string, nextAction: string, checked = false) {
+  const observed = reason === "LOCAL_CHECKS_COMPLETE";
+  return {
+    schemaVersion: 1,
+    mode: "READ_ONLY",
+    status: observed ? "OBSERVED" : "BLOCKED",
+    reason,
+    journal: checked ? "CHECKED" : "UNKNOWN",
+    projection: observed ? "HEADER_MATCH" : "UNKNOWN",
+    dispatch: false,
+    authority: "UNKNOWN",
+    nextAction,
+  };
+}
+
+// Local owner custody only. Do not follow links or inspect a live WAL.
+// This assumes an owner-controlled directory with no hostile concurrent writer.
+function identity(path: string, directory: boolean, privateMode: boolean) {
+  const st = lstatSync(path, { bigint: true });
+  if (
+    st.uid !== BigInt(process.getuid!()) ||
+    (st.mode & (privateMode ? 0o077n : 0o022n)) !== 0n ||
+    (directory
+      ? !st.isDirectory()
+      : !st.isFile() ||
+        st.nlink !== 1n ||
+        st.size < 1n ||
+        st.size > BigInt(limit))
+  )
+    throw Error();
+  return [st.dev, st.ino, st.size, st.ctimeNs].join("/");
+}
+
+function header(path: string) {
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    if (!fstatSync(fd).isFile()) throw Error();
+    const bytes = Buffer.alloc(1024);
+    return bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function sidecars() {
+  return ["-wal", "-shm", "-journal"].some(
+    (suffix) =>
+      lstatSync(store + suffix, { throwIfNoEntry: false }) !== undefined,
+  );
+}
+
+// Structural v3 inspection only. The Kernel retains full semantic replay,
+// policy evaluation and checkpoint validation. Never return event contents.
+function journalHead(db: DatabaseSync, deadline: number) {
+  const schemas = db
+    .prepare(
+      "SELECT sql FROM sqlite_schema WHERE type='table' AND name IN ('events','writer') ORDER BY name",
+    )
+    .all();
+  if (
+    schemas.length !== 2 ||
+    schemas[0].sql !==
+      "CREATE TABLE events(seq INTEGER PRIMARY KEY,body TEXT NOT NULL)" ||
+    schemas[1].sql !==
+      "CREATE TABLE writer(id INTEGER PRIMARY KEY,owner TEXT,fence INTEGER,expires INTEGER)" ||
+    db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok"
+  )
+    throw Error();
+  const writers = db
+    .prepare(
+      "SELECT id, expires, fence, typeof(owner)='text' AND length(trim(owner))>0 AS identified FROM writer LIMIT 2",
+    )
+    .all();
+  if (
+    writers.length &&
+    (writers.length !== 1 ||
+      writers[0].id !== 1 ||
+      writers[0].identified !== 1 ||
+      !Number.isSafeInteger(writers[0].fence) ||
+      Number(writers[0].fence) < 1 ||
+      writers[0].expires !== 0)
+  )
+    return null;
+
+  let head = "GENESIS",
+    count = 0,
+    total = 0;
+  const checkpoints = new Map<string, string>();
+  // Keep oversized bodies on the SQLite side. A NULL sentinel fails the
+  // whole inspection rather than skipping history.
+  for (const row of db
+    .prepare(
+      "SELECT seq, CASE WHEN length(CAST(body AS BLOB)) <= 16000000 THEN body END AS body FROM events ORDER BY seq LIMIT 16385",
+    )
+    .iterate()) {
+    if (
+      ++count > 16384 ||
+      performance.now() > deadline ||
+      row.seq !== count ||
+      typeof row.body !== "string" ||
+      (total += Buffer.byteLength(row.body)) > limit
+    )
+      throw Error();
+    const event = JSON.parse(row.body);
+    const { sequence, path, record, digest, ...rest } = event.spec;
+    if (
+      event.apiVersion !== "squadron/v3" ||
+      event.kind !== "Event" ||
+      sequence !== count ||
+      rest.previous !== head ||
+      record.apiVersion !== "squadron/v3" ||
+      typeof path !== "string" ||
+      digest !==
+        createHash("sha256")
+          .update(JSON.stringify({ sequence, path, record, ...rest }))
+          .digest("hex")
+    )
+      throw Error();
+    if (record.kind === "Checkpoint") {
+      const cp = record.spec;
+      if (
+        typeof cp.mission !== "string" ||
+        cp.head !== head ||
+        cp.sequence !== count ||
+        cp.parent !== (checkpoints.get(cp.mission) ?? null) ||
+        typeof record.metadata.id !== "string"
+      )
+        throw Error();
+      checkpoints.set(cp.mission, record.metadata.id);
+    }
+    head = digest;
+  }
+  if (!count || performance.now() > deadline) throw Error();
+  return { count, head };
+}
+
+export function inspect(args: string[]) {
+  if (
+    args.length !== 2 ||
+    !args.includes("--offline") ||
+    !args.includes("--json")
+  )
+    return report("INVALID_ARGUMENTS", "CHECK_USAGE");
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (process.platform !== "linux" || major !== 24 || minor < 14)
+    return report("UNSUPPORTED_RUNTIME", "USE_SUPPORTED_RUNTIME");
+
+  let failure = report("STORE_UNAVAILABLE", "CHECK_OWNER_AND_STORE");
+  // Cooperative budget. A synchronous disk operation may itself take longer.
+  const deadline = performance.now() + 5000;
+  try {
+    const dir = identity(".squadron", true, true);
+    const before = identity(store, false, true);
+    const bytes = header(store);
+    if (sidecars() || bytes[18] !== 1 || bytes[19] !== 1)
+      return report("STORE_NOT_QUIESCENT", "RECONCILE_WRITER");
+    const disk = statfsSync(".squadron");
+    if (disk.bavail <= 0) return report("DISK_FULL", "REVIEW_STORAGE");
+    failure = report("JOURNAL_UNVERIFIED", "PRESERVE_AND_REVIEW_STORE");
+    const db = new DatabaseSync(store, {
+      readOnly: true,
+      timeout: 250,
+      enableDoubleQuotedStringLiterals: false,
+    });
+    try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN");
+      const cut = journalHead(db, deadline);
+      if (!cut) return report("WRITER_UNRESOLVED", "RECONCILE_WRITER");
+      failure = report("PROJECTION_UNVERIFIED", "REVIEW_PROJECTION", true);
+      const book = identity("runbook", true, false);
+      const prior = identity(index, false, false);
+      // Match only the canonical index prefix. Never interpret imported YAML.
+      const lines = header(index).toString("utf8").split("\n");
+      if (
+        lines[0] !== "apiVersion: squadron/v3" ||
+        lines[1] !== "kind: Index" ||
+        lines[2] !== "metadata:" ||
+        lines[3] !== "  id: index" ||
+        lines[4] !== "  version: " + cut.count ||
+        lines[9] !== "spec:" ||
+        lines[10] !== "  sequence: " + cut.count ||
+        lines[11] !== "  head: " + cut.head
+      )
+        return failure;
+      if (
+        book !== identity("runbook", true, false) ||
+        prior !== identity(index, false, false) ||
+        dir !== identity(".squadron", true, true) ||
+        before !== identity(store, false, true) ||
+        sidecars()
+      )
+        return report("STORE_CHANGED", "RECHECK_QUIESCENT_STORE");
+      if (performance.now() > deadline)
+        return report("INSPECTION_TIMEOUT", "REVIEW_STORAGE");
+      return report(
+        "LOCAL_CHECKS_COMPLETE",
+        "REVIEW_AUTHORITY_AND_EFFECTS",
+        true,
+      );
+    } finally {
+      db.close();
+    }
+  } catch {
+    return failure;
+  }
+}
+
+if (import.meta.main) {
+  const result = inspect(process.argv.slice(2));
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = result.status === "OBSERVED" ? 0 : 2;
+}

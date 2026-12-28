@@ -2,6 +2,10 @@
 import { diagnostic, jsonOutput } from "./output.js";
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "recovery" && args[1] === "inspect") {
+    const { inspect } = await import("../recovery/inspect.js");
+    return inspect(args.slice(2));
+  }
   const flags = args.slice(
     0,
     args.includes("--") ? args.indexOf("--") : args.length,

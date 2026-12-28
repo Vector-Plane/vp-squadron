@@ -81,7 +81,7 @@ const badge = (v) =>
           "REQUIRED",
         ].includes(v)
       ? "warn"
-      : ["FAILED", "DENY", "REVOKED", "VIOLATED"].includes(v)
+      : ["FAILED", "REJECTED", "DENY", "REVOKED", "VIOLATED"].includes(v)
         ? "fail"
         : "") +
   '"><i class="dot"></i>' +
@@ -225,8 +225,15 @@ function notice(text = "", tone = "") {
   $("#notice").dataset.tone = tone;
 }
 function actionLink(m) {
-  if (m.state === "PLANNING") return button("run", "Start", m.id);
   if (m.state === "RUNNING") return button("pause", "Pause", m.id);
+  const c = m.continuity;
+  if (c?.schemaVersion !== 1 || c.unresolvedCommands !== 0) return "";
+  if (m.state === "PLANNING") return button("run", "Start", m.id);
+  if (
+    c.checkpoint?.status !== "CONSISTENT" ||
+    m.tasks.some((task) => task.state === "BLOCKED")
+  )
+    return "";
   if (["SUSPENDED", "BLOCKED", "VERIFYING"].includes(m.state))
     return button("resume", "Resume", m.id);
   return "";
@@ -234,6 +241,22 @@ function actionLink(m) {
 function hero(m) {
   if (!m)
     return '<div class="hero"><div class="tag">Mission queue</div><h2>No missions planned</h2><p>Plan a local inventory, fingerprint and timer observation to begin.</p></div>';
+  const c = m.continuity;
+  const checkpoint = c?.schemaVersion === 1 && c.checkpoint;
+  const continuity = checkpoint
+    ? '<div class="top"><div class="legend" role="group" aria-label="Mission continuity">' +
+      "<span>Checkpoint " +
+      (checkpoint.sequence == null ? "" : esc(checkpoint.sequence) + " · ") +
+      "<b>" +
+      esc(human(checkpoint.status)) +
+      "</b></span><span>Next action <b>" +
+      esc(human(c.nextAction)) +
+      "</b></span><span>Unresolved commands <b>" +
+      esc(c.unresolvedCommands ?? "Unknown") +
+      "</b></span><span>Independent acceptance <b>" +
+      esc(human(c.independentAcceptance)) +
+      "</b></span></div></div>"
+    : "";
   return (
     '<section data-row class="hero"><div class="top"><div><div class="tag">Mission · ' +
     esc(stamp(m.at)) +
@@ -267,6 +290,7 @@ function hero(m) {
       )
       .join("") +
     "</div>" +
+    continuity +
     '<div class="top"><div class="legend"><span><b>' +
     m.tasks.filter((t) => t.state === "COMPLETED").length +
     " / " +
@@ -1240,7 +1264,7 @@ $("#prompt").onsubmit = async (e) => {
         (result.file ? " · " + result.file : "") +
         " · Journal #" +
         result.sequence,
-      ["BLOCKED", "FAILED", "REVIEW_REQUIRED"].includes(result.status)
+      ["BLOCKED", "FAILED", "REJECTED", "REVIEW_REQUIRED"].includes(result.status)
         ? "error"
         : "ok",
     );

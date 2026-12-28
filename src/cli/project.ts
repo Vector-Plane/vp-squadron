@@ -1,3 +1,4 @@
+import { continuityView } from "../domain/continuity.js";
 import { installExtension } from "../intelligence/registry.js";
 import { assurance } from "../assurance/index.js";
 import { skillsCommand } from "../skills/index.js";
@@ -224,9 +225,18 @@ export async function projectCommand({
       case "mission run":
       case "mission resume":
         return await new Maestro(db, mission).run(command.endsWith("resume"));
-      case "mission status":
-        enforce(db, "mission.inspect", mission, { mission });
-        return new Maestro(db, mission).status();
+      case "mission status": {
+        const inspect = () =>
+          enforce(db, "mission.inspect", mission, { mission }).policyHash;
+        const policy = inspect();
+        const result = {
+          ...new Maestro(db, mission).status(),
+          continuity: continuityView(db)(mission),
+        };
+        check(inspect() === policy, "Stale mission policy");
+        db.current();
+        return result;
+      }
       case "checkpoint list":
         enforce(db, "mission.inspect", mission, { mission });
         return by("Checkpoint").filter((c) => c.spec.mission === mission);
