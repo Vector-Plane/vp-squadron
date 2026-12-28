@@ -35,6 +35,18 @@ export async function readCommand(root: string, invocation: Invocation) {
     const reader = new Journal(root, false, true);
     try {
       reader.project();
+      if (command === "git worktree-plan") {
+        enforce(reader, "git.read", "repository");
+        enforce(reader, "skill.read", "project");
+        const { skillPin } = await import("../skills/registry.js");
+        const pin = skillPin(reader, "status");
+        if (
+          pin.status !== "RESOLVED" ||
+          pin.selected !== "squadron.git.worktree-status"
+        )
+          return { status: "BLOCKED", reason: "GIT_SKILL_UNAVAILABLE" };
+        return (await import("../skills/git.js")).worktreePlan(root);
+      }
       if (exchangeRead)
         return await (
           await import("../exchange/index.js")

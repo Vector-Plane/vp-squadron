@@ -1,5 +1,6 @@
 import {
   openSync,
+  opendirSync,
   closeSync,
   constants,
   existsSync,
@@ -55,7 +56,9 @@ function readGit(
   });
   check(
     !result.error &&
-      (!result.status || (optional && result.status === 1)) &&
+      (result.status === 0 || (optional && result.status === 1)) &&
+      // A successful status may omit unreadable directories and only warn.
+      (args[0] !== "status" || result.stderr?.length === 0) &&
       !result.signal &&
       result.stdout &&
       isUtf8(result.stdout),
@@ -299,7 +302,7 @@ function treeDigest(root: string, commit?: string) {
     });
   return digest(JSON.stringify(rows));
 }
-function indexState(root: string) {
+function checkedGit(root: string, planning = false) {
   check(gitAvailable(), "No approved Git executable");
   const repo = safe(root, ".git");
   check(
@@ -318,15 +321,19 @@ function indexState(root: string) {
     !existsSync(safe(root, ".git/objects/info/alternates")),
     "External object stores require review",
   );
+  if (planning)
+    check(!existsSync(safe(root, ".git/commondir")), "Shared Git directory");
   const git = (...a: string[]) => readGit(root, a);
   const dynamic = readGit(
     root,
     [
       "config",
       "--local",
+      "--no-includes",
       "--name-only",
       "--get-regexp",
-      "^(filter\\.|include|core\\.worktree|extensions\\.|submodule\\.|diff\\..*\\.command|remote\\..*\\.promisor|core\\.attributesfile)",
+      "^(filter\\.|include|core\\.worktree|extensions\\.|submodule\\.|diff\\..*\\.command|remote\\..*\\.promisor|core\\.attributesfile)" +
+        (planning ? "|^core\\.excludesfile$" : ""),
     ],
     undefined,
     true,
@@ -336,6 +343,121 @@ function indexState(root: string) {
       realpathSync(git("rev-parse", "--show-toplevel").trim()) === root,
     "External or dynamic Git configuration requires review",
   );
+  return git;
+}
+
+// Count registrations, not live writers. Asking Git to classify prunable
+// checkouts could inspect paths outside the project's authorized root.
+function worktreeRegistrations(root: string) {
+  const path = safe(root, ".git/worktrees");
+  let count = 1;
+  if (!existsSync(path)) return count;
+  const directory = opendirSync(path);
+  try {
+    for (let row = directory.readSync(); row; row = directory.readSync()) {
+      check(row.isDirectory() && count < 256, "Review worktree metadata");
+      count++;
+    }
+  } finally {
+    directory.closeSync();
+  }
+  return count;
+}
+
+// Advisory only. A future checkout command must acquire its own lease and
+// revalidate the source and destination immediately before any mutation.
+export function worktreePlan(root: string) {
+  const git = checkedGit(root, true);
+  const baseline = () => {
+    for (const key of [
+      "index.lock",
+      "HEAD.lock",
+      "MERGE_HEAD",
+      "CHERRY_PICK_HEAD",
+      "REVERT_HEAD",
+      "rebase-apply",
+      "rebase-merge",
+      "sequencer",
+      "BISECT_START",
+    ])
+      check(!existsSync(safe(root, ".git/" + key)), "Git operation pending");
+    const ref = readGit(
+      root,
+      ["symbolic-ref", "-q", "HEAD"],
+      undefined,
+      true,
+    ).trim();
+    const head = readGit(
+      root,
+      ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+      undefined,
+      true,
+    ).trim();
+    check(!head || /^[0-9a-f]{40}$/.test(head), "Unsupported Git revision");
+    return { ref, head, worktrees: worktreeRegistrations(root) };
+  };
+  const before = baseline();
+  const index = git("ls-files", "--stage", "-v", "-z", "--");
+  for (const entry of index.split("\0")) {
+    if (!entry) continue;
+    // Unsupported gitlinks, skip-worktree and assume-unchanged entries
+    // cannot establish a complete local observation.
+    check(/^[HM] (100644|100755|120000) /.test(entry), "Review Git index");
+  }
+  const rows = git(
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--no-renames",
+    "--untracked-files=all",
+    "--ignore-submodules=all",
+    "--",
+  );
+  let staged = 0,
+    unstaged = 0,
+    untracked = 0,
+    unmerged = 0;
+  for (const row of rows.split("\0")) {
+    if (!row) continue;
+    const xy = row.slice(0, 2);
+    if (xy === "??") untracked++;
+    else if (xy.includes("U") || xy === "AA" || xy === "DD") unmerged++;
+    else {
+      check(/^[ MADT]{2}$/.test(xy) && xy !== "  ", "Unknown Git status");
+      if (xy[0] !== " ") staged++;
+      if (xy[1] !== " ") unstaged++;
+    }
+  }
+  check(
+    index === git("ls-files", "--stage", "-v", "-z", "--") &&
+      JSON.stringify(before) === JSON.stringify(baseline()),
+    "Git baseline changed",
+  );
+  const reasons: string[] = [];
+  if (!before.head) reasons.push("UNBORN");
+  if (!before.ref.startsWith("refs/heads/")) reasons.push("NO_LOCAL_BRANCH");
+  if (unmerged) reasons.push("CONFLICT");
+  if (staged || unstaged || untracked) reasons.push("DIRTY_BASE");
+  return {
+    status: reasons.length ? "BLOCKED" : "PLANNED",
+    readOnly: true,
+    authority: "NONE",
+    registrationScope: "LOCAL_METADATA_ONLY",
+    observedAt: new Date().toISOString(),
+    head: before.head || "UNBORN",
+    branchRefDigest: before.ref ? digest(before.ref) : null,
+    worktrees: before.worktrees,
+    staged,
+    unstaged,
+    untracked,
+    unmerged,
+    reasons,
+    next: reasons.length ? "RECONCILE_BASELINE" : "REQUEST_ISOLATION_REVIEW",
+  };
+}
+
+function indexState(root: string) {
+  const git = checkedGit(root);
   const ref = readGit(
     root,
     ["symbolic-ref", "-q", "--short", "HEAD"],

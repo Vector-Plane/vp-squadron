@@ -181,6 +181,7 @@ export function parseInvocation(argv: string[]) {
     [
       "agents capabilities",
       "architecture fitness",
+      "git worktree-plan",
       "kernel status",
       "runtime status",
       "mcp serve",
@@ -197,6 +198,7 @@ export function parseInvocation(argv: string[]) {
         t.index < first &&
         t.inlineValue === false &&
         (missionOptions.has(t.value + " " + raw) ||
+          (t.value === "git" && /^worktree\b/.test(raw)) ||
           [
             "exchange",
             "runtime",
@@ -216,6 +218,8 @@ export function parseInvocation(argv: string[]) {
     );
   if (
     readerCommand ||
+    raw === "git" ||
+    /^git worktree\b/.test(raw) ||
     (/^runtime\b/.test(raw) && !/^runtime (list|health)$/.test(raw)) ||
     (raw !== "agents list" &&
       /^(ask|agents|architecture|kernel|mcp)\b/.test(raw)) ||

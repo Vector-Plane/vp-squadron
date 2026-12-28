@@ -48,6 +48,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   docs build [--sample]                docs preview --port 4318
   skills list|inspect|validate|discover|resolve|lock|evaluate|run|resume|export|install|approve|revoke|deprecate|plan-update|propose
   git status|validate-message --file message.txt|commit-message|commit   runbook skills
+  git worktree-plan   read-only primary checkout review, excludes ignored files
+    PLANNED requests isolation review only. Counts local registrations, including stale ones.
   plugins discover|list|inspect|validate|scaffold|plan-install|install|approve|activate|invoke|deactivate
   plugins status|health|capabilities|plan-update|update|rollback|lock|verify|export|import|conformance|audit|revoke
   host discover|list|inspect|doctor|configure|rollback|capabilities|conformance   runtime list|health
