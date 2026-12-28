@@ -174,6 +174,17 @@ export function consult(
         (!action || ["clarify", "defer", "abstain"].includes(String(action))),
       "Invalid consultation",
     );
+    // Preserve the journal and validate its relationships above. A stale
+    // row must not disclose its original scope or even whether it was answered.
+    if (invalid)
+      return {
+        mission,
+        state: "INVALIDATED" as const,
+        version: null,
+        action: null,
+        notification: "SUPPRESSED",
+        email: "SUPPRESSED",
+      };
     return {
       id: row.id,
       digest: row.digest,
@@ -182,9 +193,9 @@ export function consult(
       topic,
       question: questions.get(topic),
       version: action ? 2 : 1,
-      state: invalid ? "INVALIDATED" : action ? "ANSWERED" : "REQUESTED",
-      action: invalid ? null : action,
-      notification: invalid ? "SUPPRESSED" : row.status,
+      state: action ? ("ANSWERED" as const) : ("REQUESTED" as const),
+      action,
+      notification: row.status,
       email: row.email,
     };
   });

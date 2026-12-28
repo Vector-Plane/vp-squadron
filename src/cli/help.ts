@@ -32,6 +32,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   decision status --mission ID         counts only, latest 100 local requests
   decision inbox --mission ID          local advisory requests only, no mail or approval
   decision inspect --mission ID --id HASH
+    Inbox and inspect show the mission for invalidated entries but hide
+    the request ID, task, topic, question, digest and prior response state.
   decision request --mission ID --task TASK --topic TOPIC [--digest HASH --execute]
     topics: architecture, database, product, security, integration, platform
   decision respond --mission ID --id HASH --version 1 --action clarify|defer|abstain --execute
