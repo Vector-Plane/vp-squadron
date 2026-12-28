@@ -30,7 +30,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
   checkpoint list                      api serve --port 4317
-  runbook validate|index|reconcile|status|restore|migrate
+  runbook validate|index|reconcile|status|migrate
+  runbook restore [--execute]          Preview by default. Requires a reviewed runbook and no existing database.
   runbook append --file record.yaml --execute
   runbook export|handoff export --id NAME
   handoff import --file bundle.yaml --execute

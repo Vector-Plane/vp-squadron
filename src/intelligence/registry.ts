@@ -97,7 +97,8 @@ export function settings(root: string) {
   );
   return p as { network: string; maxSources: number; maxPackItems: number };
 }
-export function installExtension(root: string) {
+export function preflightExtension(root: string) {
+  const missing: { from: string; to: string }[] = [];
   // Keep prior schema copies intact. Only the bundled schema can validate inputs.
   for (const [from, to] of [
     [
@@ -110,16 +111,30 @@ export function installExtension(root: string) {
       ".squadron/config/" + k + "-policy.yaml",
     ]),
   ]) {
-    const dst = safe(root, to),
-      src = safe(pkg, from);
-    if (!existsSync(dst)) {
-      mkdirSync(dirname(dst), { recursive: true, mode: 0o700 });
-      copyFileSync(src, dst, constants.COPYFILE_EXCL);
-    } else if (to.startsWith("runbook/"))
+    const src = safe(pkg, from);
+    const dst = safe(root, to);
+    const bundled = statSync(src, { throwIfNoEntry: false });
+    check(bundled && bundled.isFile(), "Missing bundled extension file");
+    const installed = statSync(dst, { throwIfNoEntry: false });
+    if (!installed) {
+      missing.push({ from, to });
+      continue;
+    }
+    check(installed.isFile(), "Invalid extension destination");
+    if (to.startsWith("runbook/"))
       check(
-        checksum(src) === checksum(dst),
+        bundled.size === installed.size && checksum(src) === checksum(dst),
         "Unexpected extension schema. Review before migration",
       );
+  }
+  return missing;
+}
+export function installExtension(root: string) {
+  // Recheck the live destination even after restore admission.
+  for (const { from, to } of preflightExtension(root)) {
+    const dst = safe(root, to);
+    mkdirSync(dirname(dst), { recursive: true, mode: 0o700 });
+    copyFileSync(safe(pkg, from), safe(root, to), constants.COPYFILE_EXCL);
   }
 }
 export function changes(records: ReadonlyMap<string, Entry>) {

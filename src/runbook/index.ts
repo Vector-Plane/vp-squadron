@@ -5,6 +5,7 @@ import {
   collect,
   projections,
   installExtension,
+  preflightExtension,
 } from "../intelligence/registry.js";
 import * as fs from "node:fs";
 import { join } from "node:path";
@@ -159,6 +160,8 @@ export function reconcile(root: string, imported?: Entry) {
     !fs.existsSync(safe(root, ".squadron/state.sqlite")),
     "Database exists. Use reconcile",
   );
+  // Reject incompatible extension files before pin creates any local state.
+  preflightExtension(root);
   pin(root);
   const db = new Journal(root, true);
   try {
