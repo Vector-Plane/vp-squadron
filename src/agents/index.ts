@@ -1,3 +1,4 @@
+import { recommendations } from "./models.js";
 import { Ajv } from "ajv";
 import { load } from "../domain/record.js";
 import { pkg, check, safe } from "../policies/files.js";
@@ -153,12 +154,33 @@ function score(
   );
 }
 
-export function route(options: Record<string, string | boolean> = {}) {
+function routingPolicy() {
   const policy = load(safe(pkg, "config/routing/default.yaml"));
   check(
     policySchema(policy),
     "Invalid routing policy " + ajv.errorsText(policySchema.errors),
   );
+  return policy;
+}
+export function recommend(options: Record<string, unknown>) {
+  const policy = routingPolicy();
+  const profile = agents().find((p) => p.role === options.role);
+  if (!profile)
+    return {
+      status: "BLOCKED",
+      reason: "UNKNOWN_SPECIALIST",
+      readOnly: true,
+      selected: null,
+      dispatch: "BLOCKED",
+    } as const;
+  const plan = recommendations(profile, options);
+  if (plan.status === "PREVIEW")
+    check(Object.hasOwn(policy.effort, plan.effort), "Effort outside policy");
+  return { ...plan, residency: policy.residency };
+}
+
+export function route(options: Record<string, string | boolean> = {}) {
+  const policy = routingPolicy();
   const profile = agents().find(
     (p) => p.role === (options.role ?? "discovery"),
   );

@@ -111,6 +111,7 @@ for (const k of [
   "after",
   "id",
   "mission",
+  "provider",
   "role",
   "scope",
   "domain",
@@ -151,8 +152,13 @@ export function parseInvocation(argv: string[]) {
   )
     return rejectArguments("ASK flags require the ask command.");
   const raw = asking ? "ask" : positionals.join(" ");
+  if (v.provider !== undefined && raw !== "agents recommend")
+    return rejectArguments("Provider scope requires agents recommend.");
   const duplicateOption =
     tokens.filter((t) => t.kind === "option").length !== Object.keys(v).length;
+
+  if (raw === "route explain" && duplicateOption)
+    return rejectArguments("Specify each routing option once.");
 
   if (/^maestro\b/.test(raw)) {
     const job = raw === "maestro submit" || raw === "maestro resume";
@@ -228,6 +234,7 @@ export function parseInvocation(argv: string[]) {
     assuranceReader(raw) ||
     [
       "agents capabilities",
+      "agents recommend",
       "architecture fitness",
       "git worktree-plan",
       "kernel status",
@@ -283,6 +290,8 @@ export function parseInvocation(argv: string[]) {
     const allowed = ["target", "offline", "json", "non-interactive"];
     if (asking)
       allowed.push("preview", "agent", "optimize", "consensus", "budget");
+    if (raw === "agents recommend")
+      allowed.push("role", "provider", "task", "effort", "critical", "exclude");
     if (assuranceReader(raw)) allowed.push("mission");
     if (raw === "mcp serve") allowed.push("profile");
     if (raw === "session list")

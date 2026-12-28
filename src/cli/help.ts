@@ -26,6 +26,9 @@ cd into the approved workspace first. --target must be an existing descendant or
   ask --preview [--optimize] [--consensus] [--agent NAME] [--budget BYTES] "QUESTION"
     Local preview only. Avoid secrets in command history.
   agents list                          capabilities evaluate
+  agents recommend --role ROLE [--provider codex|claude-code|gemini|grok] [--critical] [--exclude IDS]
+    [--task routine|coding|visual|complex] [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]
+    Offline planning only. A model recommendation grants no execution authority.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]

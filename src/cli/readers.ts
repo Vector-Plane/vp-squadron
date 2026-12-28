@@ -35,6 +35,20 @@ export async function readCommand(root: string, invocation: Invocation) {
     const reader = new Journal(root, false, true);
     try {
       reader.project();
+      if (command === "agents recommend") {
+        const { policyHash } = enforce(reader, "host.read", "agents recommend");
+        enforce(reader, "harness.read", "catalog");
+        const { recommend } = await import("../agents/index.js");
+        const plan = recommend(v);
+        reader.current();
+        if (
+          enforce(reader, "host.read", "agents recommend").policyHash !==
+            policyHash ||
+          enforce(reader, "harness.read", "catalog").policyHash !== policyHash
+        )
+          return { status: "BLOCKED", reason: "POLICY_CHANGED" };
+        return { ...plan, policyHash };
+      }
       if (command === "observe status")
         return (await import("../control-api/state.js")).observeStatus(reader);
       if (command === "observe review")

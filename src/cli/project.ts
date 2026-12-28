@@ -10,7 +10,7 @@ import { enforce } from "../governance/index.js";
 import { intelligence } from "../intelligence/commands.js";
 import { check, id, safe, pkg } from "../policies/files.js";
 import { load, valid } from "../domain/record.js";
-import { evaluate, route } from "../agents/index.js";
+import { evaluate, route, recommend } from "../agents/index.js";
 import { Journal } from "../storage/journal.js";
 import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
@@ -182,10 +182,25 @@ export async function projectCommand({
         return recall(db, opt("scope", "project"));
       case "capabilities evaluate":
       case "route explain": {
+        const request = command === "route explain";
+        const policyHash = request
+          ? enforce(db, "host.read", "agents recommend").policyHash
+          : undefined;
+        if (request) enforce(db, "harness.read", "catalog");
+        const modelPlan = request
+          ? recommend({ ...v, role: v.role ?? "discovery" })
+          : null;
         const result =
           command === "route explain"
             ? route(v as Record<string, string | boolean>)
             : evaluate();
+        if (request)
+          check(
+            enforce(db, "host.read", "agents recommend").policyHash ===
+              policyHash &&
+              enforce(db, "harness.read", "catalog").policyHash === policyHash,
+            "Routing policy changed",
+          );
         db.commit([
           db.change(
             "runtime/capabilities.yaml",
@@ -194,7 +209,7 @@ export async function projectCommand({
             result,
           ),
         ]);
-        return result;
+        return modelPlan ? { ...result, modelPlan } : result;
       }
       case "spec validate":
         return trace(records, !!v.strict);
