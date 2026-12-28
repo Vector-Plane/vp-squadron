@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, parse, relative, sep } from "node:path";
-import { type Data, load, yaml } from "../domain/record.js";
+import { type Data, load, loadJson, yaml } from "../domain/record.js";
 import {
   audit,
   decideFromPolicy,
@@ -41,7 +42,10 @@ const excludes = [
   "user setup",
   "leases",
 ];
-const maxBytes = 16000000;
+const transferBytes = 16000000;
+// Matches the journal size that offline inspection and the portfolio accept.
+const snapshotBytes = 64 * 1024 * 1024;
+type Bundle = ReturnType<typeof bundle>;
 const inside = (parent: string, path: string) => {
   const rel = relative(parent, path);
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
@@ -75,10 +79,24 @@ function location(root: string, home: string, id: string, snapshot: boolean) {
 function receive(file: string, o: Data, snapshot: boolean, writing: boolean) {
   check(existsSync(file), "Unknown local bundle");
   ownerOnly(file, false);
-  const value = load(file);
-  verify(value, o.id, snapshot ? "Snapshot" : "Transfer");
-  const actual = checksum(file);
-  check(actual === digest(yaml(value)), "Noncanonical or changed bundle");
+  let value: Data, actual: string;
+  if (snapshot) {
+    check(statSync(file).size <= snapshotBytes, "Oversized snapshot");
+    const data = readFileSync(file);
+    actual = digest(data);
+    // Snapshots created before the compact encoding remain readable.
+    const compact = data[0] === 0x7b;
+    value = compact ? loadJson(data.toString("utf8")) : load(file);
+    check(
+      actual === digest(compact ? JSON.stringify(value) : yaml(value)),
+      "Noncanonical or changed bundle",
+    );
+  } else {
+    value = load(file);
+    actual = checksum(file);
+    check(actual === digest(yaml(value)), "Noncanonical or changed bundle");
+  }
+  verify(value as Bundle, o.id, snapshot ? "Snapshot" : "Transfer");
   check(
     !writing || o.digest,
     "Supply --digest from the trusted creation receipt",
@@ -244,8 +262,10 @@ export async function lifecycle(
       return enforce(db, action!, id);
     }
     const d = guard();
-    if (execute) lease = db.lease(randomUUID(), 30000);
+    // Compare the whole projection before holding the writer. Its duration grows
+    // with history and must not consume the lease.
     db.project();
+    if (execute) lease = db.lease(randomUUID(), 30000);
     const cfg = retention(db);
     const recheck = () => {
       db.current();
@@ -366,11 +386,14 @@ export async function lifecycle(
     const kind = isSnapshot ? "Snapshot" : "Transfer";
     const value = bundle(id, kind, spec);
     verify(value, id, kind);
-    const data = yaml(value);
+    if (lease) db.heartbeat(lease);
+    const data = isSnapshot ? JSON.stringify(value) : yaml(value);
     const bytes = Buffer.byteLength(data);
     check(
-      bytes <= maxBytes,
-      "Bundle exceeds 16 MB. Review retention or use a scoped export",
+      bytes <= (isSnapshot ? snapshotBytes : transferBytes),
+      isSnapshot
+        ? "Snapshot exceeds 64 MiB. Archive and review history first"
+        : "Bundle exceeds 16 MB. Use a smaller scoped export",
     );
     capacity(dirname(file), bytes);
     const info = {
@@ -391,6 +414,7 @@ export async function lifecycle(
       "Policy changed. Replan.",
     );
     save(file, data);
+    if (lease) db.heartbeat(lease);
     const proof = receive(file, { id, digest: digest(data) }, isSnapshot, true);
     const result = {
       ...info,

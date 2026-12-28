@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
+import { ProjectionSeals } from "./seals.js";
 import {
   valid,
   load,
@@ -489,6 +490,8 @@ export class Journal implements MissionJournal {
   }
   project(repair = false, batch?: Entry[]) {
     check(!repair || !this.readOnly, "Read-only journal cannot repair files");
+    // A commit projects only its own batch and leaves sealing to a full check.
+    const seals = batch ? undefined : new ProjectionSeals(this.root);
     this.transaction(() => {
       this.current();
       check(this.seq, "Empty journal");
@@ -498,10 +501,17 @@ export class Journal implements MissionJournal {
           // Skip expensive parsing only for byte-identical canonical serializations.
           const size = statSync(path).size;
           check(size <= 16000000, "Oversized YAML");
-          if (size > 2048 && readFileSync(path).equals(Buffer.from(yaml(r))))
+          const bytes = readFileSync(path);
+          if (seals?.matches(p, r, bytes)) return;
+          if (size > 2048 && bytes.equals(Buffer.from(yaml(r)))) {
+            seals?.add(p, r, bytes);
             return;
+          }
           const v = load(path);
-          if (same(v, r)) return;
+          if (same(v, r)) {
+            if (readFileSync(path).equals(bytes)) seals?.add(p, r, bytes);
+            return;
+          }
           check(repair && old && same(v, old), "Conflicting projection " + p);
         }
         check(repair, "Missing projection " + p);
@@ -533,6 +543,7 @@ export class Journal implements MissionJournal {
           "Unregistered YAML in runbook",
         );
     });
+    if (!this.readOnly) seals?.save();
   }
   restore(events: Entry[]) {
     check(

@@ -52,6 +52,8 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 
 After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
 
+Commands that open the journal for writing remember verified projection files in `.squadron/projection-seals.json`. Later checks hash an unchanged file instead of parsing it again. Changed files always get the full comparison. The seal file has the same owner-only custody as the journal and is not authenticated. Delete it to force a complete comparison. The next `runbook reconcile` rebuilds it.
+
 Use a single controlling writer. Exports are snapshots and edited YAML cannot overwrite history. For curated updates place a new record outside runbook in a reviewed .yaml file inside the target. Use runbook append --file proposal.yaml --execute. Keep its ID and increment metadata.version for permitted updates. Changes to immutable kinds need a new ID. This release supports squadron/v3 only. For future migration retain a complete old copy and validate a separately converted history before switching.
 
 | Symptom | Response |

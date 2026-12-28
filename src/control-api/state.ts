@@ -102,8 +102,14 @@ function missionProjection(db: Journal, records: Entry[]) {
         const until = active
           ? Math.min(
               writer.expires,
-              budget.started + budget.wallLimitMs - budget.recoveryReserveMs,
-              task.started + loop.deadlineMs,
+              budget.started +
+                budget.wallLimitMs -
+                budget.recoveryReserveMs +
+                (n(budget.pausedMs) ?? 0),
+              task.started +
+                loop.deadlineMs +
+                (n(budget.pausedMs) ?? 0) -
+                (n(task.pausedBeforeMs) ?? 0),
               t.action === "wait" ? attempt.started + (t.ms ?? NaN) : Infinity,
             )
           : 0;

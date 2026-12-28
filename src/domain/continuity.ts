@@ -30,7 +30,10 @@ function validUsage(u: Data, graph: Graph, mission: string) {
     ) ||
     !Number.isSafeInteger(u.recoveryReserveMs) ||
     u.recoveryReserveMs < 0 ||
-    u.recoveryReserveMs >= u.wallLimitMs
+    u.recoveryReserveMs >= u.wallLimitMs ||
+    // Absent on records written before pauses were measured.
+    (u.pausedMs !== undefined &&
+      (!Number.isSafeInteger(u.pausedMs) || u.pausedMs < 0))
   )
     return false;
   const attempts = Object.values<Data>(u.attempts);
@@ -197,6 +200,7 @@ function stillBound(records: Records, cp: Data, dag: Entry | undefined) {
       "wallLimitMs",
       "recoveryReserveMs",
     ].every((k) => before[k] === usage[k]) &&
+    (before.pausedMs ?? 0) <= (usage.pausedMs ?? 0) &&
     Object.entries<Data>(before.attempts).every(([key, a]) => {
       const current = usage.attempts[key];
       return (

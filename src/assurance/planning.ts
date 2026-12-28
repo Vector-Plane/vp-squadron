@@ -186,10 +186,25 @@ export function budget(db: ProjectView & ChangeBuilder, name: string) {
       }
     );
   }
+  // Only a durable operator pause stops the clock. The date of its journal
+  // record starts the suspension, including records from earlier builds.
+  // A crash records no suspension and keeps consuming the budget.
+  function pausedMs(now: number) {
+    const record = db.records.get(path);
+    const open =
+      record?.spec.status === "SUSPENDED"
+        ? Math.max(0, now - Date.parse(record.metadata.createdAt))
+        : 0;
+    return (record?.spec.pausedMs ?? 0) + open;
+  }
+  function active(now: number) {
+    return Math.max(0, now - current().started - pausedMs(now));
+  }
   function update(status: string, task?: Task, key?: string, session?: string) {
     const state = current(),
       attempts = { ...state.attempts },
-      now = Date.now();
+      now = Date.now(),
+      paused = pausedMs(now);
     for (const [id, a] of Object.entries<Data>(attempts)) {
       if (
         a.status === "RESERVED" &&
@@ -245,7 +260,8 @@ export function budget(db: ProjectView & ChangeBuilder, name: string) {
         attempts,
         reserved,
         charged: Object.keys(attempts).length,
-        elapsedMs: now - state.started,
+        elapsedMs: Math.max(0, now - state.started - paused),
+        pausedMs: paused,
         status: task ? "ACTIVE" : status,
       },
       "BUDGET_" + status,
@@ -255,18 +271,19 @@ export function budget(db: ProjectView & ChangeBuilder, name: string) {
     const s = current();
     return (
       (s.attempts[key] || Object.keys(s.attempts).length < s.attemptLimit) &&
-      Date.now() - s.started + p.reserveMs < p.maxWallMs
+      active(Date.now()) + p.reserveMs < p.maxWallMs
     );
   }
   return {
     current,
     update,
     available,
+    paused: () => pausedMs(Date.now()),
     remaining: () => {
       const s = current();
       return Math.max(
         0,
-        s.wallLimitMs - s.recoveryReserveMs - (Date.now() - s.started),
+        s.wallLimitMs - s.recoveryReserveMs - active(Date.now()),
       );
     },
   };

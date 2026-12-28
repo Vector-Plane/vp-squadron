@@ -41,6 +41,13 @@ function scan(v: any, depth = 0) {
       scan(item, depth + 1);
     }
 }
+// JSON is the compact YAML subset used for large machine-written bundles.
+// The caller must compare the canonical bytes, which also rejects repeated keys.
+export function loadJson(data: string): any {
+  const obj = JSON.parse(data);
+  scan(obj);
+  return obj;
+}
 export function load(path: string): any {
   check(statSync(path).size <= 16000000, "Oversized YAML");
   const doc = parseDocument(readFileSync(path, "utf8"), {

@@ -264,7 +264,15 @@ export class Maestro {
       db.commit(
         [
           audit(db, decision),
-          funds.update(resume ? "RECOVERING" : "PREFLIGHT"),
+          // Keep a pause open until the mission itself leaves SUSPENDED.
+          // An interrupted admission must not start the clock.
+          funds.update(
+            !resume
+              ? "PREFLIGHT"
+              : funds.current().status === "SUSPENDED"
+                ? "SUSPENDED"
+                : "RECOVERING",
+          ),
         ],
         lease,
       );
@@ -307,6 +315,14 @@ export class Maestro {
         );
       };
       const task = (t: Task) => this.get("tasks/" + t.id);
+      // Pauses before the first attempt belong to the mission, not this task.
+      const spent = (t: Task) =>
+        Math.max(
+          0,
+          Date.now() -
+            task(t).started -
+            (funds.paused() - (task(t).pausedBeforeMs ?? 0)),
+        );
       const step = (t: Task, state: string, extra: Data = {}) =>
         this.change(
           "tasks/" + t.id,
@@ -523,6 +539,9 @@ export class Maestro {
                     ? selection.selected
                     : "native-local",
                 started: task(t).started ?? Date.now(),
+                pausedBeforeMs: task(t).started
+                  ? (task(t).pausedBeforeMs ?? 0)
+                  : funds.paused(),
               }),
             );
             write(
@@ -551,7 +570,7 @@ export class Maestro {
           }
           const remaining = Math.min(
             funds.remaining(),
-            task(t).started + loop.deadlineMs - Date.now(),
+            loop.deadlineMs - spent(t),
           );
           if (t.action === "wait") await sleep(Math.min(t.ms ?? 0, remaining));
           if (interrupted()) return;
@@ -563,10 +582,7 @@ export class Maestro {
             component: t.component,
             attempt: attemptId,
           });
-          if (
-            funds.remaining() <= 0 ||
-            Date.now() - task(t).started >= loop.deadlineMs
-          ) {
+          if (funds.remaining() <= 0 || spent(t) >= loop.deadlineMs) {
             write(
               funds.update("UNMET", t, attemptId),
               step(t, "BLOCKED", {
@@ -593,9 +609,7 @@ export class Maestro {
               : t.action === "digest"
                 ? mission.fingerprint
                 : "elapsed";
-          const timeout =
-            funds.remaining() <= 0 ||
-            Date.now() - task(t).started >= loop.deadlineMs;
+          const timeout = funds.remaining() <= 0 || spent(t) >= loop.deadlineMs;
           if (
             !timeout &&
             actual === expected &&
