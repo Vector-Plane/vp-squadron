@@ -17,7 +17,11 @@ import {
   type Entry,
   type Data,
 } from "../domain/record.js";
-import type { Change, MissionJournal } from "../domain/journal.js";
+import type {
+  Change,
+  LeaseAdmission,
+  MissionJournal,
+} from "../domain/journal.js";
 export type { Change } from "../domain/journal.js";
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -304,11 +308,33 @@ export class Journal implements MissionJournal {
       throw err;
     }
   }
-  lease(owner: string, ttl = 5000) {
-    return this.transaction(() => {
+  lease(owner: string, ttl = 5000, admission?: LeaseAdmission) {
+    const result = this.transaction(() => {
       const row = this.#db.prepare("SELECT * FROM writer WHERE id=1").get();
+      const now = Date.now();
+      if (admission) {
+        this.current();
+        admission.validate();
+        if (row) {
+          check(
+            typeof row.owner === "string" &&
+              row.owner.trim().length > 0 &&
+              row.owner !== owner &&
+              typeof row.fence === "number" &&
+              Number.isSafeInteger(row.fence) &&
+              row.fence > 0 &&
+              row.fence < Number.MAX_SAFE_INTEGER &&
+              typeof row.expires === "number" &&
+              Number.isSafeInteger(row.expires) &&
+              row.expires >= 0 &&
+              row.expires - now <= 30500,
+            "Writer needs reconciliation",
+          );
+          if (row.expires > now) return null;
+        }
+      }
       check(
-        !row || Number(row.expires) <= Date.now(),
+        !row || Number(row.expires) <= now,
         "Maestro lease busy. Wait for expiry",
       );
       const fence = Number(row?.fence ?? 0) + 1;
@@ -317,6 +343,12 @@ export class Journal implements MissionJournal {
         .run(owner, fence, Date.now() + ttl);
       return { owner, fence, ttl };
     });
+    // Never turn an ambiguous SQL failure into a retryable refusal.
+    if (result === null) {
+      check(admission, "Missing admission");
+      return admission.occupied();
+    }
+    return result;
   }
   heartbeat(
     l: { owner: string; fence: number; ttl?: number },

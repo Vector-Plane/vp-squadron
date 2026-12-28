@@ -2,6 +2,12 @@ import type { Data, Entry } from "./record.js";
 
 export type Change = { path: string; record: Entry; action?: string };
 export type Lease = { owner: string; fence: number; ttl: number };
+export interface LeaseAdmission {
+  // Checked inside the writer transaction, immediately before acquisition.
+  validate(): void;
+  // Only a completed transaction with no writer change can report contention.
+  occupied(): never;
+}
 
 // Live views. A commit can replace the record map, so never capture a copy
 // of these fields at construction time.
@@ -31,7 +37,7 @@ export interface MissionJournal extends JournalWriter {
   readonly events: readonly Entry[];
   project(): void;
   current(): void;
-  lease(owner: string, ttl?: number): Lease;
+  lease(owner: string, ttl?: number, admission?: LeaseAdmission): Lease;
   heartbeat(lease: Lease, ttl?: number): void;
   release(lease: Lease): void;
 }

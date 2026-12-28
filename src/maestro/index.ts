@@ -14,7 +14,12 @@ import { route } from "../agents/index.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Change, Lease, MissionJournal } from "../domain/journal.js";
+import type {
+  Change,
+  Lease,
+  LeaseAdmission,
+  MissionJournal,
+} from "../domain/journal.js";
 import { entry, type Data } from "../domain/record.js";
 import { safe, check, atomic, id } from "../policies/files.js";
 import { discover } from "../discovery/index.js";
@@ -166,11 +171,15 @@ export class Maestro {
     atomic(this.flag, "pause");
     return { status: "PAUSE_REQUESTED" };
   }
-  async run(resume = false, onLease?: (lease: Lease) => void) {
+  async run(
+    resume = false,
+    onLease?: (lease: Lease) => void,
+    admission?: LeaseAdmission,
+  ) {
     const db = this.db;
     const funds = budget(db, this.name);
     db.project();
-    const lease = db.lease(randomUUID(), 30000);
+    const lease = db.lease(randomUUID(), 30000, admission);
     let session = lease.owner;
     try {
       onLease?.(lease);

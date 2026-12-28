@@ -8,7 +8,7 @@ import { journalCustody } from "../storage/custody.js";
 import { enforce } from "../governance/index.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
-import type { Lease } from "../domain/journal.js";
+import type { Lease, LeaseAdmission } from "../domain/journal.js";
 
 import {
   describeWindow,
@@ -93,6 +93,7 @@ export class MissionQueue {
   private draining = false;
   private wake?: NodeJS.Timeout;
   private writerCheckAt: number | null = null;
+  private writerRefusals = 0;
   private readonly cancel = new AbortController();
   private last: { state: string; sequence: number } | null = null;
   private readonly custody: string;
@@ -268,6 +269,7 @@ export class MissionQueue {
         return {
           status: "OBSERVED",
           observedAt: new Date(now).toISOString(),
+          writerRefusals: this.writerRefusals,
           nextWriterCheck: this.writerCheckAt
             ? new Date(this.writerCheckAt).toISOString()
             : null,
@@ -456,15 +458,18 @@ export class MissionQueue {
   }
   // Observe contention only before the first claim. This connection has
   // no write access and cannot renew, release or borrow another lease.
-  private async waitForWriter(j: Job) {
-    const end = performance.now() + 60_000;
+  private async waitForWriter(
+    j: Job,
+    budget: { end: number; sleeps: number },
+    yieldOnce: boolean,
+  ) {
     const probe = new Journal(this.root, false, true);
     try {
       this.guard(probe);
-      for (let checks = 0; ; checks++) {
+      for (;;) {
         const writer = probe.writerStatus();
         const now = Date.now();
-        const remaining = end - performance.now();
+        const remaining = budget.end - performance.now();
         check(
           this.custody === journalCustody(this.root) &&
             this.jobs.includes(j) &&
@@ -473,19 +478,25 @@ export class MissionQueue {
             remaining > 0,
           "Admission expired",
         );
-        if (!writer) return;
-        check(Number.isSafeInteger(writer.expires), "Invalid writer");
-        if (writer.expires <= now) return;
+        if (writer)
+          check(Number.isSafeInteger(writer.expires), "Invalid writer");
+        const ttl = (writer?.expires ?? now) - now;
+        if (ttl <= 0 && !yieldOnce) return;
         check(
-          checks < 64 && writer.expires - now <= 30500,
+          budget.sleeps < 64 && ttl <= 30500,
           "Writer wait needs reconciliation",
         );
+        // Yield to pending drain/stop requests even when a competing writer
+        // has already released between the refusal and this observation.
+        yieldOnce = false;
+        budget.sleeps++;
         const wait = Math.max(
           1,
           Math.min(
             1000,
             Math.ceil(remaining),
-            writer.expires - now,
+            ttl,
+            j.expires - now,
             (j.window?.latest ?? j.expires) - now,
           ),
         );
@@ -506,8 +517,41 @@ export class MissionQueue {
 
   private async perform(j: Job) {
     if (!j.claimed) {
-      await this.waitForWriter(j);
-      if (this.draining || this.closing) return;
+      const budget = { end: performance.now() + 60_000, sleeps: 0 };
+      const refused = new Error("Writer occupied before claim");
+      const gate: LeaseAdmission = {
+        validate: () => {
+          const now = Date.now();
+          check(
+            !this.draining &&
+              !this.closing &&
+              this.jobs.includes(j) &&
+              !j.claimed &&
+              now < j.expires &&
+              performance.now() < budget.end &&
+              (!j.window ||
+                (!j.window.missed &&
+                  j.window.due <= now &&
+                  now < j.window.latest)),
+            "Stale admission",
+          );
+        },
+        occupied: () => {
+          throw refused;
+        },
+      };
+      let retry = false;
+      for (;;) {
+        await this.waitForWriter(j, budget, retry);
+        if (this.draining || this.closing) return;
+        try {
+          return await this.dispatch(j, gate);
+        } catch (error) {
+          if (error !== refused) throw error;
+          this.writerRefusals++;
+          retry = true;
+        }
+      }
     } else {
       const probe = new Journal(this.root, false, true);
       let wait = 0;
@@ -531,6 +575,10 @@ export class MissionQueue {
         if (this.draining || this.closing) return;
       }
     }
+    return this.dispatch(j);
+  }
+
+  private async dispatch(j: Job, gate?: LeaseAdmission) {
     check(
       !this.closing &&
         Date.now() < j.expires &&
@@ -588,40 +636,49 @@ export class MissionQueue {
           "Checkpoint requires review",
         );
       }
-      const result = await motor.run(resume, (lease) => {
-        db.current();
-        this.guard(db);
-        check(
-          Date.now() < j.expires && !existsSync(motor.flag),
-          "Expired or pausing",
-        );
-        enforce(db, "inventory", j.mission, { mission: j.mission });
-        enforce(db, "git.read", "repository", { mission: j.mission });
-        const observed = discover(this.root);
-        check(
-          observed.revision === plan.revision &&
-            observed.fingerprint === plan.fingerprint,
-          "Drift",
-        );
-        db.heartbeat(lease, 30000);
-        this.guard(db);
-        check(Date.now() < j.expires && !existsSync(motor.flag), "Stale claim");
-        const now = Date.now();
-        check(this.jobs.includes(j), "Intent changed");
-        check(
-          !j.window ||
-            (!j.window.missed && now >= j.window.due && now < j.window.latest),
-          "Outside start window",
-        );
-        this.save(
-          this.jobs.map((other) =>
-            other === j
-              ? { ...j, claimed: lease.owner, recovered: recovering }
-              : other,
-          ),
-        );
-        this.active = { db, motor, lease };
-      });
+      const result = await motor.run(
+        resume,
+        (lease) => {
+          db.current();
+          this.guard(db);
+          check(
+            Date.now() < j.expires && !existsSync(motor.flag),
+            "Expired or pausing",
+          );
+          enforce(db, "inventory", j.mission, { mission: j.mission });
+          enforce(db, "git.read", "repository", { mission: j.mission });
+          const observed = discover(this.root);
+          check(
+            observed.revision === plan.revision &&
+              observed.fingerprint === plan.fingerprint,
+            "Drift",
+          );
+          db.heartbeat(lease, 30000);
+          this.guard(db);
+          check(
+            Date.now() < j.expires && !existsSync(motor.flag),
+            "Stale claim",
+          );
+          const now = Date.now();
+          check(this.jobs.includes(j), "Intent changed");
+          check(
+            !j.window ||
+              (!j.window.missed &&
+                now >= j.window.due &&
+                now < j.window.latest),
+            "Outside start window",
+          );
+          this.save(
+            this.jobs.map((other) =>
+              other === j
+                ? { ...j, claimed: lease.owner, recovered: recovering }
+                : other,
+            ),
+          );
+          this.active = { db, motor, lease };
+        },
+        gate,
+      );
       return { state: String(result.state), sequence: db.seq };
     } finally {
       this.active = undefined;

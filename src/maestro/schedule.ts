@@ -118,6 +118,15 @@ export function diagnose(value: unknown, sentAt: number) {
     "Bad observation",
   );
   const observed = instant(value.observedAt);
+  const writerRefusals =
+    "writerRefusals" in value ? value.writerRefusals : null;
+  check(
+    writerRefusals === null ||
+      (typeof writerRefusals === "number" &&
+        Number.isSafeInteger(writerRefusals) &&
+        writerRefusals >= 0),
+    "Invalid writer refusal counter",
+  );
   check(
     sentAt <= observed && observed <= now && now - sentAt <= 5000,
     "Stale observation",
@@ -198,6 +207,7 @@ export function diagnose(value: unknown, sentAt: number) {
         ? "BLOCKED"
         : "OBSERVED",
     nextWriterCheck,
+    writerRefusals,
     instance: value.instance,
     observedAt: value.observedAt,
     phase: value.phase,
