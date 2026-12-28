@@ -23,15 +23,234 @@ You can use any of these tools independently. No native integration is required.
 
 ## Feature status
 
-| Checked in local builds | Partial | Planned |
+✅ Checked in local Linux builds · 🟡 Partial or awaiting verification · ⬜ Planned
+
+[Quick start](#quick-start) · [Contents](#contents)
+
+<details open>
+<summary><strong>Missions &amp; execution</strong></summary>
+
+### Maestro & Orchestration
+
+| Planning | Execution | Review |
 | --- | --- | --- |
-| ☑ Project discovery | ◐ Model routing | ☐ Provider failover |
-| ☑ Mission planning | ◐ Task scheduling | ☐ Cross-node handoff |
-| ☑ Local mission journal | ◐ Mission recovery | ☐ Encrypted backups |
-| ☑ Pause and resume | ◐ Terminal workspace | ☐ IDE controls |
-| ☑ Checkpoint history | ◐ Context management | ☐ Context limit alerts |
-| ☑ Read-only event replay | ◐ Multi-client sync | ☐ Project chat |
-| ☑ Local advisory inbox | ◐ Expert consultation | ☐ Email reminders |
+| ✅ Mission planning | ✅ Pause and resume | ✅ Review coverage summary |
+| 🟡 Dependency graphs | 🟡 Parallel task dispatch | 🟡 Independent review gates |
+| 🟡 Mission simulation | ⬜ Automatic capacity refill | ⬜ Review loop detection |
+| ⬜ Free Flow mode | ⬜ Autonomy controls | ⬜ Mission drift alerts |
+
+### Kernel & Architecture
+
+| Authority | Storage | Structure |
+| --- | --- | --- |
+| 🟡 Project authority | ✅ Local mission journal | 🟡 Architecture fitness checks |
+| 🟡 Command authorization | 🟡 Runbook reconciliation | 🟡 Module dependency checks |
+| 🟡 Read-only MCP server | 🟡 Journal consistency checks | 🟡 Architecture decision records |
+
+### Autonomous Execution Fabric
+
+| Scheduling | Supervision | Recovery |
+| --- | --- | --- |
+| ✅ One-time UTC scheduling | ✅ Supervisor drain | ✅ Missed-start diagnostics |
+| 🟡 Task scheduling | 🟡 Foreground supervisor | ✅ Local writer retries |
+| ⬜ Recurring schedules | ⬜ Independent watchdog | ⬜ Stall detection |
+
+### Mission Continuity Fabric
+
+| Progress | Context | Handoff |
+| --- | --- | --- |
+| ✅ Checkpoint history | 🟡 Context management | 🟡 Session handoff bundles |
+| 🟡 Mission recovery | ⬜ Context limit alerts | ⬜ Cross-node handoff |
+| ⬜ Continuous operation profiles | ⬜ Preventive context handoff | ⬜ Automatic mission continuation |
+
+</details>
+
+<details>
+<summary><strong>Projects, specialists &amp; intelligence</strong></summary>
+
+### Project Foundry
+
+| Discovery | Setup | Blueprints |
+| --- | --- | --- |
+| ✅ Project discovery | 🟡 Setup wizard | 🟡 Blueprint catalog |
+| 🟡 Technology detection | 🟡 Deployment profiles | 🟡 Node.js scaffolding |
+| 🟡 Workspace graph | 🟡 Configuration rollback | 🟡 Flutter web scaffolding |
+
+### Skills & Specialists
+
+| Skills | Governance | Specialists |
+| --- | --- | --- |
+| 🟡 Skill discovery | 🟡 Skill version locks | 🟡 Specialist profiles |
+| 🟡 Skill resolution | 🟡 Skill revocation | 🟡 Competency assessment |
+| 🟡 Skill updates | 🟡 Skill approval | ⬜ Specialist graduation |
+
+### Multi-Harness & Model Routing
+
+| Harnesses | Selection | Assistance |
+| --- | --- | --- |
+| 🟡 Host diagnostics | ✅ Specialist model recommendations | 🟡 ASK preview |
+| 🟡 Agent capabilities | 🟡 Model routing | 🟡 Prompt optimization preview |
+| ⬜ Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
+
+### Knowledge & Continuous Learning
+
+| References | Documentation | Learning |
+| --- | --- | --- |
+| 🟡 Knowledge search | 🟡 Offline documentation | 🟡 Technology drift detection |
+| 🟡 Version matching | 🟡 Documentation portal | ⬜ Reviewed learning promotion |
+| 🟡 Source registry | 🟡 Public documentation export | ⬜ Outcome-based routing |
+
+</details>
+
+<details>
+<summary><strong>Terminal, web &amp; devices</strong></summary>
+
+### Premium Terminal Experience
+
+| Workspace | Output | Navigation |
+| --- | --- | --- |
+| ✅ Console mission status | ✅ Headless JSON status | ✅ Width-aware CLI help |
+| 🟡 Terminal workspace | 🟡 Terminal output protection | ⬜ Command palette |
+| ⬜ Multiline composer | ⬜ Streaming transcript | ⬜ Full-screen Mission Control |
+
+### Control Center
+
+| Inventory | Operations | Access |
+| --- | --- | --- |
+| ✅ Runtime inventory refresh | 🟡 Mission overview | ✅ Local session pairing |
+| ✅ Harness inventory refresh | 🟡 Queue diagnostics | ✅ Session logout |
+| 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
+
+### Workbench, Kanban & Squad Room 3D
+
+| Kanban | Sprints | Squad Room |
+| --- | --- | --- |
+| ✅ Kanban task creation | ✅ Sprint creation | ✅ 2D and 3D views |
+| ✅ Backlog status changes | ✅ Sprint retrospectives | ✅ Task station selection |
+| ✅ Subtasks | ✅ Stale edit rejection | 🟡 Camera controls |
+
+### Desktop & Mobile
+
+| Desktop | Mobile | Accessibility |
+| --- | --- | --- |
+| ⬜ Desktop companion | 🟡 Mobile web dashboard | 🟡 Theme controls |
+| ⬜ Tray controls | 🟡 Offline guide | 🟡 Reduced motion |
+| ⬜ Desktop notifications | ⬜ Mobile push | 🟡 Keyboard navigation |
+
+</details>
+
+<details>
+<summary><strong>Synchronization &amp; collaboration</strong></summary>
+
+### Realtime Fabric
+
+| Delivery | Synchronization | Flow control |
+| --- | --- | --- |
+| ✅ Read-only event replay | 🟡 Multi-client sync | ⬜ Stream credits |
+| 🟡 Snapshot reads | ⬜ Scoped resume cursors | ⬜ Priority queues |
+| 🟡 Local HTTP gateway | ⬜ Reconnect recovery | ⬜ Adaptive telemetry |
+
+### Live Relay & Federation
+
+| Local preview | Sharing | Federation |
+| --- | --- | --- |
+| ✅ Local invitation codes | ✅ Local viewer revocation | ⬜ Node delegation |
+| ✅ Viewer limits | 🟡 Live session sharing | ⬜ Authority transfer |
+| ✅ Guest offline status on owner logout | ⬜ End-to-end encryption | ⬜ Relay reset recovery |
+
+### Human Intelligence Network
+
+| Requests | Decisions | Communication |
+| --- | --- | --- |
+| ✅ Local advisory inbox | ✅ Advisory triage | ⬜ Project chat |
+| ✅ Recent request counts | 🟡 Expert consultation | ⬜ Email reminders |
+| ⬜ Expert routing | ⬜ Authenticated expert approvals | ⬜ Offline escalation |
+
+### Guardian & Security
+
+| Policy | Tools | Protection |
+| --- | --- | --- |
+| 🟡 Policy explanations | 🟡 Tool authorization | 🟡 Session revocation |
+| 🟡 Approval tracking | 🟡 Capability restrictions | ⬜ Device passkeys |
+| ⬜ Grant epochs | ⬜ Native process sandboxing | ⬜ Architecture Guardian |
+
+</details>
+
+<details>
+<summary><strong>Developer tools &amp; ecosystem</strong></summary>
+
+### IDE Extensions
+
+| Planning | Editors | Integration |
+| --- | --- | --- |
+| ✅ IDE impact planning | ⬜ VS Code extension | ⬜ IDE controls |
+| 🟡 Editor discovery | ⬜ Cursor extension | ⬜ Agent plugin bridge |
+| 🟡 Compatibility reports | ⬜ JetBrains plugin | ⬜ IDE marketplace publishing |
+| 🟡 Extension manifest checks | ⬜ Antigravity plugin | ⬜ IDE workspace handoff |
+
+### SCM & CI/CD
+
+| Git | Isolation | Automation |
+| --- | --- | --- |
+| ✅ Git worktree preflight | ⬜ Worktree leases | ⬜ Pull request automation |
+| 🟡 Commit message validation | ⬜ Isolated agent checkouts | ⬜ CI feedback |
+| 🟡 Staged change review | ⬜ Merge coordination | ⬜ Automated code review |
+
+### Plugin Engine & SDK
+
+| Development | Lifecycle | Runtime |
+| --- | --- | --- |
+| 🟡 Plugin SDK | 🟡 Plugin discovery | 🟡 Declarative operators |
+| 🟡 Plugin scaffolding | 🟡 Plugin updates | 🟡 Plugin health |
+| ⬜ Community Harness SDK | 🟡 Plugin rollback | 🟡 Conformance checks |
+| ⬜ Licensed service adapters | 🟡 Plugin revocation | 🟡 Plugin audit log |
+
+### Marketplace & Exchange
+
+| Catalog | Trust | Distribution |
+| --- | --- | --- |
+| 🟡 Exchange catalog | ✅ Extension quarantine | 🟡 Extension pack export |
+| 🟡 Offline search | 🟡 Signed indexes | 🟡 Private registries |
+| ⬜ Hosted marketplace | ⬜ Signed blueprints | ⬜ Publisher portal |
+
+</details>
+
+<details>
+<summary><strong>Assurance, resources &amp; releases</strong></summary>
+
+### Digital Twin & Assurance
+
+| Analysis | Validation | Evidence |
+| --- | --- | --- |
+| 🟡 Digital Twin | ✅ Validation plan preview | ✅ Mission passport preview |
+| 🟡 Impact analysis | 🟡 Requirements tracing | 🟡 Evidence reports |
+| 🟡 Intent inspection | 🟡 Quality gates | ⬜ Flight Recorder |
+
+### Usage & Resource Intelligence
+
+| Resources | Usage | Budgets |
+| --- | --- | --- |
+| ✅ Runtime resource sampling | ⬜ Provider usage ledger | 🟡 Mission budget estimates |
+| 🟡 Concurrency limits | ⬜ Token attribution | ⬜ Cost reservations |
+| 🟡 Resource conflicts | ⬜ Quota tracking | ⬜ Usage settlement |
+
+### Backup & Disaster Recovery
+
+| Local data | Restore | Protection |
+| --- | --- | --- |
+| 🟡 Data inventory | 🟡 Runbook restore | ⬜ Encrypted backups |
+| 🟡 Local backup bundles | 🟡 Local archive restore | ⬜ Off-device backups |
+| 🟡 Backup verification | ⬜ Isolated recovery mode | ⬜ Restore drills |
+
+### Distribution & Release Engineering
+
+| Packaging | Lifecycle | Qualification |
+| --- | --- | --- |
+| ✅ Linux archive inspection | 🟡 Installation planning | 🟡 Release readiness |
+| 🟡 Candidate packaging | 🟡 Update and rollback | 🟡 Software bill of materials |
+| ⬜ Signed installers | 🟡 Uninstall planning | ⬜ Platform certification |
+
+</details>
 
 ## Contents
 
