@@ -1,3 +1,4 @@
+import { dispatch, missingWaveCheckpoints } from "./dispatch.js";
 import { budget, lock, simulate } from "../assurance/planning.js";
 import { enforce, decide, audit } from "../governance/index.js";
 import {
@@ -290,7 +291,7 @@ export class Maestro {
           },
           "TASK_" + state,
         );
-      const checkpoint = (reason: string) => {
+      const checkpoint = (reason: string, waveIndex?: number) => {
         const seq = db.seq + 1,
           completed = graph.tasks
             .filter((t) => task(t).state === "COMPLETED")
@@ -308,6 +309,7 @@ export class Maestro {
               sequence: seq,
               parent: priorCheckpoint?.spec.record.metadata.id ?? null,
               reason,
+              ...(waveIndex === undefined ? {} : { waveIndex }),
               fingerprint: mission.fingerprint,
               revision: mission.revision,
               head: db.events.at(-1)?.spec.digest,
@@ -333,6 +335,22 @@ export class Maestro {
           ),
         );
       };
+      const recoverWaves = () => {
+        const history = db.events
+          .filter(
+            (e) =>
+              e.spec.path.startsWith(this.base + "checkpoints/") &&
+              e.spec.record.spec.reason === "WAVE",
+          )
+          .map((e) => e.spec.record.spec);
+        for (const index of missingWaveCheckpoints(
+          graph,
+          (t) => task(t).state === "COMPLETED",
+          history,
+        )) {
+          checkpoint("WAVE", index);
+        }
+      };
       if (resume) {
         if (mission.state === "VERIFYING") {
           check(
@@ -340,6 +358,7 @@ export class Maestro {
             "Incomplete final verification",
           );
           session = mission.session;
+          recoverWaves();
           const key = "sessions/" + session,
             old = this.get(key);
           if (funds.remaining() <= 0) {
@@ -384,6 +403,7 @@ export class Maestro {
         funds.update(resume ? "RECOVERING" : "ACTIVE"),
       );
       write(track("ACTIVE"));
+      if (resume) recoverWaves();
       checkpoint(resume ? "RECOVERY_COMPLETED" : "START");
       const interrupted = () => existsSync(this.flag);
       async function sleep(ms: number) {
@@ -602,25 +622,23 @@ export class Maestro {
           }
         }
       };
-      for (const wave of schedule(graph).waves) {
-        const pending = graph.tasks.filter(
-          (t) => wave.includes(t.id) && task(t).state !== "COMPLETED",
-        );
-        if (!pending.length) continue;
-        const results = await Promise.allSettled(pending.map(execute));
-        for (const r of results) if (r.status === "rejected") throw r.reason;
-        if (interrupted()) {
-          write(move("SUSPENDED"), track("PAUSED"), funds.update("SUSPENDED"));
-          unlinkSync(this.flag);
-          checkpoint("PAUSED");
-          return this.status();
-        }
-        if (pending.some((t) => task(t).state !== "COMPLETED")) {
-          write(move("BLOCKED"), track("FAILED"), funds.update("BLOCKED"));
-          checkpoint("ESCALATED");
-          return this.status();
-        }
-        checkpoint("WAVE");
+      const complete = await dispatch(
+        graph,
+        (t) => task(t).state,
+        execute,
+        interrupted,
+        (wave) => checkpoint("WAVE", wave),
+      );
+      if (interrupted()) {
+        write(move("SUSPENDED"), track("PAUSED"), funds.update("SUSPENDED"));
+        unlinkSync(this.flag);
+        checkpoint("PAUSED");
+        return this.status();
+      }
+      if (!complete) {
+        write(move("BLOCKED"), track("FAILED"), funds.update("BLOCKED"));
+        checkpoint("ESCALATED");
+        return this.status();
       }
       recheck();
       write(move("VERIFYING"));

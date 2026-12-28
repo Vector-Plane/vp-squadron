@@ -1,7 +1,7 @@
 import { entry, type Data } from "../domain/record.js";
 import {
   type Graph,
-  schedule,
+  dispatchPlan,
   type Task,
   writesConflict,
 } from "../graph/index.js";
@@ -77,7 +77,8 @@ export function simulate(db: ProjectView, g: Graph, loop: Data, name: string) {
       blockers.push(action + " denied by policy");
   }
   const parallel = Math.min(g.parallel, p.maxParallel);
-  const { waves, criticalPath } = schedule({ ...g, parallel });
+  const { waves, criticalPath, minimumWaitMs, serialMinimumWaitMs } =
+    dispatchPlan({ ...g, parallel });
   const planLimit = Math.min(loop.maxAttempts, loop.costBudget);
   const intent = db.records.get("requirements/" + name + ".yaml")?.spec;
   if (intent?.status === "BLOCKED" || intent?.ambiguous.length)
@@ -112,15 +113,10 @@ export function simulate(db: ProjectView, g: Graph, loop: Data, name: string) {
       if (writesConflict(t.writes, other.writes))
         contention.push([t.id, other.id]);
     }
-  const by = new Map(g.tasks.map((t) => [t.id, t]));
-  const minimumMs = waves.reduce(
-    (sum, w) => sum + Math.max(...w.map((k) => by.get(k)!.ms ?? 0)),
-    0,
-  );
   if (
     g.tasks.length > p.maxAttempts ||
-    minimumMs + p.reserveMs >= p.maxWallMs ||
-    g.tasks.some((t) => (t.ms ?? 0) >= loop.deadlineMs)
+    minimumWaitMs + p.reserveMs >= p.maxWallMs ||
+    g.tasks.some((t) => t.action === "wait" && (t.ms ?? 0) >= loop.deadlineMs)
   )
     blockers.push("Minimum workload exceeds budget");
   const locks = lock(db, g, name);
@@ -160,8 +156,8 @@ export function simulate(db: ProjectView, g: Graph, loop: Data, name: string) {
     routing: routing.selected,
     locks,
     attemptRange: [g.tasks.length, g.tasks.length * planLimit],
-    minimumWaitMs: minimumMs,
-    serialMinimumWaitMs: g.tasks.reduce((n, t) => n + (t.ms ?? 0), 0),
+    minimumWaitMs,
+    serialMinimumWaitMs,
     upperBoundMs: p.maxWallMs,
     uncertainty:
       "Scheduling and parser duration unknown. No inference or price estimate.",

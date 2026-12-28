@@ -86,6 +86,49 @@ export function schedule({ tasks, parallel }: Graph) {
     criticalPath: [...done.values()].sort((a, b) => b.length - a.length)[0],
   };
 }
+
+// Serialize conflicting writers in the planned order, even when a prior
+// writer is still waiting on its own dependencies.
+export function dispatchPlan(graph: Graph) {
+  const { waves, criticalPath } = schedule(graph);
+  const byId = new Map(graph.tasks.map((t) => [t.id, t]));
+  const earlier: Task[] = [];
+  const finish = new Map<string, number>();
+  let total = 0;
+  const order = waves.flatMap((ids, wave) =>
+    ids.map((id) => {
+      const task = byId.get(id)!;
+      const after = [
+        ...new Set([
+          ...task.depends,
+          ...earlier
+            .filter((t) => writesConflict(t.writes, task.writes))
+            .map((t) => t.id),
+        ]),
+      ];
+      earlier.push(task);
+      const wait = task.action === "wait" ? (task.ms ?? 0) : 0;
+      total += wait;
+      finish.set(
+        id,
+        wait + Math.max(0, ...after.map((key) => finish.get(key)!)),
+      );
+      return { task, wave, after };
+    }),
+  );
+  // Both the longest serialized chain and total slot time bound elapsed timers.
+  const minimumWaitMs = Math.max(
+    Math.ceil(total / graph.parallel),
+    ...finish.values(),
+  );
+  return {
+    waves,
+    criticalPath,
+    order,
+    minimumWaitMs,
+    serialMinimumWaitMs: total,
+  };
+}
 type Machine = "task" | "mission" | "session";
 const edges: Readonly<
   Record<Machine, Readonly<Record<string, readonly string[]>>>
