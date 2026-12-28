@@ -257,8 +257,12 @@ export class Journal implements MissionJournal {
   // Consultation records share the writer lock but stay outside YAML projections.
   async decision(
     command: import("../collaboration/decision.js").DecisionCommand,
+    custody: string,
   ) {
     const { consult } = await import("./consultations.js");
+    const { journalCustody } = await import("./custody.js");
+    const revalidate = () =>
+      check(journalCustody(this.root) === custody, "Changed local journal");
     return this.transaction(() => {
       this.current();
       check(command.execute === !this.readOnly, "Wrong journal mode");
@@ -267,7 +271,10 @@ export class Journal implements MissionJournal {
         !command.execute || !writer || writer.expires <= Date.now(),
         "Writer active",
       );
-      return consult(this, this.#db, command);
+      revalidate();
+      const result = consult(this, this.#db, command, custody);
+      revalidate();
+      return result;
     });
   }
   // Observation only. Never expose the writer fence to projection clients.

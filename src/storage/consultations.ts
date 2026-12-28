@@ -52,6 +52,7 @@ export function consult(
   db: Journal,
   sql: DatabaseSync,
   command: DecisionCommand,
+  custody: string,
 ) {
   const { mission, execute } = command;
   enforce(db, "data.read", mission, { mission });
@@ -60,7 +61,8 @@ export function consult(
   const p = view.passport;
   if (!p) return blocked(view.reason ?? "MISSION_UNAVAILABLE");
   const scope = [
-    1,
+    2,
+    custody,
     db.root,
     db.events[0].spec.digest,
     db.records.get("manifest.yaml")?.spec.project,
