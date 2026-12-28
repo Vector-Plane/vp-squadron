@@ -19,12 +19,12 @@ jobs:
       # The approved static export is preserved in main's history.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: b7662993a014c02105a19695f592cdd2e09180c7
+          ref: aab56144d2076729f6b370d2890d5a06405091c0
           persist-credentials: false
       - name: Export only the reviewed tree
         shell: bash
         run: |
-          test "$(git rev-parse 'HEAD^{tree}')" = c05c43fa579f093a7fc2ea54b701996b08f26f51
+          test "$(git rev-parse 'HEAD^{tree}')" = 585f0e0c720fb9dfe767fdba343526efbd76e802
           mkdir "$RUNNER_TEMP/site"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/site"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
