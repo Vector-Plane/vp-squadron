@@ -1,4 +1,4 @@
-:HL["/vp-squadron/_next/static/css/0d73854d15dfea38.css","style"]
+:HL["/vp-squadron/_next/static/css/252ba5d115fc2307.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"P9AQqtgBgVpCP5JG7rFOQ","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"1Nkhn8fEwi1hsJpY_UxE_","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
