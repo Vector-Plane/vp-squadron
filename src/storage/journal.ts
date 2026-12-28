@@ -216,6 +216,7 @@ export class Journal implements MissionJournal {
     readonly root: string,
     create = false,
     readonly readOnly = false,
+    private readonly verifyOwner?: () => void,
   ) {
     check(!readOnly || !create, "Cannot create in read-only mode");
     this.book = safe(root, "runbook");
@@ -365,6 +366,7 @@ export class Journal implements MissionJournal {
     check(this.atHead(), "Stale sequence. Reopen and reconcile");
   }
   commit(changes: Change[], lease?: { owner: string; fence: number }) {
+    this.verifyOwner?.();
     check(changes.length, "Empty operation");
     const correlation = randomUUID();
     const fresh: Entry[] = [];
@@ -413,12 +415,14 @@ export class Journal implements MissionJournal {
           .run(sequence, JSON.stringify(event));
       }
       const result = advance(fresh, this.records, this.events);
+      this.verifyOwner?.();
       if (lease) this.heartbeat(lease);
       return result;
     });
     this.events.push(...fresh);
     this.seq = this.events.length;
     this.records = next;
+    this.verifyOwner?.();
     this.project(true, fresh);
   }
   index(events = this.events) {

@@ -98,17 +98,20 @@ export async function main() {
   let pin: ReturnType<typeof rawHash>;
   let c: ReturnType<typeof currentSettings>;
   const decision = command.startsWith("decision ");
+  const supervisor = command.startsWith("maestro ");
   try {
     pin = rawHash();
     c = currentSettings();
-    if (decision) check((pin === null) === (c === null), "Profile changed");
+    if (decision || supervisor)
+      check((pin === null) === (c === null), "Profile changed");
   } catch (error) {
     if (
       exchangeRead ||
       command === "runtime status" ||
       command === "observe status" ||
       command === "observe review" ||
-      decision
+      decision ||
+      supervisor
     )
       return unavailable(command);
     throw error;
@@ -130,12 +133,13 @@ export async function main() {
   if (
     selected ||
     decision ||
+    supervisor ||
     command === "control-center start" ||
     command.startsWith("live ")
   ) {
     bindProfile(() => {
       check(
-        decision && pin === null
+        (decision || supervisor) && pin === null
           ? !fs.existsSync(settingsPath())
           : pin === rawHash(),
         "Profile changed. Restart and reconcile.",
@@ -157,6 +161,14 @@ export async function main() {
     );
   }
 
+  if (supervisor) {
+    if (selected?.profile === "CI_CD") return unavailable(command);
+    return (await import("../maestro/supervisor.js")).supervise(
+      root,
+      invocation.positionals[1],
+      String(v.mission ?? ""),
+    );
+  }
   if (command.startsWith("decision ")) {
     const { decisionCommand } = await import("./decision.js");
     return decisionCommand(root, invocation);

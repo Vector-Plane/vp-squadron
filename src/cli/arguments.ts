@@ -154,6 +154,33 @@ export function parseInvocation(argv: string[]) {
   const duplicateOption =
     tokens.filter((t) => t.kind === "option").length !== Object.keys(v).length;
 
+  if (/^maestro\b/.test(raw)) {
+    const job = raw === "maestro submit" || raw === "maestro resume";
+    if (
+      !/^maestro (serve|status|submit|resume|pause|stop)$/.test(raw) ||
+      duplicateOption ||
+      positionals.length !== 2 ||
+      !v.offline ||
+      !!v.execute !== (raw !== "maestro status") ||
+      (job
+        ? !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(String(v.mission ?? ""))
+        : v.mission !== undefined) ||
+      Object.keys(v).some(
+        (k) =>
+          ![
+            "offline",
+            "execute",
+            "json",
+            "non-interactive",
+            "mission",
+          ].includes(k),
+      )
+    )
+      return rejectArguments(
+        "Use the documented local Maestro arguments once.",
+      );
+  }
+
   if (/^decision\b/.test(raw)) {
     try {
       if (duplicateOption || positionals.length !== 2) throw Error();
@@ -229,6 +256,7 @@ export function parseInvocation(argv: string[]) {
             "agents",
             "architecture",
             "kernel",
+            "maestro",
             "observe",
             "decision",
             "mcp",
