@@ -74,11 +74,35 @@ export function consult(
   custody: string,
 ) {
   const { mission, execute } = command;
-  enforce(db, "data.read", mission, { mission });
-  if (execute) enforce(db, "report.write", mission, { mission });
+  const authorize = (action: "data.read" | "report.write") =>
+    enforce(db, action, mission, { mission }).policyHash;
+  const initial = authorize("data.read");
+  const changed = "Consultation policy changed";
+  if (execute) check(authorize("report.write") === initial, changed);
+  const revalidate = () => {
+    check(authorize("data.read") === initial, changed);
+    if (execute) check(authorize("report.write") === initial, changed);
+    return initial;
+  };
+  const result = consultAuthorized(db, sql, command, custody, revalidate);
+  // Throw inside Journal.transaction so a failed final check rolls back
+  // pending changes as well as withholding the result.
+  revalidate();
+  return result;
+}
+
+function consultAuthorized(
+  db: Journal,
+  sql: DatabaseSync,
+  command: DecisionCommand,
+  custody: string,
+  revalidate: () => string,
+) {
+  const { mission, execute } = command;
   const view = missionPassport(db, mission);
   const p = view.passport;
   if (!p) return blocked(view.reason ?? "MISSION_UNAVAILABLE");
+  check(revalidate() === p.policyHash, "Mismatched passport policy");
   const scope = [
     2,
     custody,
@@ -128,6 +152,7 @@ export function consult(
     if (command.digest !== request.digest)
       return blocked("STALE_OR_MISMATCHED_DIGEST");
     if (!ready) {
+      revalidate();
       sql.exec(events);
       sql.exec(outbox);
     }
@@ -219,6 +244,7 @@ export function consult(
   const now = new Date().toISOString();
   if (command.kind === "request" && request) {
     if (item) return { ...receipt, ...item, replayed: true };
+    revalidate();
     sql
       .prepare(
         "INSERT INTO consultation_events VALUES (?,1,?,?,?,?,'request',?)",
@@ -252,6 +278,7 @@ export function consult(
     return item.action === command.action
       ? { ...receipt, ...item, replayed: true }
       : blocked("VERSION_CONFLICT");
+  revalidate();
   sql
     .prepare("INSERT INTO consultation_events VALUES (?,2,?,?,?,?,?,?)")
     .run(

@@ -1,5 +1,10 @@
 import { configuration } from "../config/setup.js";
-import { currentSettings, homes, rawHash } from "../config/local.js";
+import {
+  currentSettings,
+  homes,
+  rawHash,
+  settingsPath,
+} from "../config/local.js";
 import { diagnostics } from "../config/doctor.js";
 import { workspace } from "../workspace/index.js";
 import { distribution } from "../distribution/index.js";
@@ -92,16 +97,18 @@ export async function main() {
   if (command === "profiles list") return profiles;
   let pin: ReturnType<typeof rawHash>;
   let c: ReturnType<typeof currentSettings>;
+  const decision = command.startsWith("decision ");
   try {
     pin = rawHash();
     c = currentSettings();
+    if (decision) check((pin === null) === (c === null), "Profile changed");
   } catch (error) {
     if (
       exchangeRead ||
       command === "runtime status" ||
       command === "observe status" ||
       command === "observe review" ||
-      command.startsWith("decision ")
+      decision
     )
       return unavailable(command);
     throw error;
@@ -122,11 +129,17 @@ export async function main() {
   const selected = c ?? (v.profile ? defaults(String(v.profile)) : null);
   if (
     selected ||
+    decision ||
     command === "control-center start" ||
     command.startsWith("live ")
   ) {
     bindProfile(() => {
-      check(pin === rawHash(), "Profile changed. Restart and reconcile.");
+      check(
+        decision && pin === null
+          ? !fs.existsSync(settingsPath())
+          : pin === rawHash(),
+        "Profile changed. Restart and reconcile.",
+      );
       return selected ? limits(selected) : null;
     });
   }

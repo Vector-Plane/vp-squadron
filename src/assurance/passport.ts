@@ -16,9 +16,14 @@ const revision = (value: unknown) =>
 export function missionPassport(db: MissionJournal, mission: string) {
   const scope = { mission };
   const { policyHash } = enforce(db, "mission.inspect", mission, scope);
-  enforce(db, "conformance.read", "journal", scope);
-  enforce(db, "inventory", mission, scope);
-  enforce(db, "git.read", "repository", scope);
+  const requireAccess = (action: string, resource: string) =>
+    check(
+      enforce(db, action, resource, scope).policyHash === policyHash,
+      "Passport policy changed",
+    );
+  requireAccess("conformance.read", "journal");
+  requireAccess("inventory", mission);
+  requireAccess("git.read", "repository");
   const coordinator = new Maestro(db, mission);
   if (!db.records.has(coordinator.base + "mission.yaml"))
     return { status: "BLOCKED", reason: "MISSION_NOT_FOUND" };
