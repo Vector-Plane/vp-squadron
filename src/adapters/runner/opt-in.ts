@@ -1,0 +1,129 @@
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { Ajv } from "ajv";
+import { load, type Data } from "../../domain/record.js";
+import { digest, safe } from "../../policies/files.js";
+import { boundaries, type AgentProgram } from "./programs.js";
+
+const optInFile = ".squadron/policies/agent-runner.yaml";
+const scopePath = "^[A-Za-z0-9_][\\w.-]*(?:/[A-Za-z0-9_][\\w.-]*)*$";
+const model = {
+  type: "object",
+  additionalProperties: false,
+  required: ["model"],
+  properties: {
+    model: { type: "string", pattern: "^[A-Za-z0-9][\\w.-]{0,63}$" },
+    // Accepts a program that cannot stop itself at the call ceiling.
+    allowUncapped: { type: "boolean" },
+  },
+};
+const optInSchema = new Ajv({ strict: true }).compile({
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "version",
+    "enabled",
+    "data",
+    "totalUsd",
+    "perCallUsd",
+    "maxWallMs",
+    "maxOutputBytes",
+    "paths",
+    "require",
+    "agents",
+  ],
+  properties: {
+    version: { const: 1 },
+    enabled: { type: "boolean" },
+    // The provider receives the committed files. Only synthetic data for now.
+    data: { const: "SYNTHETIC" },
+    totalUsd: { type: "number", exclusiveMinimum: 0, maximum: 1000 },
+    perCallUsd: { type: "number", exclusiveMinimum: 0, maximum: 1000 },
+    maxWallMs: { type: "integer", minimum: 1000, maximum: 300000 },
+    maxOutputBytes: { type: "integer", minimum: 1024, maximum: 16777216 },
+    paths: {
+      type: "array",
+      minItems: 1,
+      maxItems: 32,
+      items: { type: "string", maxLength: 200, pattern: scopePath },
+    },
+    require: {
+      type: "array",
+      uniqueItems: true,
+      items: { type: "string", enum: [...boundaries] },
+    },
+    agents: {
+      type: "object",
+      additionalProperties: false,
+      properties: { claude: model, codex: model },
+    },
+  },
+});
+export interface OptIn {
+  totalMicroUsd: number;
+  perCallMicroUsd: number;
+  maxWallMs: number;
+  maxOutputBytes: number;
+  paths: string[];
+  require: (typeof boundaries)[number][];
+  agents: Partial<
+    Record<AgentProgram["id"], { model: string; allowUncapped?: boolean }>
+  >;
+  digest: string;
+}
+export const micro = (value: number) => Math.round(value * 1e6);
+
+// Returns the limits that the project states, or the reason to refuse them.
+export function optIn(root: string): OptIn | string {
+  const file = safe(root, optInFile);
+  if (!existsSync(file)) return "PROJECT_OPT_IN_MISSING";
+  const stat = lstatSync(file);
+  if (stat.uid !== process.getuid?.() || stat.mode & 0o022)
+    return "PROJECT_OPT_IN_UNTRUSTED";
+  // Early refusals only. The operator consent outside the project is what stops
+  // a cloned repository from authorizing spending.
+  if (
+    [".squadron", ".squadron/policies"].some((dir) =>
+      lstatSync(join(root, dir, ".git"), { throwIfNoEntry: false }),
+    )
+  )
+    return "PROJECT_STATE_FROM_REPOSITORY";
+  const listed = spawnSync(
+    "/usr/bin/git",
+    ["ls-files", "--stage", "-z", "--", ".squadron"],
+    {
+      cwd: root,
+      timeout: 4000,
+      env: { PATH: "/usr/bin:/bin", GIT_OPTIONAL_LOCKS: "0" },
+    },
+  );
+  if (
+    listed.status !== 0 ||
+    listed.stdout
+      .toString("utf8")
+      .split("\0")
+      .some(
+        (row) => row.startsWith("160000 ") || row.endsWith("\t" + optInFile),
+      )
+  )
+    return "PROJECT_OPT_IN_TRACKED_OR_NO_REPOSITORY";
+  const value = load(file);
+  if (!optInSchema(value)) return "PROJECT_OPT_IN_INVALID";
+  const v = value as Data;
+  if (!v.enabled) return "PROJECT_OPT_IN_DISABLED";
+  return {
+    ...(v as Pick<
+      OptIn,
+      "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
+    >),
+    totalMicroUsd: micro(v.totalUsd),
+    perCallMicroUsd: micro(v.perCallUsd),
+    digest: digest(readFileSync(file)),
+  };
+}
+
+export const inScope = (path: string, limits: OptIn) =>
+  new RegExp(scopePath).test(path) &&
+  !/^(?:runbook|node_modules)(?:\/|$)/.test(path) &&
+  limits.paths.some((c) => path === c || path.startsWith(c + "/"));

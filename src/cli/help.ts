@@ -37,6 +37,17 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents recommend --role ROLE [--provider codex|claude-code|gemini|grok] [--critical] [--exclude IDS]
     [--task routine|coding|visual|complex] [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]
     Offline planning only. A model recommendation grants no execution authority.
+  agents run --agent claude|codex --file PROMPT.md [--path DIR,DIR] [--budget USD] [--id NAME] [--execute]
+    Experimental, Linux with bubblewrap. Needs .squadron/policies/agent-runner.yaml
+    and agents allow.
+    Works in a detached worktree and returns a diff for review. Nothing is applied.
+  agents allow [--digest SHA256 --execute]
+    Record operator consent for the reviewed opt-in, outside the project.
+  agents settle --id NAME --budget USD [--confirm NAME] [--execute]
+    Declare or correct the cost of an interrupted or unmeasured run. Never
+    repeats the call. --confirm is needed above the reserved amount.
+  agents clean --id NAME [--execute]
+    Remove the worktree that an interrupted run left behind.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
@@ -97,7 +108,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   observe timeline|trace   budget status|forecast    conformance catalog|run|report
   Use --execute only for reviewed operations. It cannot grant restricted authority.
 --target defaults to . after adoption. Input files relative to target. Handoff import reads from workspace.
-Run traffic using node dist/cli.js run in the reviewed sibling. No provider, commit or deployment calls.`;
+Run traffic using node dist/cli.js run in the reviewed sibling. Only agents run --execute can call a provider. No commit or deployment.`;
 
 export function help(columns: number) {
   return wrapAscii(usage, columns);

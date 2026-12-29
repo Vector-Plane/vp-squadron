@@ -146,10 +146,13 @@ export function parseInvocation(argv: string[]) {
   }
   const { values: v, positionals, tokens } = parsed;
   const asking = positionals[0] === "ask";
+  const agentRun = /^agents (run|allow|settle|clean)$/.test(
+    positionals.join(" "),
+  );
   if (
     !asking &&
-    ["preview", "optimize", "consensus", "agent"].some((key) =>
-      Object.hasOwn(v, key),
+    ["preview", "optimize", "consensus", "agent"].some(
+      (key) => Object.hasOwn(v, key) && !(agentRun && key === "agent"),
     )
   )
     return rejectArguments("ASK flags require the ask command.");
@@ -166,6 +169,32 @@ export function parseInvocation(argv: string[]) {
 
   if (raw === "route explain" && duplicateOption)
     return rejectArguments("Specify each routing option once.");
+
+  if (agentRun) {
+    const allowed = ["target", "json", "non-interactive", "execute"];
+    const extra: Record<string, string[]> = {
+      run: ["agent", "file", "path", "budget", "id", "offline", "dry-run"],
+      allow: ["digest"],
+      settle: ["id", "budget", "confirm"],
+      clean: ["id"],
+    };
+    const required: Record<string, string[]> = {
+      run: ["agent", "file"],
+      allow: v.execute ? ["digest"] : [],
+      settle: ["id", "budget"],
+      clean: ["id"],
+    };
+    const action = positionals[1];
+    allowed.push(...extra[action]);
+    if (
+      duplicateOption ||
+      positionals.length !== 2 ||
+      required[action].some((k) => v[k] === undefined) ||
+      Object.keys(v).some((k) => !allowed.includes(k)) ||
+      Object.values(v).some((x) => typeof x === "string" && !x.trim())
+    )
+      return rejectArguments("Use the documented agent run arguments once.");
+  }
 
   if (/^maestro\b/.test(raw)) {
     const job = raw === "maestro submit" || raw === "maestro resume";
@@ -318,6 +347,7 @@ export function parseInvocation(argv: string[]) {
     (/^observe\b/.test(raw) && !/^observe (timeline|trace)$/.test(raw)) ||
     (/^runtime\b/.test(raw) && !/^runtime (list|health)$/.test(raw)) ||
     (raw !== "agents list" &&
+      !agentRun &&
       /^(ask|agents|architecture|kernel|mcp)\b/.test(raw)) ||
     (/^session\b/.test(raw) &&
       !/^session (export-handoff|resume|cancel)$/.test(raw))

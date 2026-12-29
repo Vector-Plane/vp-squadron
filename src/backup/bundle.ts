@@ -25,6 +25,9 @@ export const paths = {
   data: "policies/data.yaml",
 };
 
+// Machine-bound authorization. Snapshots leave it out, so no restore brings it.
+const localOnly = "policies/agent-runner.yaml";
+
 function readPolicy(
   db: Pick<Journal, "root">,
   key: keyof typeof paths,
@@ -61,7 +64,8 @@ export function policies(db: Journal) {
     if (existsSync(dir))
       for (const filename of readdirSync(dir)) {
         check(
-          Object.values(paths).includes(name + "/" + filename),
+          name + "/" + filename === localOnly ||
+            Object.values(paths).includes(name + "/" + filename),
           "Unknown project policy. Review snapshot compatibility.",
         );
       }

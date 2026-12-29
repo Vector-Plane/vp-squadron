@@ -41,3 +41,67 @@ Incremental discovery re-hashes inputs, reuses unchanged analysis for the same e
 The native capability harness creates a temporary private synthetic TypeScript workspace, measures first-pass inventory latency, and reopens the recognition input with cached analysis. A separate deterministic symbol-set comparison evaluates the analyzer against a fixed reference. Quality is set overlap divided by union. Reliability indicates a complete first extraction in this one trial. Recovery measures successful incremental reuse. Domain fit indicates the exact TypeScript inventory task match. Compatibility requires the AST to be available. Cost counts external model fees only. This limited sample cannot qualify a model or critical reviewer.
 
 Routing filters grade, role, domain, exclusions, permissions, availability, residency, tools, fees, capability and freshness. Critical tasks raise the minimum to G3. The policy under `config/routing/default.yaml` holds class weights, freshness, sample target and effort-specific latency scales in milliseconds. The weighted mean uses inverse normalized latency and remaining budget fraction. Confidence multiplies the square root of the capped sample ratio by remaining freshness fraction. Higher score wins, then stronger confidence and stable ID. Re-run with `--exclude` and comma-separated failed executor IDs after a failure. No external switch occurs. Live model calibration, authenticated provider execution and automatic cross-provider recovery require additional reviewed adapters.
+
+## Experimental agent runs
+
+`squadron agents run` starts one installed agent program, Claude Code or Codex, on a synthetic project and returns a diff for review. It is separate from the Maestro, which still runs only local tasks. It needs Linux, `/usr/bin/bwrap` and Git, and refuses to run without them.
+
+```sh
+squadron agents allow
+squadron agents allow --digest SHA256 --execute
+squadron agents run --agent claude --file task.md --path src --budget 0.25 --id first
+squadron agents run --agent claude --file task.md --path src --budget 0.25 --id first --execute
+squadron agents settle --id first --budget 0.02 --execute
+squadron agents clean --id first --execute
+```
+
+`agents allow` shows the project opt-in, then records consent for its digest. `agents run` without `--execute` is a preview and starts nothing. With `--execute` it sends the prompt and any committed file the agent reads to the provider, and uses the account that is signed in on this machine. `agents settle` declares a cost that the program did not report. `agents clean` removes a worktree that a run left behind.
+
+### Project opt-in
+
+The base policy denies `network.send`. The operator lifts that default for one project in two steps. `.squadron/policies/agent-runner.yaml` states the limits. `agents allow` then records consent in the private Squadron configuration directory, outside the project. An explicit denial in the governance policy still wins.
+
+The consent binds the project path, its journal and the exact opt-in. A cloned repository can carry an opt-in but not the consent. Editing the file, or removing it, ends the consent. Backups leave the opt-in out, and a restore never brings it back. An opt-in that Git tracks, or a `.squadron` directory that is itself a repository, is refused as well.
+
+```yaml
+version: 1
+enabled: true
+data: SYNTHETIC
+totalUsd: 5
+perCallUsd: 0.25
+maxWallMs: 180000
+maxOutputBytes: 1048576
+paths: [src]
+require: [hostFiles, processes, environment, allowedPaths]
+agents:
+  claude: { model: claude-haiku-5-5 }
+```
+
+`data` accepts only `SYNTHETIC`. Squadron cannot check that statement. `require` lists boundaries that must hold outside the agent program. A run is refused when its adapter cannot provide one.
+
+### What is contained
+
+| Boundary                                                                 | Claude Code                                     | Codex                                                                 |
+| ------------------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------- |
+| `hostFiles`: only system files, the program and the worktree are visible | Enforced                                        | Enforced                                                              |
+| `processes`: every process ends with the run, detached ones included     | Enforced                                        | Enforced                                                              |
+| `environment`: a fixed list of variables and an empty home               | Enforced                                        | Enforced                                                              |
+| `allowedPaths`: changes are compared with the allowed paths              | Checked after exit                              | Checked after exit                                                    |
+| `network`                                                                | Program policy: file tools only                 | Program policy: its own sandbox closes the network for shell commands |
+| `credential`: the login copy inside the sandbox                          | Program policy: file tools stay in the worktree | None: shell commands can read it                                      |
+| `spend`: stop at the call ceiling                                        | Program policy: `--max-budget-usd`              | None: no such option                                                  |
+| `resources`: CPU, memory and disk                                        | None                                            | None                                                                  |
+
+The sandbox shares the host network, because the program has to reach its provider. Local services on this machine are reachable from it. A policy that requires `network` therefore blocks both adapters.
+
+The program receives a copy of the login without the refresh credential. Squadron refuses to start when the login could expire during the run. Open the program once to renew it. A result that contains the login value is rejected and its diff is not stored. The scan covers the output, file contents, file names and link targets. It finds exact copies only: an encoded or split value passes. `credentialScan: INCOMPLETE` means that at least one item was not read, such as a hard link or a nested repository, so do not assume that the worktree was clean. A Codex login that uses an API key, or holds one next to an account login, is refused.
+
+### Cost and uncertain results
+
+The call ceiling is reserved in the journal before the program starts. The reported cost replaces it afterwards. For a subscription login, treat the figure as the program's own estimate. Without a reported cost, or with a reported zero although tokens were used, the value stays `UNKNOWN` and every later run in the project is refused until `agents settle` records a declared cost. A declared cost can be corrected later. A value above the reservation needs `--confirm` with the run ID. The program checks the call ceiling itself and can exceed it. Squadron then counts the full cost and rejects the result. Ceilings are per project, not per account. Codex reports tokens but no price, so it needs `allowUncapped: true` and a declared cost after each run.
+
+If a command answers `RUNBOOK_NEEDS_RECONCILE`, Squadron stopped inside a journal change. Run `squadron runbook reconcile`, then repeat the command. That writes the missing YAML and starts no agent. If it reports a conflicting projection, a runbook file was changed. Review that file before you continue.
+
+Squadron also keeps the last journal position and the last known cost of each run in the private configuration directory. Each reservation, result and settlement updates them. A journal that no longer contains that position, for example after an older copy, `runbook restore` or `handoff import`, gives `JOURNAL_HISTORY_CHANGED`. The same happens when Squadron stops just before it writes a run change. Review the known spending with `agents allow` and record consent again. That keeps the known cost, including runs that the journal lost (`notInJournalMicroUsd`). Copies of one journal at other paths count the same known runs. A damaged file there stops agent runs in every project until you review it. Deleting this private directory, or moving to another machine, leaves only the costs in the journal. Read the [known gaps](../security/README.md#agent-run-spending-record) before you rely on this total.
+
+A deadline, a crash, excessive output or an interrupted Squadron gives `INCONCLUSIVE`. No run is repeated automatically, and a run ID is used once per project. An interrupted Squadron can leave the worktree on disk until `agents clean`. The journal keeps digests, counts and metadata. It never keeps the prompt or the output. The diff is written under `agent-runs/` in the private Squadron data directory. `REVIEW_REQUIRED` means that a change is ready for review. Nothing is applied, committed or merged.

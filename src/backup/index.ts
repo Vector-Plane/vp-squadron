@@ -47,6 +47,7 @@ const excludes = [
   "executables",
   "user setup",
   "leases",
+  "agent run authorization",
 ];
 const transferBytes = 16000000;
 type Bundle = ReturnType<typeof bundle>;

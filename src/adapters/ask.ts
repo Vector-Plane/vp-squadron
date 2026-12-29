@@ -58,7 +58,7 @@ export function agentCapabilities(db: Journal) {
 }
 
 const maxBytes = 8192;
-const sensitive =
+export const sensitive =
   /private[ _-]?key|bearer\s+\S|(?:authorization|cookie|token|password|passwd|secret|credential|api[ _-]?key|access[ _-]?key)["']?\s*[:=]|:\/\/[^\s/]+@|(?:gh[pousr]_|github_pat_|AKIA|ASIA|sk-|AIza|xox[baprs]-)[\w-]{8,}|[\w+/=-]{42,}/i;
 
 function blocked(reason: string) {

@@ -192,6 +192,20 @@ export async function main() {
     return decisionCommand(root, invocation);
   }
   if (readerCommand || exchangeRead) return readCommand(root, invocation);
+  const agentAction = /^agents (run|allow|settle|clean)$/.exec(command)?.[1];
+  if (agentAction) {
+    const runner = await import("../adapters/runner/index.js");
+    const actions: Record<
+      string,
+      (...args: Parameters<typeof runner.runAgent>) => Promise<unknown>
+    > = {
+      run: runner.runAgent,
+      allow: runner.allowProject,
+      settle: runner.settleRun,
+      clean: runner.cleanRun,
+    };
+    return actions[agentAction](root, o, homes());
+  }
   const args = { ...o, retentionDays: selected?.retentionDays ?? 30 };
   if (
     /^workspace (add|list|reconcile|select|remove|inspect|link|impact|graph|export|import|plan|run|resume)$/.test(

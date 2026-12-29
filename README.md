@@ -93,6 +93,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Host diagnostics | ✅ Specialist model recommendations | 🟡 ASK preview |
 | 🟡 Agent capabilities | 🟡 Model routing | 🟡 Prompt optimization preview |
 | ⬜ Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
+| 🟡 Contained agent runs | 🟡 Agent spending consent | |
 
 ### Knowledge & Continuous Learning
 
@@ -175,7 +176,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | 🟡 Policy explanations | 🟡 Tool authorization | 🟡 Session revocation |
 | 🟡 Approval tracking | 🟡 Capability restrictions | ⬜ Device passkeys |
-| ⬜ Grant epochs | ⬜ Native process sandboxing | ⬜ Architecture Guardian |
+| ⬜ Grant epochs | 🟡 Native process sandboxing | ⬜ Architecture Guardian |
 
 </details>
 
@@ -196,7 +197,7 @@ You can use any of these tools independently. No native integration is required.
 | Git | Isolation | Automation |
 | --- | --- | --- |
 | ✅ Git worktree preflight | ⬜ Worktree leases | ⬜ Pull request automation |
-| 🟡 Commit message validation | ⬜ Isolated agent checkouts | ⬜ CI feedback |
+| 🟡 Commit message validation | ✅ Isolated agent checkouts | ⬜ CI feedback |
 | 🟡 Staged change review | ⬜ Merge coordination | ⬜ Automated code review |
 
 ### Plugin Engine & SDK
@@ -234,8 +235,8 @@ You can use any of these tools independently. No native integration is required.
 | Resources | Usage | Budgets |
 | --- | --- | --- |
 | ✅ Runtime resource sampling | ⬜ Provider usage ledger | 🟡 Mission budget estimates |
-| 🟡 Concurrency limits | ⬜ Token attribution | ⬜ Cost reservations |
-| 🟡 Resource conflicts | ⬜ Quota tracking | ⬜ Usage settlement |
+| 🟡 Concurrency limits | ⬜ Token attribution | 🟡 Cost reservations |
+| 🟡 Resource conflicts | ⬜ Quota tracking | 🟡 Usage settlement |
 
 ### Backup & Disaster Recovery
 

@@ -1,0 +1,248 @@
+import { lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { privateDirectory } from "../../config/local.js";
+import type { Data } from "../../domain/record.js";
+import { check, digest } from "../../policies/files.js";
+import type { AgentProgram, Report } from "./programs.js";
+import { contained, type Launch, type Outcome } from "./sandbox.js";
+import { Worktree, type Review } from "./workspace.js";
+
+function readLogin(program: AgentProgram, validUntil: number) {
+  const { variable, directory, file } = program.login;
+  const custom = process.env[variable];
+  const path = join(
+    custom && isAbsolute(custom) ? custom : join(homedir(), directory),
+    file,
+  );
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  check(
+    stat?.isFile() &&
+      stat.uid === process.getuid?.() &&
+      !(stat.mode & 0o077) &&
+      stat.size <= 65536,
+    "Unsupported login",
+  );
+  const login = program.prepareLogin(readFileSync(path, "utf8"), validUntil);
+  return (
+    login && {
+      destination: "/home/agent/" + directory + "/" + file,
+      ...login,
+    }
+  );
+}
+
+// Offline and without the login: the installed version must offer every option.
+async function inspectProgram(program: AgentProgram, launch: Launch) {
+  const common = {
+    launch,
+    environment: program.environment,
+    nestedSandbox: program.nestedSandbox,
+    network: false,
+    wallMs: 20000,
+    maxOutputBytes: 262144,
+  };
+  const help = await contained({ ...common, args: program.helpArgs });
+  const version = await contained({ ...common, args: ["--version"] });
+  if (help.exit !== 0 || version.exit !== 0) return null;
+  const offered = new Set(help.stdout.match(/--[a-z][a-z-]*/g));
+  return {
+    missing: program.requiredFlags.filter((flag) => !offered.has(flag)),
+    version: /\d+\.\d+\.\d+/.exec(version.stdout)?.[0] ?? "UNKNOWN",
+  };
+}
+
+type Login = NonNullable<ReturnType<typeof readLogin>>;
+
+// Everything that can refuse the program itself, before any cost is reserved.
+export async function prepare(
+  program: AgentProgram,
+  launch: Launch,
+  wallMs: number,
+): Promise<
+  | { refusal: string; details?: Data }
+  | { refusal: null; version: string; login: Login }
+> {
+  const inspected = await inspectProgram(program, launch);
+  if (!inspected) return { refusal: "PROGRAM_INSPECTION_FAILED" };
+  const { missing, version } = inspected;
+  if (missing.length)
+    return { refusal: "PROGRAM_OPTIONS_MISSING", details: { missing } };
+  try {
+    // The margin keeps the program from renewing a login it cannot save.
+    const login = readLogin(program, Date.now() + wallMs + 600000);
+    return login
+      ? { refusal: null, version, login }
+      : { refusal: "LOGIN_USES_API_KEY" };
+  } catch {
+    return { refusal: "LOGIN_MISSING_OR_EXPIRING" };
+  }
+}
+
+function conclude(
+  outcome: Outcome,
+  report: Report | null,
+  review: Review | null,
+  ceiling: number,
+  leaked: boolean,
+): [status: string, reason: string] {
+  if (outcome.ended === "NOT_STARTED") return ["FAILED", "NOT_STARTED"];
+  if (outcome.tree !== "TERMINATED")
+    return ["INCONCLUSIVE", "PROCESS_TREE_UNKNOWN"];
+  if (review?.violations.includes("CREDENTIAL_IN_FILES"))
+    return ["REJECTED", "CREDENTIAL_IN_FILES"];
+  if (leaked) return ["REJECTED", "CREDENTIAL_IN_OUTPUT"];
+  if (outcome.ended !== "EXITED") return ["INCONCLUSIVE", outcome.ended];
+  if (!report) return ["INCONCLUSIVE", "NO_FINAL_REPORT"];
+  if (!review) return ["INCONCLUSIVE", "WORKTREE_UNREADABLE"];
+  if (review.violations.length) return ["REJECTED", review.violations[0]];
+  if (report.costMicroUsd !== null && report.costMicroUsd > ceiling)
+    return ["REJECTED", "COST_ABOVE_CEILING"];
+  if (!report.succeeded) return ["FAILED", "PROGRAM_REPORTED_FAILURE"];
+  if (outcome.exit !== 0) return ["INCONCLUSIVE", "UNEXPECTED_EXIT"];
+  if (report.costMicroUsd === null) return ["INCONCLUSIVE", "COST_UNKNOWN"];
+  return ["REVIEW_REQUIRED", "UNREVIEWED_CHANGE"];
+}
+
+// Turns the observations into the record. A leaked login withholds the names,
+// the models and the diff.
+function evaluate(
+  outcome: Outcome,
+  report: Report | null,
+  review: Review | null,
+  ceiling: number,
+  leaked: boolean,
+) {
+  const [status, reason] = conclude(outcome, report, review, ceiling, leaked);
+  const files = leaked ? null : (review?.files ?? null);
+  const diff = !leaked && review?.diff?.length ? review.diff : null;
+  const notStarted = outcome.ended === "NOT_STARTED";
+  const cost = notStarted ? 0 : (report?.costMicroUsd ?? null);
+  return {
+    files,
+    diff,
+    status,
+    reason,
+    costBasis: notStarted
+      ? "NOT_STARTED"
+      : cost === null
+        ? "UNKNOWN"
+        : "MEASURED",
+    costMicroUsd: cost,
+    inputTokens: report?.inputTokens ?? null,
+    outputTokens: report?.outputTokens ?? null,
+    modelsReported: leaked ? [] : (report?.models ?? []),
+    violations: review?.violations ?? [],
+    // INCOMPLETE: something in the worktree was not read.
+    credentialScan: review?.scanned ? "COMPLETE" : "INCOMPLETE",
+    filesChanged: files?.length ?? null,
+    filesDigest: files && digest(JSON.stringify(files)),
+    diffDigest: diff && digest(diff),
+    diffBytes: diff?.length ?? null,
+    ended: outcome.ended,
+    exit: outcome.exit,
+    signal: outcome.signal,
+    processTree: outcome.tree,
+    stdoutBytes: outcome.stdoutBytes,
+    stdoutDigest: digest(outcome.stdout),
+    stderrBytes: outcome.stderrBytes,
+    elapsedMs: outcome.elapsedMs,
+  };
+}
+
+interface Call {
+  run: string;
+  model: string;
+  ceiling: number;
+  wallMs: number;
+  maxOutputBytes: number;
+  paths: string[];
+  prompt: string;
+  root: string;
+  directory: string;
+  base: string;
+}
+// What the journal stores, and what only the caller sees.
+interface Execution {
+  result: Data & { status: string };
+  shown: Data;
+}
+
+// Runs the program once in its own worktree. It does not touch the journal.
+export async function execute(
+  program: AgentProgram,
+  launch: Launch,
+  login: Login,
+  call: Call,
+): Promise<Execution> {
+  const { root, directory } = call;
+  let tree: Worktree;
+  try {
+    privateDirectory(directory, true);
+    tree = Worktree.create(root, directory, call.base);
+  } catch {
+    return {
+      result: {
+        status: "FAILED",
+        reason: "WORKTREE_NOT_CREATED",
+        costBasis: "NOT_STARTED",
+        costMicroUsd: 0,
+        worktreeRemoved: !Worktree.leftover(directory),
+      },
+      shown: {},
+    };
+  }
+  const outcome = await contained({
+    launch,
+    args: program.command(call.model, call.ceiling),
+    environment: program.environment,
+    nestedSandbox: program.nestedSandbox,
+    network: true,
+    wallMs: call.wallMs,
+    maxOutputBytes: call.maxOutputBytes,
+    input: call.prompt,
+    workspace: tree,
+    login,
+  });
+  let report: Report | null = null;
+  if (outcome.ended === "EXITED")
+    try {
+      report = program.report(outcome.stdout);
+    } catch {
+      // Malformed output leaves the result and its cost unknown.
+    }
+  // The decoded names can hold a value that is escaped in the raw output.
+  const said = [outcome.stdout, ...(report?.models ?? [])];
+  const leaked = login.secrets.some((s) => said.some((t) => t.includes(s)));
+  const finished = outcome.tree === "TERMINATED";
+  let review: Review | null = null;
+  if (finished)
+    try {
+      review = tree.review(call.paths, login.secrets);
+    } catch {
+      // Reported as an unreadable worktree and an incomplete scan.
+    }
+  const { files, diff, ...result } = evaluate(
+    outcome,
+    report,
+    review,
+    call.ceiling,
+    leaked,
+  );
+  const artifact = join(directory, "changes.diff");
+  if (diff) writeFileSync(artifact, diff, { flag: "wx", mode: 0o600 });
+  const cleaned = finished && Worktree.discard(root, directory);
+  return {
+    result: { ...result, worktreeRemoved: cleaned },
+    shown: {
+      // File names come from the agent. Treat them as untrusted data.
+      files: files?.slice(0, 200) ?? null,
+      diff: diff && artifact,
+      nextCall:
+        result.costMicroUsd === null
+          ? "BLOCKED_UNTIL_SETTLED"
+          : "SUBJECT_TO_CEILING",
+      ...(cleaned ? {} : { next: "agents clean --id " + call.run }),
+    },
+  };
+}
