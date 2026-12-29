@@ -53,7 +53,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ One-time UTC scheduling | ✅ Supervisor drain | ✅ Missed-start diagnostics |
 | 🟡 Task scheduling | 🟡 Foreground supervisor | ✅ Local writer retries |
-| ⬜ Recurring schedules | ⬜ Independent watchdog | ⬜ Stall detection |
+| ⬜ Recurring schedules | 🟡 Independent watchdog | ✅ Stall detection |
 
 ### Mission Continuity Fabric
 

@@ -25,6 +25,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   discover [--incremental]             knowledge query [--scope project]
   kernel status [--offline]             journal head and projection consistency
   recovery inspect --offline --json     read-only local journal diagnosis
+  recovery watch --offline --json [--for SECONDS]
+    Read-only stall check. Follows for 1 to 3600 seconds, one line per change.
   runtime status [--offline]            local resource sample and parallel limit
   architecture fitness [--target DIR]   agents capabilities
   ask --preview [--optimize] [--consensus] [--agent NAME] [--budget BYTES] "QUESTION"

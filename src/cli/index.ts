@@ -6,6 +6,10 @@ async function main() {
     const { inspect } = await import("../recovery/inspect.js");
     return inspect(args.slice(2));
   }
+  if (args[0] === "recovery" && args[1] === "watch") {
+    const { watch } = await import("../recovery/watch.js");
+    return watch(args.slice(2));
+  }
   const flags = args.slice(
     0,
     args.includes("--") ? args.indexOf("--") : args.length,

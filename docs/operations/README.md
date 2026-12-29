@@ -30,6 +30,41 @@ Stop additional writers and capture a restricted copy of the runbook, source rev
 4. Run mission resume only for unfinished repeatable actions. Known completed tasks retain their attempt IDs. Resolve drift by reviewing changes, refreshing discovery and planning a new mission identifier. An exhausted loop remains escalated. Stop if the effect of any external operation is unknown.
 5. Recheck quality and record the result. Rebuild public artifacts only from approved summaries.
 
+## Watch for stalled work
+
+Run the observer from the adopted project root, as the same user and with the same `HOME` and `XDG_STATE_HOME` as the supervisor. The first command takes one sample. The second follows for ten minutes. The third works when the normal CLI cannot load.
+
+```sh
+squadron recovery watch --offline --json
+squadron recovery watch --offline --json --for 600
+node /path/to/vp-squadron/dist/recovery/watch.js --offline --json
+```
+
+The observer is a separate process that uses only Node built-ins. It reads the journal and the private queue, and sends the supervisor the same request as `maestro doctor`. It does not write to the project, signal a process, renew or clear a lease, or start work. Output can name a mission, so keep it with the project owner.
+
+| State | Meaning | Operator action |
+| --- | --- | --- |
+| `IDLE` | The journal and queue were read and hold no pending work. | None. |
+| `PAUSED` | An operator paused the mission. | Resume it only when you decide to. |
+| `SCHEDULED` | Queued work is waiting to start. | Keep the supervisor running. |
+| `WAITING_WRITER` | Work is waiting for another writer, or a restarted supervisor is waiting for an interrupted lease to expire. | Wait. Do not clear the lease. |
+| `PROGRESSING` | The mission has a current lease and is within its deadline. | None. |
+| `STALLED` | A running mission lost its lease, or its deadline passed without a result. | Confirm that its process ended. Review mission status before you resume. |
+| `REVIEW_REQUIRED` | A mission stopped as blocked, the supervisor holds its queue, or a start window was missed. | Review the blocked mission, the journal or the missed occurrence. |
+| `SUPERVISOR_UNRESPONSIVE` | The supervisor did not answer within five seconds. | Check whether its process is suspended or overloaded. Do not start a second one. |
+| `SUPERVISOR_ABSENT` | Work is queued and no supervisor is running. A drain also leaves this state. | Start `maestro serve` only if you want the queue to run. |
+| `UNKNOWN` | A required source is missing, locked, damaged, rewritten or refused the request. | Follow `reason` and `guidance`. This is never a healthy result. |
+
+Each observation includes `reason`, `nextAction`, `guidance`, `observedAt` and `observationAgeMs`. It also includes `attention`, a list of every mission that is stalled, blocked or unreadable. It is `null` when the journal could not be read. Work that is waiting or progressing keeps its own state while other missions need review, and `attention` still names them. Exit 0 requires one of the first five states and an empty `attention` list. Everything else exits 2. A blocked mission stays in the list, so a project that keeps one always exits 2.
+
+With `--for`, from 1 to 3600 seconds, the observer samples about every five seconds. It prints one JSON line when the state, reason or mission changes, when another mission needs review, and a final `END` line. An unchanged condition is not repeated, including an old blocked mission. Ctrl+C ends the watch and leaves the project and supervisor as they are. The observer does not restart itself or run in the background.
+
+A follow run compares recorded history with everything it has already read at each sample where the journal changed. A change undone between two samples is not visible. `JOURNAL_REWRITTEN` means that history changed or moved back. `JOURNAL_REPLACED` means that another file took its place. Either result stays until the watch ends, even if the original content returns. A single sample has no earlier observation to compare with and checks only the event chain. Comparison cost grows with the journal. On the measured host, a 60 MB journal took about two to three seconds of processing per changed sample.
+
+If the supervisor refuses a request, the observer still reports a mission outside the queue that holds a current lease. For a queued mission it reports `UNKNOWN`, because a lease can outlive the process that held it.
+
+`PROGRESSING` shows a current lease and an unexpired deadline. It does not prove that the result will be correct. A mission that stops can take up to 30 seconds to appear as `STALLED`, because its lease must expire first. The observer reads a journal of up to 64 MiB on a local Linux filesystem.
+
 ## Check a mission before resuming
 
 From the authorized project directory, replace `demo` with the mission ID.

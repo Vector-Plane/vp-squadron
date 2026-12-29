@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-const store = ".squadron/state.sqlite";
+export const store = ".squadron/state.sqlite";
 const index = "runbook/index.yaml";
 const limit = 64 * 1024 * 1024;
 
@@ -33,7 +33,11 @@ function report(reason: string, nextAction: string, checked = false) {
 
 // Local owner custody only. Do not follow links or inspect a live WAL.
 // This assumes an owner-controlled directory with no hostile concurrent writer.
-function identity(path: string, directory: boolean, privateMode: boolean) {
+export function identity(
+  path: string,
+  directory: boolean,
+  privateMode: boolean,
+) {
   const st = lstatSync(path, { bigint: true });
   if (
     st.uid !== BigInt(process.getuid!()) ||
@@ -49,7 +53,7 @@ function identity(path: string, directory: boolean, privateMode: boolean) {
   return [st.dev, st.ino, st.size, st.ctimeNs].join("/");
 }
 
-function header(path: string) {
+export function header(path: string) {
   const fd = openSync(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -70,9 +74,7 @@ function sidecars() {
   );
 }
 
-// Structural v3 inspection only. The Kernel retains full semantic replay,
-// policy evaluation and checkpoint validation. Never return event contents.
-function journalHead(db: DatabaseSync, deadline: number) {
+export function checkStore(db: DatabaseSync) {
   const schemas = db
     .prepare(
       "SELECT sql FROM sqlite_schema WHERE type='table' AND name IN ('events','writer') ORDER BY name",
@@ -87,6 +89,32 @@ function journalHead(db: DatabaseSync, deadline: number) {
     db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok"
   )
     throw Error();
+}
+
+// Follow one link of the event chain. Throws on any mismatch.
+export function verifyEvent(body: string, count: number, head: string) {
+  const event = JSON.parse(body);
+  const { sequence, path, record, digest, ...rest } = event.spec;
+  if (
+    event.apiVersion !== "squadron/v3" ||
+    event.kind !== "Event" ||
+    sequence !== count ||
+    rest.previous !== head ||
+    record.apiVersion !== "squadron/v3" ||
+    typeof path !== "string" ||
+    digest !==
+      createHash("sha256")
+        .update(JSON.stringify({ sequence, path, record, ...rest }))
+        .digest("hex")
+  )
+    throw Error();
+  return event;
+}
+
+// Structural v3 inspection only. The Kernel retains full semantic replay,
+// policy evaluation and checkpoint validation. Never return event contents.
+function journalHead(db: DatabaseSync, deadline: number) {
+  checkStore(db);
   const writers = db
     .prepare(
       "SELECT id, expires, fence, typeof(owner)='text' AND length(trim(owner))>0 AS identified FROM writer LIMIT 2",
@@ -122,21 +150,7 @@ function journalHead(db: DatabaseSync, deadline: number) {
       (total += Buffer.byteLength(row.body)) > limit
     )
       throw Error();
-    const event = JSON.parse(row.body);
-    const { sequence, path, record, digest, ...rest } = event.spec;
-    if (
-      event.apiVersion !== "squadron/v3" ||
-      event.kind !== "Event" ||
-      sequence !== count ||
-      rest.previous !== head ||
-      record.apiVersion !== "squadron/v3" ||
-      typeof path !== "string" ||
-      digest !==
-        createHash("sha256")
-          .update(JSON.stringify({ sequence, path, record, ...rest }))
-          .digest("hex")
-    )
-      throw Error();
+    const { record, digest } = verifyEvent(row.body, count, head).spec;
     if (record.kind === "Checkpoint") {
       const cp = record.spec;
       if (
