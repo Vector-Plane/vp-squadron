@@ -516,7 +516,9 @@ function indexState(root: string) {
     staged.length > 100 ||
     staged.some(
       (p) =>
-        unsafePath.test(p) || !/^[a-zA-Z0-9_/-][a-zA-Z0-9_./-]{0,159}$/.test(p),
+        // Product source, unlike the private runbook/ data directories.
+        unsafePath.test(p.replace(/^src\/runbook\//, "src/")) ||
+        !/^[a-zA-Z0-9_/-][a-zA-Z0-9_./-]{0,159}$/.test(p),
     )
   )
     return {
