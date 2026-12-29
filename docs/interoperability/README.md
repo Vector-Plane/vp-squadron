@@ -84,7 +84,7 @@ POST /api/action accepts an action, unique client id, current integer sequence a
 | Claude, Hermes, code | PATH candidates | L0 detection only. Identity, authorization and health unknown |
 | Cursor, codex, gemini, idea, windsurf | No PATH candidate during observation | Native behavior untested |
 | Repository files | Managed region reapplication and rollback on synthetic AGENTS.md | File workflow only. No verified native editor load |
-| ACP or managed model invocation | No approved endpoint | BLOCKED |
+| ACP or managed model invocation | No approved endpoint. The experimental CLI [agent run](../adapters/README.md#experimental-agent-runs) is separate from this service | BLOCKED |
 
 In the local Chromium observation the operator paired, opened a task, started a real three-task plan and inspected four checkpoints after completion. All thirteen routes fit the document width at 320 pixels after correcting task layout. This does not establish assistive technology or cross-browser conformance. Axios evidence covers HTTP separately. No native host earned managed or governed orchestration status from this inspection.
 

@@ -40,7 +40,7 @@ squadron recovery watch --offline --json --for 600
 node /path/to/vp-squadron/dist/recovery/watch.js --offline --json
 ```
 
-The observer is a separate process that uses only Node built-ins. It reads the journal and the private queue, and sends the supervisor the same request as `maestro doctor`. It does not write to the project, signal a process, renew or clear a lease, or start work. Output can name a mission, so keep it with the project owner.
+The observer is a separate process that uses only Node built-ins. It reads the journal and the private queue, and sends the supervisor the same request as `maestro doctor`. It does not write to the project, signal a process, renew or clear a lease, or start work. Output can name a mission, so keep it with the project owner. The [VS Code and Cursor preview](../../extensions/vscode/README.md) is an extension that displays these readings. It has not run in a real editor yet.
 
 | State | Meaning | Operator action |
 | --- | --- | --- |

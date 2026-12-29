@@ -436,7 +436,7 @@ flowchart TD
   G --> K[Reviewed public pages]
 ```
 
-The [master protocol](SQUADRON.md) defines a wider engineering process. The current CLI executes inventory, fingerprint and bounded wait operations. Work that needs a different executor requires a reviewed handoff. The scheduler cannot start an arbitrary shell, log in to your provider or take control of an IDE.
+The [master protocol](SQUADRON.md) defines a wider engineering process. The Maestro executes inventory, fingerprint and bounded wait operations. Work that needs a different executor requires a reviewed handoff. The scheduler cannot start an arbitrary shell, log in to your provider or take control of an IDE.
 
 For a real project, capture requirements, acceptance scenarios and decision records before implementation. Use [specification guidance](docs/specifications/README.md), [architecture](docs/architecture/README.md) and [engineering assurance](docs/governance/README.md) to trace work back to evidence. Critical acceptance requires distinct, qualified implementer, reviewer and verifier roles.
 
@@ -585,6 +585,10 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 | Explain a decision | `agents list`, `route explain --role discovery --illustrate`, `spec validate --strict`, `adr list` |
 | Plan a graph | `mission simulate --file graph.yaml --dry-run`, `mission plan --mission ID --file graph.yaml` |
 | Track execution | `mission status --mission ID`, `checkpoint list --mission ID`, `events replay --after 0` |
+| [Queue local missions](docs/operations/README.md#command-receipts) | `maestro serve --offline --execute`, `maestro submit --mission ID --offline --execute`, `maestro submit --mission ID --due-at UTC --latest-start UTC --offline --execute`, `maestro doctor --offline` |
+| [Try an agent run (experimental)](docs/adapters/README.md#experimental-agent-runs) | `agents allow`, `agents run --agent claude --file task.md`, `agents settle --id ID --budget USD`, `agents clean --id ID`. Each is a preview until you add `--execute`. `agents allow` also needs `--digest SHA256`. |
+| [Back up and restore](docs/data-governance/README.md#encrypted-backups) | `backup key create --output FILE`, `backup create --id ID --encrypt`, `backup verify --id ID --identity FILE`, `backup drill --id ID --identity FILE`, `backup restore --target NEW_DIR --id ID --identity FILE --digest SHA256` |
+| [Release an imported copy](docs/data-governance/README.md#import-custody) | `recovery release`, `recovery settle` |
 | Inspect hosts | `host list`, `runtime health`, `harness list`, `session list` |
 | Check extensions | `skills validate`, `plugins list`, `exchange search inventory`, `exchange doctor` |
 | Review Git changes | `git status --dry-run`, `git validate-message --file message.txt --dry-run`, `git commit-message --dry-run` |
