@@ -140,23 +140,55 @@ export function checkpointIntegrity(records: Records, cp: Data): Integrity {
     : "INCONSISTENT";
 }
 
+// The only list of command receipt states. A state that is not listed is
+// unknown. A caller that needs a settled receipt must compare with SETTLED,
+// because openCommand is also false for an unknown state.
+const openStates = new Set(["PENDING", "REVIEW_REQUIRED"]);
+const settledStates = new Set([
+  "RECORDED",
+  "REJECTED",
+  "BLOCKED",
+  "PLANNING",
+  "RUNNING",
+  "SUSPENDED",
+  "VERIFYING",
+  "FINISHED",
+  "CANCELLED",
+  "INTERRUPTED",
+]);
+
+export function commandPhase(receipt: Data): "OPEN" | "SETTLED" | "UNKNOWN" {
+  const { status, outcome } = receipt;
+  if (status === "PAUSE_REQUESTED")
+    return outcome === "PAUSED" ? "SETTLED" : "OPEN";
+  if (openStates.has(status)) return "OPEN";
+  return settledStates.has(status) ? "SETTLED" : "UNKNOWN";
+}
+
+export function openCommand(path: string, r: Entry) {
+  return (
+    path.startsWith("operations/center/") &&
+    typeof r.spec.mission === "string" &&
+    commandPhase(r.spec) === "OPEN"
+  );
+}
+
+// Last sequence that came from the source in the latest released import, or 0.
+// Later local records say nothing about what the source did with a request it
+// received up to here. Nothing in this build calls this yet, so it does not
+// protect any receipt by itself.
+export function importedThrough(events: readonly Entry[]): number {
+  const released = events.findLast((e) => e.spec.action === "CUSTODY_RELEASED");
+  return released?.spec.record.spec.import.sequence ?? 0;
+}
+
 // A command in the control center owns exactly its current durable receipt.
 // Never accept a user-supplied exemption or suppress another request.
 function commandCounts(records: Records, own?: Entry) {
   const counts = new Map<string, number>();
-  for (const [path, r] of records) {
-    if (
-      !path.startsWith("operations/center/") ||
-      typeof r.spec.mission !== "string" ||
-      r === own
-    )
-      continue;
-    if (
-      ["PENDING", "REVIEW_REQUIRED"].includes(r.spec.status) ||
-      (r.spec.status === "PAUSE_REQUESTED" && r.spec.outcome !== "PAUSED")
-    )
+  for (const [path, r] of records)
+    if (r !== own && openCommand(path, r))
       counts.set(r.spec.mission, (counts.get(r.spec.mission) ?? 0) + 1);
-  }
   return counts;
 }
 

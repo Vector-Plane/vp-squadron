@@ -24,6 +24,7 @@ import { installExtension } from "../intelligence/registry.js";
 import { check, digest, safe } from "../policies/files.js";
 import { pin } from "../runbook/index.js";
 import { checksum, Journal } from "../storage/journal.js";
+import { beginImport } from "../storage/quarantine.js";
 import {
   bundle,
   hash,
@@ -169,14 +170,14 @@ function restore(root: string, o: Data, file: string, execute: boolean) {
       writes: [".squadron", "runbook"],
     };
   check(!readdirSync(root).length, "Destination changed. Replan.");
-  for (const name of [".squadron", "runbook"])
-    mkdirSync(safe(root, name), { mode: 0o700 });
+  const permit = beginImport(root, "backup", spec.events);
+  mkdirSync(safe(root, "runbook"), { mode: 0o700 });
   // Install only known policy values. Unknown package files never reach the filesystem.
   for (const [key, path] of Object.entries(paths))
     save(safe(root, ".squadron/" + path), yaml(cfg[key]));
   pin(root);
   installExtension(root);
-  const db = new Journal(root, true);
+  const db = new Journal(root, true, false, undefined, permit);
   try {
     db.restore(spec.events);
     db.project();
@@ -213,7 +214,8 @@ function restore(root: string, o: Data, file: string, execute: boolean) {
       ...recovered,
       status: "RESTORED",
       sequenceAfterReceipt: db.seq,
-      next: "Restore source and verify artifacts separately. Reconcile scope and review pending effects before resuming.",
+      custody: "QUARANTINED",
+      next: "Restore source and verify artifacts separately. Writes stay refused until squadron recovery release is reviewed and confirmed.",
     };
   } finally {
     db.close();

@@ -13,6 +13,7 @@ import { check, id, safe, pkg } from "../policies/files.js";
 import { load, valid } from "../domain/record.js";
 import { evaluate, route, recommend } from "../agents/index.js";
 import { Journal } from "../storage/journal.js";
+import { importCustody } from "../storage/quarantine.js";
 import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
 import { recognize, recall } from "../knowledge/index.js";
@@ -59,6 +60,24 @@ const queries = new Set([
   "mission simulate",
 ]);
 
+// Reads that normally share the writer connection. A quarantined copy opens
+// them read-only, so its pending work can be reviewed before a release.
+const diagnostics = new Set([
+  "policy explain",
+  "policies explain",
+  "approval status",
+  "tools list",
+  "tools inspect",
+  "budget status",
+  "observe timeline",
+  "observe trace",
+  "knowledge query",
+  "plugins list",
+  "plugins status",
+  "plugins audit",
+  "host list",
+]);
+
 interface ProjectCommand {
   root: string;
   mission: string;
@@ -94,7 +113,8 @@ export async function projectCommand({
   const readOnly =
     queries.has(command) ||
     (command === "mission plan" && args.dry) ||
-    (isExchange && !execute);
+    (isExchange && !execute) ||
+    (diagnostics.has(command) && importCustody(root) !== null);
   const db = new Journal(root, false, readOnly);
   let keep = false;
   try {

@@ -25,6 +25,7 @@ import {
   replay,
   type Change,
 } from "../storage/journal.js";
+import { beginImport } from "../storage/quarantine.js";
 import { trace } from "../specs/index.js";
 import { discover } from "../discovery/index.js";
 export const snapshot = "discovery/inventory.yaml";
@@ -163,23 +164,23 @@ export function reconcile(root: string, imported?: Entry) {
       "Invalid bundle integrity",
     );
   }
-  check(
-    !fs.existsSync(safe(root, ".squadron/state.sqlite")),
-    "Database exists. Use reconcile",
-  );
-  // Reject incompatible extension files before pin creates any local state.
+  // Reject incompatible extension files before any local state exists.
   preflightExtension(root);
+  const permit = beginImport(root, imported ? "handoff" : "runbook", events);
   pin(root);
-  const db = new Journal(root, true);
+  // Install before the events commit, so a recorded import is never partial.
+  installExtension(root);
+  const db = new Journal(root, true, false, undefined, permit);
   try {
+    check(!db.seq, "Import already recorded. Review squadron recovery release");
     db.restore(events);
-    installExtension(root);
   } finally {
     db.close();
   }
   return {
     sequence: events.length,
-    next: "validate and check workspace before resuming",
+    custody: "QUARANTINED",
+    next: "Validate and check the workspace. Writes stay refused until squadron recovery release is reviewed and confirmed.",
   };
 }
 export function bundle(db: Journal, name: string) {

@@ -16,7 +16,7 @@ node "$CLI" doctor --json
 node "$CLI" ui --local
 ```
 
-Use an initialized project as the working directory for the last two commands. A new project needs reviewed adoption through setup or explicit init. A reviewed existing portable runbook without a local database needs `runbook restore --execute` in a fresh workspace. Do not initialize over existing history. See [operations](../operations/README.md).
+Use an initialized project as the working directory for the last two commands. A new project needs reviewed adoption through setup or explicit init. A reviewed existing portable runbook without a local database needs `runbook restore --execute` in a fresh workspace, then a reviewed `recovery release`. Do not initialize over existing history. See [operations](../operations/README.md).
 
 Open [the local Workbench](http://127.0.0.1:4350) and select `.squadron/workbench.key` from the project directory. Show hidden files with Ctrl+H on Linux. The older [Control Center](http://127.0.0.1:4320) uses its own `.squadron/center.key`. Sign out to close the paired session. Stop the owning foreground process with Ctrl+C. The service removes the unchanged key it owns. On abrupt exit inspect the prior PID and socket, preserve changed files, and reconcile any orphan key with the operator before restarting. A second project needs a separate working directory and port. The project menu shows authorized workspace membership. It does not redirect commands into another repository.
 

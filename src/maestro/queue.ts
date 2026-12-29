@@ -6,6 +6,7 @@ import { observeStatus } from "../control-api/state.js";
 import { Maestro } from "./index.js";
 import { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
+import { admitWriter } from "../storage/quarantine.js";
 import { enforce } from "../governance/index.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
@@ -96,6 +97,7 @@ export class MissionQueue {
     state: string,
     private closed: () => void,
   ) {
+    admitWriter(root);
     this.custody = journalCustody(root);
     const db = new Journal(root, false, true);
     try {

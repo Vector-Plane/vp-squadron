@@ -198,6 +198,29 @@ export function parseInvocation(argv: string[]) {
       );
   }
 
+  if (
+    raw === "recovery release" &&
+    (duplicateOption ||
+      positionals.length !== 2 ||
+      !!v.execute !== (v.confirm !== undefined) ||
+      (v.target !== undefined && !String(v.target).trim()) ||
+      Object.keys(v).some(
+        (k) =>
+          ![
+            "target",
+            "execute",
+            "confirm",
+            "dry-run",
+            "plan",
+            "json",
+            "offline",
+            "non-interactive",
+          ].includes(k),
+      ))
+  )
+    return rejectArguments(
+      "Preview recovery release first, then repeat with --execute --confirm DIGEST.",
+    );
   if (/^decision\b/.test(raw)) {
     try {
       if (duplicateOption || positionals.length !== 2) throw Error();

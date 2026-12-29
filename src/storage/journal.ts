@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
+import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
 import { ProjectionSeals } from "./seals.js";
 import {
   conforms,
@@ -51,6 +52,24 @@ export function files(base: string, prefix = ""): string[] {
           ? [name]
           : [];
     });
+}
+// Highest writer fence in the history, or null when writers could not safely
+// continue above it. The reserve keeps room for every later lease.
+const fenceReserve = 2 ** 32;
+export function importedFence(events: readonly Entry[]) {
+  let highest = 0;
+  for (const { spec } of events)
+    for (const n of [spec.record.spec.fence, spec.record.spec.lease?.fence]) {
+      if (typeof n !== "number") continue;
+      if (
+        !Number.isSafeInteger(n) ||
+        n < 0 ||
+        n > Number.MAX_SAFE_INTEGER - fenceReserve
+      )
+        return null;
+      highest = Math.max(highest, n);
+    }
+  return highest;
 }
 export function replay(events: Entry[]) {
   return advance(events, new Map(), []);
@@ -239,15 +258,20 @@ export class Journal implements MissionJournal {
     create = false,
     readonly readOnly = false,
     private readonly verifyOwner?: () => void,
+    private readonly permit?: ImportPermit,
   ) {
     check(!readOnly || !create, "Cannot create in read-only mode");
+    // Every writer passes here, before SQLite can create or change a file.
+    if (!readOnly) admitWriter(root, permit);
     this.book = safe(root, "runbook");
     const path = safe(root, ".squadron/state.sqlite");
     for (const suffix of ["-wal", "-shm", "-journal"])
       safe(root, path + suffix);
     check(
       create || existsSync(path),
-      "Missing local database. Use init or runbook restore",
+      importCustody(root)
+        ? "Import incomplete. Review squadron recovery release"
+        : "Missing local database. Use init or runbook restore",
     );
     this.#db = new DatabaseSync(path, {
       timeout: 5000,
@@ -385,6 +409,26 @@ export class Journal implements MissionJournal {
     this.#db
       .prepare("UPDATE writer SET expires=0 WHERE owner=? AND fence=?")
       .run(l.owner, l.fence);
+  }
+  // An imported copy starts without the source fence. Continue above every
+  // generation its history mentions. Later source generations stay unknown.
+  cutover(owner: string, ttl: number) {
+    check(this.permit, "Import custody required");
+    return this.transaction(() => {
+      this.current();
+      const row = this.#db.prepare("SELECT * FROM writer WHERE id=1").get();
+      check(
+        !row || Number(row.expires) <= Date.now(),
+        "Maestro lease busy. Wait for expiry",
+      );
+      const imported = importedFence(this.events);
+      check(imported !== null, "Imported writer fence is unusable");
+      const fence = Math.max(imported, Number(row?.fence ?? 0)) + 1;
+      this.#db
+        .prepare("INSERT OR REPLACE INTO writer VALUES(1,?,?,?)")
+        .run(owner, fence, Date.now() + ttl);
+      return { owner, fence, ttl };
+    });
   }
   change(
     path: string,
@@ -561,6 +605,11 @@ export class Journal implements MissionJournal {
     if (!this.readOnly) seals?.save();
   }
   restore(events: Entry[]) {
+    check(
+      this.permit?.matches(events) &&
+        this.permit.marker.source.sequence === events.length,
+      "Import custody required",
+    );
     check(
       !this.seq && events.length,
       "Import needs empty database and nonempty history",

@@ -8,7 +8,14 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { checkStore, header, identity, store, verifyEvent } from "./inspect.js";
+import {
+  checkStore,
+  header,
+  identity,
+  importCustody,
+  store,
+  verifyEvent,
+} from "./inspect.js";
 
 const interval = 5000;
 const replyLimit = 5000;
@@ -104,6 +111,16 @@ const outcomes = {
     "STALLED",
     "RECONCILE_MISSION",
     "A recovery stopped before the mission was running again. Review mission status and the checkpoint before you decide to resume.",
+  ],
+  IMPORT_QUARANTINED: [
+    "REVIEW_REQUIRED",
+    "REVIEW_RECOVERY_RELEASE",
+    "This project is a restored or imported copy in quarantine. Nothing runs here until you review it with recovery release. Recorded missions describe the source, not this copy.",
+  ],
+  IMPORT_CUSTODY_UNREADABLE: [
+    "REVIEW_REQUIRED",
+    "IMPORT_INTO_NEW_TARGET",
+    "The import marker is damaged or belongs to another directory. This copy stays blocked and recovery release refuses it. Preserve it and import again into a new empty target.",
   ],
   RECONCILIATION_REQUIRED: [
     "REVIEW_REQUIRED",
@@ -812,6 +829,16 @@ function describe(
   };
 }
 
+// History that changed while being watched outranks custody.
+const diverged = (status: string) =>
+  status === "JOURNAL_REWRITTEN" || status === "JOURNAL_REPLACED";
+const custodyFinding = (status: "QUARANTINED" | "UNREADABLE"): Finding => ({
+  reason:
+    status === "QUARANTINED"
+      ? "IMPORT_QUARANTINED"
+      : "IMPORT_CUSTODY_UNREADABLE",
+});
+
 async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   // Every source is read after this instant, so age never understates it.
   const observed = Date.now();
@@ -822,9 +849,15 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
     ? readQueue(realpathSync("."), checked)
     : { status: "UNKNOWN", jobs: [], held: false };
   const now = Date.now();
-  const findings = checked ? assessMissions(checked, reply, queue, now) : [];
-  const finding = assess(journal, reply, queue, findings, now);
-  const attention = checked && attentionOf(findings);
+  // An imported mission belongs to the source, so its lease says nothing here.
+  const custody = importCustody(".")?.status;
+  const findings =
+    checked && !custody ? assessMissions(checked, reply, queue, now) : [];
+  const finding =
+    custody && !diverged(journal.status)
+      ? custodyFinding(custody)
+      : assess(journal, reply, queue, findings, now);
+  const attention = checked && !custody ? attentionOf(findings) : null;
   const missions = checked && missionsOf(checked);
   const total = (...states: string[]) =>
     missions && missions.filter((m) => states.includes(m.state)).length;

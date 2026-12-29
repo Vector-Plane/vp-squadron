@@ -25,6 +25,7 @@ import { check, id, pkg, safe, target } from "../policies/files.js";
 import { load, loadBundle, valid } from "../domain/record.js";
 import { agents } from "../agents/index.js";
 import { init, reconcile } from "../runbook/index.js";
+import { importCustody, refusal } from "../storage/quarantine.js";
 import { parseInvocation } from "./arguments.js";
 import { readCommand } from "./readers.js";
 import { projectCommand, routeGroup } from "./project.js";
@@ -167,6 +168,10 @@ export async function main() {
     );
   }
 
+  // These routes hide every failure cause. State this one before they start.
+  const custody = importCustody(root);
+  if (custody && (supervisor || (decision && v.execute)))
+    return refusal(custody);
   if (supervisor) {
     if (selected?.profile === "CI_CD") return unavailable(command);
     return (await import("../maestro/supervisor.js")).supervise(
@@ -177,6 +182,11 @@ export async function main() {
       String(v["latest-start"] ?? ""),
     );
   }
+  if (command === "recovery release")
+    return (await import("../recovery/release.js")).release(root, {
+      execute: o.execute && !o.dry,
+      confirm: v.confirm as string | undefined,
+    });
   if (command.startsWith("decision ")) {
     const { decisionCommand } = await import("./decision.js");
     return decisionCommand(root, invocation);

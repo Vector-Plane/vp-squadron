@@ -8,6 +8,7 @@ import { readFileSync, unlinkSync, writeFileSync, lstatSync } from "node:fs";
 import { check, safe, pkg, digest } from "../policies/files.js";
 import { decide, enforce, audit } from "../governance/index.js";
 import type { Journal } from "../storage/journal.js";
+import { admitWriter } from "../storage/quarantine.js";
 import { Maestro } from "../maestro/index.js";
 import { bundle } from "../runbook/index.js";
 import { refreshPlan } from "../hosts/index.js";
@@ -253,6 +254,7 @@ export async function startCenter(
     process.platform !== "win32" && process.getuid,
     "Private file permissions require a POSIX host",
   );
+  admitWriter(db.root);
   enforce(db, "center.start", "loopback");
   const host = "127.0.0.1:" + port,
     origin = "http://" + host;

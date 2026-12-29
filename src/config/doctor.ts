@@ -7,6 +7,7 @@ import { safe } from "../policies/files.js";
 import { currentSettings, homes, version } from "./local.js";
 import { pending } from "./setup.js";
 import { Journal } from "../storage/journal.js";
+import { heldCustody } from "../storage/quarantine.js";
 import { dataStatus } from "../backup/inventory.js";
 import { policy } from "../governance/index.js";
 import { portfolio } from "../workspace/index.js";
@@ -29,8 +30,9 @@ export function storage(root: string) {
   };
 }
 export function projectStatus(root: string, full = false) {
+  const custody = heldCustody(root);
   if (!existsSync(safe(root, ".squadron/state.sqlite")))
-    return { adopted: false as const };
+    return { adopted: false as const, ...custody };
   const db = new Journal(root, false, true);
   try {
     const data = dataStatus(db);
@@ -39,6 +41,7 @@ export function projectStatus(root: string, full = false) {
     const latest = rows.findLast((r) => r.kind === "Checkpoint");
     const summary = {
       adopted: true as const,
+      ...custody,
       sequence: db.seq,
       protocol: db.records.get("manifest.yaml")?.spec.protocol,
       checkpoint: latest?.metadata.id ?? null,
@@ -105,6 +108,7 @@ export async function diagnostics(root: string) {
     report.status = "BLOCKED";
     report.project = {
       status: "BLOCKED",
+      ...heldCustody(root),
       next: "Inspect project policy, runbook validate, skills validate and plugins list before repair.",
     };
   }

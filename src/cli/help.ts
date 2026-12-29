@@ -27,6 +27,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   recovery inspect --offline --json     read-only local journal diagnosis
   recovery watch --offline --json [--for SECONDS]
     Read-only stall check. Follows for 1 to 3600 seconds, one line per change.
+  recovery release [--target DIR] [--execute --confirm DIGEST]
+    Review and lift the quarantine of a restored or imported project.
   runtime status [--offline]            local resource sample and parallel limit
   architecture fitness [--target DIR]   agents capabilities
   ask --preview [--optimize] [--consensus] [--agent NAME] [--budget BYTES] "QUESTION"

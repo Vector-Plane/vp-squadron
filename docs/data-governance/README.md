@@ -43,6 +43,7 @@ mkdir recovered
 squadron backup restore --target recovered --id before-change --dry-run
 squadron backup restore --target recovered --id before-change --execute --digest "$SNAPSHOT_SHA256"
 squadron runbook validate --target recovered
+squadron recovery release --target recovered
 ```
 
 A snapshot holds up to 64 MiB of compact JSON, a YAML subset, in the usual `.yaml` file. Snapshots written as YAML by earlier builds of the same release remain readable. The snapshot directory stops accepting files above 128 MiB in total. Handoffs use the same encoding and 64 MiB limit, and YAML handoffs from earlier builds remain readable up to 16,000,000 bytes. Transfer the file unedited, because a reformatted one is refused. Exports keep their 16,000,000-byte limit.
@@ -51,7 +52,34 @@ Set `SNAPSHOT_SHA256` from the trusted creation receipt. Never rely on a digest 
 
 Recovery requires an empty disposable destination and independently trusted digest. It replays data, preserves project identity and checks the reconstructed projections. It appends a decision and recovery receipt after the captured head. `replayMs` measures validation and reconstruction through the post-replay check. It excludes manual reconciliation, receipt projection and application recovery. `eventsSinceSnapshot` in verification includes the creation receipt. Two copies can carry the same project identity. Keep one authoritative writer and avoid registering both.
 
-An empty destination cannot independently observe source-side revocations after capture. Reconcile current policy, holds, revocations, locks, pending effects, workspace revision and artifact bytes before enabling work. Application files and referenced external evidence can still be missing. No activation, automatic resume or approval is implied by recovery. A crash can leave a partial file or partially initialized directory. Preserve the interrupted output for inspection. Retry only into a new empty target or fresh ID after reconciling the prior receipt.
+An empty destination cannot independently observe source-side revocations after capture. Reconcile current policy, holds, revocations, locks, pending effects, workspace revision and artifact bytes before enabling work. Application files and referenced external evidence can still be missing. No activation, automatic resume or approval is implied by recovery. The restored copy stays in [import custody](#import-custody) until it is released. A crash can leave a partial file or partially initialized directory. Preserve the interrupted output for inspection. Retry only into a new empty target or fresh ID after reconciling the prior receipt.
+
+## Import custody
+
+A copy cannot know about effects, revocations or reservations recorded at the source after it was made. `backup restore`, `runbook restore` and `handoff import` therefore place the destination in quarantine. The importer writes `.squadron/import-custody.json` and flushes it to disk before it creates a database, pin, extension or event. The marker binds the import ID, the destination path and directory, and the source sequence and head. An import interrupted at any later point stays quarantined.
+
+| State | Behavior |
+| --- | --- |
+| No marker | Ordinary project. Projects that existed before this control, fresh `init` projects and released copies are unaffected. |
+| Quarantined | Status, validation, listings, `doctor` and `recovery inspect` work. Journal writes, missions, plugins, Live, the Control Center and the supervisor are refused. `doctor`, `recovery inspect` and `workspace add` report `custody`. `recovery watch` reports `IMPORT_QUARANTINED` and exits 2. |
+| Unreadable marker, or one bound to another directory | Refused as above, and it cannot be released. `recovery watch` reports `IMPORT_CUSTODY_UNREADABLE`. Import again into a new empty target. |
+
+```sh
+squadron recovery release --target recovered
+squadron recovery release --target recovered --execute --confirm "$CONFIRM"
+```
+
+The preview lists pending commands and attempts, unfinished missions, approvals and active plugins, and prints the `confirm` digest. The digest covers the marker, journal head, effective policy and that list, so any change requires a fresh preview. `warnings` reports a backup restore that stopped before its final checks and receipt. Prefer a new restore in that case. If an interrupted SQLite transaction is present, the preview rolls it back in order to read. Stop the source writer and compare its later records before confirming. The command cannot see the source and reports `sourceAfterCopy: UNKNOWN`.
+
+A release is refused with `UNKNOWN_EFFECT` when an outcome cannot be classified from the copy, for example a reserved commit grant or an approval status this build does not know. Settle it at the source and import a later copy. Pending effects with a known local meaning, including an unfinished plugin scaffold or package copy, do not block the release. A mission with an unresolved command still refuses to run afterwards. The release does not deactivate plugins or resume missions.
+
+A release is refused with `WRITER_FENCE_UNUSABLE` when the history records a fence that is not a safe integer or leaves no room for later writers.
+
+Execution moves the writer fence above every fence recorded in the imported history, commits a `CUSTODY_RELEASED` receipt and then removes the marker. If it stops between those two steps, the copy stays quarantined. Preview and confirm again to finish. Later fences used at the source are unknown, so the fence does not exclude a source writer that is still running.
+
+An interrupted `runbook restore` can be repeated in place while no event has been imported and the runbook is unchanged. If the runbook changed since that attempt, before or after its events were imported, restore it in a new checkout and preserve the interrupted copy. A restore that finds a database created by another import removes only its own marker and stops. Repeat an interrupted backup or handoff import in a new empty target. Imports need a file system that supports hard links. Move or copy the project only after its release.
+
+The marker prevents accidental execution. It is not authenticated. Anyone who can write to the private `.squadron` directory can delete it, and a copy without the marker behaves as an ordinary project. Earlier Squadron builds ignore it.
 
 ## Scoped transfer
 

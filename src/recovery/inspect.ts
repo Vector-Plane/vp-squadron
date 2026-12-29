@@ -7,9 +7,12 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readFileSync,
   readSync,
+  realpathSync,
   statfsSync,
 } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const store = ".squadron/state.sqlite";
@@ -65,6 +68,79 @@ export function header(path: string) {
   } finally {
     closeSync(fd);
   }
+}
+
+export type ImportKind = "backup" | "runbook" | "handoff";
+export interface Marker {
+  version: 1;
+  state: "QUARANTINED";
+  importId: string;
+  kind: ImportKind;
+  createdAt: string;
+  target: { path: string; directory: string };
+  source: { sequence: number; head: string };
+}
+export type Custody =
+  | { status: "QUARANTINED"; marker: Marker; digest: string }
+  | { status: "UNREADABLE" };
+export const markerFile = ".squadron/import-custody.json";
+
+// The inode separates a copied directory from the one that was imported. The
+// device number is left out because it can change across restarts.
+export function markerTarget(root: string) {
+  const folder = lstatSync(join(root, ".squadron"), { bigint: true });
+  if (!folder.isDirectory()) throw Error();
+  return {
+    path: createHash("sha256").update(realpathSync(root)).digest("hex"),
+    directory: String(folder.ino),
+  };
+}
+
+// The only reader of the import marker. It lives here so that the standalone
+// observers and the application cannot disagree. Absence means a project that
+// never went through an import, including every project created before the
+// marker existed. Anything that does not match this exact directory is
+// unreadable and stays blocked.
+export function importCustody(root: string): Custody | null {
+  const file = join(root, markerFile);
+  try {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isFile() || stat.size > 4096) throw Error();
+    const text = readFileSync(file, "utf8");
+    const v = JSON.parse(text);
+    // Rebuilding the document rejects unknown, missing and reordered fields.
+    const marker: Marker = {
+      version: 1,
+      state: "QUARANTINED",
+      importId: v.importId,
+      kind: v.kind,
+      createdAt: v.createdAt,
+      target: markerTarget(root),
+      source: { sequence: v.source.sequence, head: v.source.head },
+    };
+    if (
+      // A publication stopped before it removed its draft leaves two links.
+      stat.nlink <= 2 &&
+      stat.uid === process.getuid?.() &&
+      !(stat.mode & 0o077) &&
+      JSON.stringify(marker) === text &&
+      /^[0-9a-f-]{36}$/.test(marker.importId) &&
+      ["backup", "runbook", "handoff"].includes(marker.kind) &&
+      new Date(marker.createdAt).toISOString() === marker.createdAt &&
+      Number.isSafeInteger(marker.source.sequence) &&
+      marker.source.sequence > 0 &&
+      /^[0-9a-f]{64}$/.test(marker.source.head)
+    )
+      return {
+        status: "QUARANTINED",
+        marker,
+        digest: createHash("sha256").update(text).digest("hex"),
+      };
+  } catch {
+    // An existing marker that cannot be read is never treated as absent.
+  }
+  return { status: "UNREADABLE" };
 }
 
 function sidecars() {
@@ -169,7 +245,24 @@ function journalHead(db: DatabaseSync, deadline: number) {
   return { count, head };
 }
 
+// Custody is added only when present. Ordinary reports keep their format.
 export function inspect(args: string[]) {
+  const result = examine(args);
+  const custody = importCustody(".")?.status;
+  if (!custody) return result;
+  return {
+    ...result,
+    custody,
+    nextAction:
+      result.reason !== "LOCAL_CHECKS_COMPLETE"
+        ? result.nextAction
+        : custody === "QUARANTINED"
+          ? "REVIEW_RECOVERY_RELEASE"
+          : "IMPORT_INTO_NEW_TARGET",
+  };
+}
+
+function examine(args: string[]) {
   if (
     args.length !== 2 ||
     !args.includes("--offline") ||

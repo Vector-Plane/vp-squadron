@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { load, type Data } from "../domain/record.js";
 import { check, safe } from "../policies/files.js";
+import { heldCustody } from "../storage/quarantine.js";
 import {
   contains,
   descriptor,
@@ -373,7 +374,13 @@ export async function workspace(
       links: [],
     });
     if (!existing) reg.bindings.push(b);
-    return save({ workspace, id: alias, project: b.project, ...info });
+    return save({
+      workspace,
+      id: alias,
+      project: b.project,
+      ...info,
+      ...heldCustody(root),
+    });
   }
   check(
     group && group.projects.length,

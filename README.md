@@ -241,10 +241,10 @@ You can use any of these tools independently. No native integration is required.
 
 | Local data | Restore | Protection |
 | --- | --- | --- |
-| 🟡 Data inventory | 🟡 Runbook restore | ⬜ Encrypted backups |
-| 🟡 Local backup bundles | 🟡 Local archive restore | ⬜ Off-device backups |
-| 🟡 Backup verification | ⬜ Isolated recovery mode | ⬜ Restore drills |
-| ✅ Standalone journal inspection | ⬜ Restore quarantine | ⬜ Recovery key rotation |
+| 🟡 Data inventory | ✅ Runbook restore | ⬜ Encrypted backups |
+| 🟡 Local backup bundles | ✅ Local archive restore | ⬜ Off-device backups |
+| 🟡 Backup verification | 🟡 Isolated recovery mode | ⬜ Restore drills |
+| ✅ Standalone journal inspection | ✅ Restore quarantine | ⬜ Recovery key rotation |
 
 ### Distribution & Release Engineering
 
@@ -483,8 +483,8 @@ Compare the mission ID, source revision, last checkpoint and outstanding effects
 | --- | --- |
 | A mission stopped mid-task | Wait for the previous writer to release its lease. Inspect the last checkpoint, source drift, locks and external effects. Use `mission resume --mission ID` only when the remaining actions are safe to repeat. |
 | The database is intact but YAML views are missing | Preserve a copy, then run `runbook reconcile` followed by `runbook validate`. Reconciliation writes immediately. |
-| Reviewed event YAML exists but the database is absent | Use `runbook restore --execute` in an isolated copy with intact `runbook/events/`. Validate the reconstructed journal before resuming. |
-| You need to move a mission to another workstation | `handoff export --id transfer` writes `.squadron/transfer.yaml`. `runbook export` is an alias. Transfer privately and use `handoff import` in a fresh copy of the matching source. |
+| Reviewed event YAML exists but the database is absent | Use `runbook restore --execute` in an isolated copy with intact `runbook/events/`. Validate the reconstructed journal, then preview `recovery release` before resuming. |
+| You need to move a mission to another workstation | `handoff export --id transfer` writes `.squadron/transfer.yaml`. `runbook export` is an alias. Transfer privately and use `handoff import` in a fresh copy of the matching source. The copy stays read-only until `recovery release`. |
 | You have a managed backup | Verify it against the trusted digest and restore to an empty destination. Follow the [backup procedure](docs/data-governance/README.md). |
 | A prior version needs additional v3 policies or schemas | Back up first. Preview `runbook migrate`, review the changes and apply with `--execute` only when appropriate. |
 
