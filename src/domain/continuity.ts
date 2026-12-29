@@ -200,15 +200,6 @@ export function unresolvedCommands(
   return commandCounts(records, own).get(mission) ?? 0;
 }
 
-const limitFields = [
-  "mission",
-  "started",
-  "capacity",
-  "attemptLimit",
-  "wallLimitMs",
-  "recoveryReserveMs",
-];
-
 function stillBound(records: Records, cp: Data, dag: Entry | undefined) {
   const base = "missions/" + cp.mission + "/";
   const get = (key: string) => records.get(base + key + ".yaml")?.spec;
@@ -233,7 +224,14 @@ function stillBound(records: Records, cp: Data, dag: Entry | undefined) {
     dag &&
     usage &&
     validUsage(usage, dag.spec as Graph, cp.mission) &&
-    limitFields.every((k) => before[k] === usage[k]) &&
+    [
+      "mission",
+      "started",
+      "capacity",
+      "attemptLimit",
+      "wallLimitMs",
+      "recoveryReserveMs",
+    ].every((k) => before[k] === usage[k]) &&
     (before.pausedMs ?? 0) <= (usage.pausedMs ?? 0) &&
     Object.entries<Data>(before.attempts).every(([key, a]) => {
       const current = usage.attempts[key];
@@ -254,15 +252,16 @@ function stillBound(records: Records, cp: Data, dag: Entry | undefined) {
 }
 
 // Commits of a writer that died between a checkpoint and the next one, in order.
-// Current builds leave only an admission, a new session or a takeover open.
-// Earlier builds also committed run, activation and pause without a checkpoint.
 const commits = new Map([
+  // Current format, written by Maestro.run: admission, new session, takeover.
   ["Budget:PREFLIGHT", "b"],
   ["Budget:RECOVERING", "b"],
   ["Budget:SUSPENDED", "b"],
   ["Session:CREATED", "c"],
-  ["Session:INTERRUPTED Mission:SUSPENDED", "i"],
   ["Session:INTERRUPTED Mission:SUSPENDED Session:CREATED", "t"],
+  // Legacy format. Before 3e68cda a takeover, run, activation and pause were
+  // committed ahead of their checkpoint. Nothing writes these shapes anymore.
+  ["Session:INTERRUPTED Mission:SUSPENDED", "i"],
   ["Mission:RUNNING Session:CREATED Budget:ACTIVE", "r"],
   ["Mission:RUNNING Session:CREATED Budget:RECOVERING", "r"],
   ["Session:ACTIVE", "a"],
@@ -325,14 +324,26 @@ function interruptedTransition(
       const prior = cut.get(path)?.spec;
       const next = record.spec;
       if (record.kind === "Budget") {
-        if (!onlyInterrupts(prior, next)) return false;
+        if (!onlyInterrupts(cut.get(path), record)) return false;
       } else if (record.kind === "Mission") {
         const { state, session } = next;
         if (!equal({ ...prior, state, session }, next)) return false;
       } else if (
         path !== base + "sessions/" + next.session + ".yaml" ||
         next.mission !== mission ||
-        (prior && !equal({ ...prior, state: next.state }, next)) ||
+        !equal(
+          prior
+            ? { ...prior, state: next.state }
+            : {
+                state: "CREATED",
+                mission,
+                executor: "local-read-only",
+                routing: next.routing,
+                session: next.session,
+              },
+          next,
+        ) ||
+        next.routing?.selected !== "local-ast" ||
         (next.state === "INTERRUPTED" && next.session !== before.session)
       )
         return false;
@@ -357,12 +368,38 @@ function interruptedTransition(
 }
 
 // Admission, takeover and pause close open reservations and charge nothing.
-function onlyInterrupts(before: Data | undefined, usage: Data) {
-  if (!before) return equal(usage.attempts, {});
+// Paused time grows only while a recorded pause was open.
+function onlyInterrupts(prior: Entry | undefined, record: Entry) {
+  const usage = record.spec;
+  if (!prior)
+    return (
+      equal([usage.attempts, usage.charged, usage.reserved], [{}, 0, 0]) &&
+      equal([usage.providerCost, usage.modelTokens], [null, null]) &&
+      usage.networkRequests === 0 &&
+      !usage.pausedMs
+    );
+  const before = prior.spec;
+  const open =
+    before.status === "SUSPENDED"
+      ? Date.parse(record.metadata.createdAt) -
+        Date.parse(prior.metadata.createdAt)
+      : 0;
+  const added = (usage.pausedMs ?? 0) - (before.pausedMs ?? 0);
   const keys = Object.keys(before.attempts);
   return (
-    limitFields.every((k) => before[k] === usage[k]) &&
-    (before.pausedMs ?? 0) <= (usage.pausedMs ?? 0) &&
+    added >= 0 &&
+    added <= Math.max(0, open) &&
+    equal(
+      {
+        ...before,
+        attempts: usage.attempts,
+        reserved: 0,
+        elapsedMs: usage.elapsedMs,
+        pausedMs: usage.pausedMs,
+        status: usage.status,
+      },
+      usage,
+    ) &&
     equal(keys, Object.keys(usage.attempts)) &&
     keys.every((k) => {
       const a = before.attempts[k];

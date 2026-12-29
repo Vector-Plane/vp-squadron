@@ -45,6 +45,7 @@ export interface MissionJournal extends JournalWriter {
   project(): void;
   current(): void;
   lease(owner: string, ttl?: number, admission?: LeaseAdmission): Lease;
+  writerStatus(): { owner: unknown; expires: number } | undefined;
   heartbeat(lease: Lease, ttl?: number): void;
   release(lease: Lease): void;
 }

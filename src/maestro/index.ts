@@ -13,7 +13,7 @@ import {
 } from "../intelligence/registry.js";
 import { route } from "../agents/index.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, unlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
   Change,
@@ -169,8 +169,23 @@ export class Maestro {
   pause() {
     check(this.get("mission").state === "RUNNING", "Mission is not running");
     enforce(this.db, "mission.pause", this.name, { mission: this.name });
+    // Only the live executor of this mission can record the request.
+    const writer = this.db.writerStatus();
+    check(
+      writer && writer.expires > Date.now(),
+      "No live executor to pause. Nothing is running now. A restarted supervisor can still recover a mission that it had claimed",
+    );
+    check(
+      writer.owner === this.get("mission").session,
+      "Another writer is active. If this mission is starting, retry the pause in a moment",
+    );
     atomic(this.flag, "pause");
     return { status: "PAUSE_REQUESTED" };
+  }
+  // Rewriting or replacing the file makes a new request.
+  private pauseRequest() {
+    const file = lstatSync(this.flag, { bigint: true, throwIfNoEntry: false });
+    return file && file.ino + ":" + file.ctimeNs;
   }
   async run(
     resume = false,
@@ -181,6 +196,13 @@ export class Maestro {
     const db = this.db;
     const funds = budget(db, this.name);
     db.project();
+    // A request seen before this lease could only address an earlier executor.
+    // An explicit resume supersedes it. Any other request still stops this one.
+    const superseded = resume ? this.pauseRequest() : undefined;
+    const pausing = () => {
+      const request = this.pauseRequest();
+      return request !== undefined && request !== superseded;
+    };
     const lease = db.lease(randomUUID(), 30000, admission);
     let session = lease.owner;
     try {
@@ -215,17 +237,13 @@ export class Maestro {
           ),
           "Checkpoint missing, stale or incomplete. Reconcile before resume",
         );
-        // The writer can die after recording a pause and before removing its
-        // request. The recorded pause already honored it.
-        if (
-          mission.state === "SUSPENDED" &&
-          db.records.get(this.base + "sessions/" + mission.session + ".yaml")
-            ?.spec.state === "PAUSED" &&
-          existsSync(this.flag)
-        )
-          unlinkSync(this.flag);
       }
-      check(!existsSync(this.flag), "Pending pause requires reconciliation");
+      check(
+        !pausing(),
+        resume
+          ? "Pause requested while the mission was starting. Nothing ran. Use mission resume to continue"
+          : "Pending pause requires reconciliation",
+      );
       if (controlReceipt)
         check(
           controlReceipt === db.events.at(-1)?.spec.record &&
@@ -267,8 +285,8 @@ export class Maestro {
         "Workspace drift. Reconcile and plan a new mission",
       );
       check(
-        !existsSync(this.flag) && funds.remaining() > 0,
-        "Admission expired or paused",
+        !pausing() && funds.remaining() > 0,
+        "Admission expired or paused. Nothing ran. Check mission status before mission resume",
       );
       recheck();
       onLease?.(lease);
@@ -287,6 +305,8 @@ export class Maestro {
         ],
         lease,
       );
+      if (superseded && this.pauseRequest() === superseded)
+        unlinkSync(this.flag);
       commit(db, projections(db.root, db.records, registry), lease);
       const routing = route({ role: "discovery", effort: "LOW" });
       check(
@@ -482,7 +502,8 @@ export class Maestro {
         );
       }
       // A record changes once per commit, so a crash can still fall here.
-      // continuityView reports it as INTERRUPTED and a resume accepts it.
+      // The records of this commit and their order are a contract. continuityView
+      // recognizes exactly this shape as INTERRUPTED. Update its table with it.
       write(...takeover, track("CREATED"));
       checkpoint(resume ? "RECOVERY_COMPLETED" : "START", [
         move("RUNNING"),
