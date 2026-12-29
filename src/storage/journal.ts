@@ -24,6 +24,7 @@ import type {
   Change,
   LeaseAdmission,
   MissionJournal,
+  Seal,
 } from "../domain/journal.js";
 export type { Change } from "../domain/journal.js";
 const same = (a: unknown, b: unknown) =>
@@ -414,9 +415,13 @@ export class Journal implements MissionJournal {
   current() {
     check(this.atHead(), "Stale sequence. Reopen and reconcile");
   }
-  commit(changes: Change[], lease?: { owner: string; fence: number }) {
+  commit(
+    changes: Change[],
+    lease?: { owner: string; fence: number },
+    seal?: Seal,
+  ) {
     this.verifyOwner?.();
-    check(changes.length, "Empty operation");
+    check(changes.length || seal, "Empty operation");
     const correlation = randomUUID();
     const fresh: Entry[] = [];
     const next = this.transaction(() => {
@@ -430,7 +435,7 @@ export class Journal implements MissionJournal {
           "Maestro lease busy. Retry after completion",
         );
       let previous = this.events.at(-1)?.spec.digest ?? "GENESIS";
-      for (const { path, record, action } of changes) {
+      const append = ({ path, record, action }: Change) => {
         const filename = safe(this.book, key(path));
         if (existsSync(filename))
           check(
@@ -462,7 +467,16 @@ export class Journal implements MissionJournal {
         this.#db
           .prepare("INSERT INTO events VALUES(?,?)")
           .run(sequence, JSON.stringify(event));
-      }
+      };
+      changes.forEach(append);
+      if (seal)
+        append(
+          seal({
+            records: advance(fresh, this.records, this.events),
+            sequence: this.seq + fresh.length + 1,
+            head: previous,
+          }),
+        );
       const result = advance(fresh, this.records, this.events);
       this.verifyOwner?.();
       if (lease) this.heartbeat(lease);

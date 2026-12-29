@@ -168,6 +168,15 @@ export function unresolvedCommands(
   return commandCounts(records, own).get(mission) ?? 0;
 }
 
+const limitFields = [
+  "mission",
+  "started",
+  "capacity",
+  "attemptLimit",
+  "wallLimitMs",
+  "recoveryReserveMs",
+];
+
 function stillBound(records: Records, cp: Data, dag: Entry | undefined) {
   const base = "missions/" + cp.mission + "/";
   const get = (key: string) => records.get(base + key + ".yaml")?.spec;
@@ -192,14 +201,7 @@ function stillBound(records: Records, cp: Data, dag: Entry | undefined) {
     dag &&
     usage &&
     validUsage(usage, dag.spec as Graph, cp.mission) &&
-    [
-      "mission",
-      "started",
-      "capacity",
-      "attemptLimit",
-      "wallLimitMs",
-      "recoveryReserveMs",
-    ].every((k) => before[k] === usage[k]) &&
+    limitFields.every((k) => before[k] === usage[k]) &&
     (before.pausedMs ?? 0) <= (usage.pausedMs ?? 0) &&
     Object.entries<Data>(before.attempts).every(([key, a]) => {
       const current = usage.attempts[key];
@@ -216,6 +218,129 @@ function stillBound(records: Records, cp: Data, dag: Entry | undefined) {
     ) &&
     (plan.state !== "SUSPENDED" || cp.reason === "PAUSED") &&
     (plan.state !== "FINISHED" || phases.get(cp.reason) === "FINISHED")
+  );
+}
+
+// Commits of a writer that died between a checkpoint and the next one, in order.
+// Current builds leave only an admission, a new session or a takeover open.
+// Earlier builds also committed run, activation and pause without a checkpoint.
+const commits = new Map([
+  ["Budget:PREFLIGHT", "b"],
+  ["Budget:RECOVERING", "b"],
+  ["Budget:SUSPENDED", "b"],
+  ["Session:CREATED", "c"],
+  ["Session:INTERRUPTED Mission:SUSPENDED", "i"],
+  ["Session:INTERRUPTED Mission:SUSPENDED Session:CREATED", "t"],
+  ["Mission:RUNNING Session:CREATED Budget:ACTIVE", "r"],
+  ["Mission:RUNNING Session:CREATED Budget:RECOVERING", "r"],
+  ["Session:ACTIVE", "a"],
+  ["Mission:SUSPENDED Session:PAUSED Budget:SUSPENDED", "p"],
+]);
+const started = /^(?:bc?)*ra?(?:b[ct]?)*$/;
+const continued = /^(?:p|ra?|i(?:ra?)?|t)(?:b[ct]?)*$/;
+
+// Accept later records only when they are exactly those transitions, each one
+// changing nothing else, on top of a prefix that was still bound.
+function interruptedTransition(
+  events: View["events"],
+  mission: string,
+  last?: { cp: Data; dag?: Entry },
+) {
+  const base = "missions/" + mission + "/";
+  const budget = "operations/budgets/" + mission + ".yaml";
+  const own = events.filter(
+    ({ spec: { path } }) => path.startsWith(base) || path === budget,
+  );
+  const batches: Entry[][] = [];
+  for (const e of own) {
+    const open = batches.at(-1);
+    if (open && open[0].spec.correlation === e.spec.correlation) open.push(e);
+    else batches.push([e]);
+  }
+  const has = (batch: Entry[], path: string) =>
+    batch.some((e) => e.spec.path === path);
+  const first = batches.findIndex(
+    (b) =>
+      has(b, base + "mission.yaml") &&
+      (!last || b[0].spec.sequence > last.cp.sequence),
+  );
+  if (first < 0) return false;
+  // Without a checkpoint the prefix is the plan itself.
+  const start = last ? first : first + 1;
+  const cut = new Map<string, Entry>();
+  for (const e of batches.slice(0, start).flat())
+    cut.set(e.spec.path, e.spec.record);
+  if (last && !stillBound(cut, last.cp, last.dag)) return false;
+  const plan = () => cut.get(base + "mission.yaml")!.spec;
+  if (!last && plan().state !== "PLANNING") return false;
+
+  let sequence = "";
+  for (const batch of batches.slice(start)) {
+    const kind = commits.get(
+      batch
+        .map(
+          ({ spec: { record: r } }) =>
+            r.kind + ":" + (r.kind === "Budget" ? r.spec.status : r.spec.state),
+        )
+        .join(" "),
+    );
+    if (!kind) return false;
+    sequence += kind;
+    const before = plan();
+    for (const {
+      spec: { path, record },
+    } of batch) {
+      const prior = cut.get(path)?.spec;
+      const next = record.spec;
+      if (record.kind === "Budget") {
+        if (!onlyInterrupts(prior, next)) return false;
+      } else if (record.kind === "Mission") {
+        const { state, session } = next;
+        if (!equal({ ...prior, state, session }, next)) return false;
+      } else if (
+        path !== base + "sessions/" + next.session + ".yaml" ||
+        next.mission !== mission ||
+        (prior && !equal({ ...prior, state: next.state }, next)) ||
+        (next.state === "INTERRUPTED" && next.session !== before.session)
+      )
+        return false;
+      cut.set(path, record);
+    }
+    // The last session record of these commits belongs to the mission's writer.
+    if (
+      "rapt".includes(kind) &&
+      batch.findLast((e) => e.spec.record.kind === "Session")!.spec.record.spec
+        .session !== plan().session
+    )
+      return false;
+  }
+  const dag = cut.get(base + "dag.yaml");
+  const usage = cut.get(budget)?.spec;
+  return !!(
+    (last ? continued : started).test(sequence) &&
+    dag &&
+    usage &&
+    validUsage(usage, dag.spec as Graph, mission)
+  );
+}
+
+// Admission, takeover and pause close open reservations and charge nothing.
+function onlyInterrupts(before: Data | undefined, usage: Data) {
+  if (!before) return equal(usage.attempts, {});
+  const keys = Object.keys(before.attempts);
+  return (
+    limitFields.every((k) => before[k] === usage[k]) &&
+    (before.pausedMs ?? 0) <= (usage.pausedMs ?? 0) &&
+    equal(keys, Object.keys(usage.attempts)) &&
+    keys.every((k) => {
+      const a = before.attempts[k];
+      const b = usage.attempts[k];
+      return (
+        equal(a, b) ||
+        (a.status === "RESERVED" &&
+          equal({ ...a, status: "INTERRUPTED", ended: b.ended }, b))
+      );
+    })
   );
 }
 
@@ -248,19 +373,24 @@ export function continuityView(db: View) {
     const cp = last?.cp;
     const state = db.records.get("missions/" + mission + "/mission.yaml")?.spec
       .state;
-    const status = !last
+    const recorded = !last
       ? "MISSING"
       : last.integrity !== "CONSISTENT"
         ? last.integrity
         : stillBound(db.records, last.cp, last.dag)
           ? "CONSISTENT"
           : "STALE";
+    const status =
+      (recorded === "STALE" || (!last && state && state !== "PLANNING")) &&
+      interruptedTransition(db.events, mission, last)
+        ? "INTERRUPTED"
+        : recorded;
     const pending = commands.get(mission) ?? 0;
     const nextAction = pending
       ? "CHECK_COMMAND_RECEIPTS"
       : state === "PLANNING" && !last
         ? "REVIEW_PLAN"
-        : status !== "CONSISTENT"
+        : status !== "CONSISTENT" && status !== "INTERRUPTED"
           ? "RECONCILE_CHECKPOINT"
           : state === "FINISHED"
             ? "REVIEW_EVIDENCE"

@@ -1,6 +1,11 @@
 import type { Data, Entry } from "./record.js";
 
 export type Change = { path: string; record: Entry; action?: string };
+export type Seal = (after: {
+  records: ReadonlyMap<string, Entry>;
+  sequence: number;
+  head: string;
+}) => Change;
 export type Lease = { owner: string; fence: number; ttl: number };
 export interface LeaseAdmission {
   // Checked inside the writer transaction, immediately before acquisition.
@@ -28,7 +33,9 @@ export interface ChangeBuilder {
 
 export interface JournalWriter extends ProjectView, ChangeBuilder {
   readonly seq: number;
-  commit(changes: Change[], lease?: Lease): void;
+  // A seal describes the state its own batch leaves behind, so it is built
+  // inside the transaction and published with that batch or not at all.
+  commit(changes: Change[], lease?: Lease, seal?: Seal): void;
 }
 
 // The orchestrator may check an existing projection. Repair, SQL access,

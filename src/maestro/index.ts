@@ -210,9 +210,20 @@ export class Maestro {
           "Escalated. Review the blocker and create a new mission ID",
         );
         check(
-          continuityView(db)(this.name).checkpoint.status === "CONSISTENT",
+          ["CONSISTENT", "INTERRUPTED"].includes(
+            continuityView(db)(this.name).checkpoint.status,
+          ),
           "Checkpoint missing, stale or incomplete. Reconcile before resume",
         );
+        // The writer can die after recording a pause and before removing its
+        // request. The recorded pause already honored it.
+        if (
+          mission.state === "SUSPENDED" &&
+          db.records.get(this.base + "sessions/" + mission.session + ".yaml")
+            ?.spec.state === "PAUSED" &&
+          existsSync(this.flag)
+        )
+          unlinkSync(this.flag);
       }
       check(!existsSync(this.flag), "Pending pause requires reconciliation");
       if (controlReceipt)
@@ -350,29 +361,37 @@ export class Maestro {
           },
           "TASK_" + state,
         );
-      const checkpoint = (reason: string, waveIndex?: number) => {
-        const seq = db.seq + 1,
-          completed = graph.tasks
-            .filter((t) => task(t).state === "COMPLETED")
-            .map((t) => t.id);
+      // Publish a transition and its checkpoint together. A separate commit
+      // would leave a window where a crash strands the mission.
+      const checkpoint = (
+        reason: string,
+        changes: Change[] = [],
+        waveIndex?: number,
+      ) => {
         const priorCheckpoint = db.events.findLast((e) =>
           e.spec.path.startsWith(this.base + "checkpoints/"),
         );
-        write(
-          this.change(
-            "checkpoints/" + seq,
+        db.commit(changes, lease, ({ records, sequence, head }) => {
+          const attempts = graph.tasks.map(
+            (t) => records.get(this.base + "tasks/" + t.id + ".yaml")!.spec,
+          );
+          const completed = attempts
+            .filter((t) => t.state === "COMPLETED")
+            .map((t) => t.task);
+          return this.change(
+            "checkpoints/" + sequence,
             "Checkpoint",
             {
               session,
               mission: this.name,
               cutVersion: 1,
-              sequence: seq,
+              sequence,
               parent: priorCheckpoint?.spec.record.metadata.id ?? null,
               reason,
               ...(waveIndex === undefined ? {} : { waveIndex }),
               fingerprint: mission.fingerprint,
               revision: mission.revision,
-              head: db.events.at(-1)?.spec.digest,
+              head,
               lease,
               executor: "native-local",
               model: null,
@@ -384,16 +403,18 @@ export class Maestro {
               ambiguous: [],
               budget: loop,
               lockDigest: pins.digest,
-              resourceUsage: funds.current(),
-              attempts: this.status().tasks,
+              resourceUsage: records.get(
+                "operations/budgets/" + this.name + ".yaml",
+              )!.spec,
+              attempts,
               next:
                 completed.length === graph.tasks.length
                   ? "review"
                   : "reconcile and resume",
             },
             "CHECKPOINT_CREATED",
-          ),
-        );
+          );
+        });
       };
       const recoverWaves = () => {
         const history = db.events
@@ -408,7 +429,7 @@ export class Maestro {
           (t) => task(t).state === "COMPLETED",
           history,
         )) {
-          checkpoint("WAVE", index);
+          checkpoint("WAVE", [], index);
         }
       };
       if (resume) {
@@ -422,12 +443,15 @@ export class Maestro {
           const key = "sessions/" + session,
             old = this.get(key);
           if (funds.remaining() <= 0) {
-            write(move("BLOCKED"), track("FAILED"), funds.update("BLOCKED"));
-            checkpoint("BUDGET_EXHAUSTED");
+            checkpoint("BUDGET_EXHAUSTED", [
+              move("BLOCKED"),
+              track("FAILED"),
+              funds.update("BLOCKED"),
+            ]);
             return this.status();
           }
           recheck();
-          write(
+          checkpoint("RECOVERED_FINALIZATION", [
             move("FINISHED"),
             funds.update("FINISHED"),
             this.change(
@@ -436,35 +460,36 @@ export class Maestro {
               { ...old, state: transition(old.state, "COMPLETED", "session") },
               "SESSION_COMPLETED",
             ),
-          );
-          checkpoint("RECOVERED_FINALIZATION");
+          ]);
           return this.status();
         }
-        if (mission.state === "RUNNING") {
-          const key = "sessions/" + mission.session,
-            old = this.get(key);
-          write(
-            this.change(
-              key,
-              "Session",
-              {
-                ...old,
-                state: transition(old.state, "INTERRUPTED", "session"),
-              },
-              "SESSION_INTERRUPTED",
-            ),
-            move("SUSPENDED"),
-          );
-        }
       }
-      write(
+      const takeover: Change[] = [];
+      if (mission.state === "RUNNING") {
+        const key = "sessions/" + mission.session,
+          old = this.get(key);
+        takeover.push(
+          this.change(
+            key,
+            "Session",
+            {
+              ...old,
+              state: transition(old.state, "INTERRUPTED", "session"),
+            },
+            "SESSION_INTERRUPTED",
+          ),
+          move("SUSPENDED"),
+        );
+      }
+      // A record changes once per commit, so a crash can still fall here.
+      // continuityView reports it as INTERRUPTED and a resume accepts it.
+      write(...takeover, track("CREATED"));
+      checkpoint(resume ? "RECOVERY_COMPLETED" : "START", [
         move("RUNNING"),
-        track("CREATED"),
+        track("ACTIVE"),
         funds.update(resume ? "RECOVERING" : "ACTIVE"),
-      );
-      write(track("ACTIVE"));
+      ]);
       if (resume) recoverWaves();
-      checkpoint(resume ? "RECOVERY_COMPLETED" : "START");
       const interrupted = () => existsSync(this.flag);
       async function sleep(ms: number) {
         const end = performance.now() + ms;
@@ -689,17 +714,23 @@ export class Maestro {
         (t) => task(t).state,
         execute,
         interrupted,
-        (wave) => checkpoint("WAVE", wave),
+        (wave) => checkpoint("WAVE", [], wave),
       );
       if (interrupted()) {
-        write(move("SUSPENDED"), track("PAUSED"), funds.update("SUSPENDED"));
+        checkpoint("PAUSED", [
+          move("SUSPENDED"),
+          track("PAUSED"),
+          funds.update("SUSPENDED"),
+        ]);
         unlinkSync(this.flag);
-        checkpoint("PAUSED");
         return this.status();
       }
       if (!complete) {
-        write(move("BLOCKED"), track("FAILED"), funds.update("BLOCKED"));
-        checkpoint("ESCALATED");
+        checkpoint("ESCALATED", [
+          move("BLOCKED"),
+          track("FAILED"),
+          funds.update("BLOCKED"),
+        ]);
         return this.status();
       }
       recheck();
@@ -711,13 +742,19 @@ export class Maestro {
         "Workspace drift during execution",
       );
       if (funds.remaining() <= 0) {
-        write(move("BLOCKED"), track("FAILED"), funds.update("BLOCKED"));
-        checkpoint("BUDGET_EXHAUSTED");
+        checkpoint("BUDGET_EXHAUSTED", [
+          move("BLOCKED"),
+          track("FAILED"),
+          funds.update("BLOCKED"),
+        ]);
         return this.status();
       }
       recheck();
-      write(move("FINISHED"), track("COMPLETED"), funds.update("FINISHED"));
-      checkpoint("FINISHED");
+      checkpoint("FINISHED", [
+        move("FINISHED"),
+        track("COMPLETED"),
+        funds.update("FINISHED"),
+      ]);
       return this.status();
     } finally {
       db.release(lease);
