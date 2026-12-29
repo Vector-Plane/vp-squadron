@@ -10,7 +10,14 @@ import {
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { atomic, check, safe, pkg, digest } from "../policies/files.js";
-import { entry, valid, load, yaml, type Entry } from "../domain/record.js";
+import {
+  bundleBytes,
+  entry,
+  valid,
+  load,
+  yaml,
+  type Entry,
+} from "../domain/record.js";
 import {
   files,
   layout,
@@ -185,10 +192,10 @@ export function bundle(db: Journal, name: string) {
     digest: digest(JSON.stringify(db.events)),
     next: "verify journal and repository revision before resume",
   });
-  const data = yaml(record);
+  const data = JSON.stringify(record);
   check(
-    Buffer.byteLength(data) <= 16000000,
-    "Exceeds portable bundle limit. Back up runbook instead",
+    Buffer.byteLength(data) <= bundleBytes,
+    "Handoff exceeds 64 MiB. Archive and review history first",
   );
   authorizeHistoryExport(db, name);
   atomic(file, data);

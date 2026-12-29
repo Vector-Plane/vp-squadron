@@ -29,8 +29,11 @@ function scan(v: any, depth = 0) {
       ),
       "Sensitive value rejected",
     );
-  if (v && typeof v === "object")
-    for (const [k, item] of Object.entries(v)) {
+  if (Array.isArray(v))
+    // Array indexes can match neither expression, so only the items need a scan.
+    for (const item of v) scan(item, depth + 1);
+  else if (v && typeof v === "object")
+    for (const k of Object.keys(v)) {
       check(
         !/^(?:__proto__|constructor|prototype|password|secret|authorization|api[_-]?key|access[_-]?token|token|cookie)$/i.test(
           k,
@@ -38,15 +41,8 @@ function scan(v: any, depth = 0) {
         "Forbidden key",
       );
       scan(k, depth + 1);
-      scan(item, depth + 1);
+      scan(v[k], depth + 1);
     }
-}
-// JSON is the compact YAML subset used for large machine-written bundles.
-// The caller must compare the canonical bytes, which also rejects repeated keys.
-export function loadJson(data: string): any {
-  const obj = JSON.parse(data);
-  scan(obj);
-  return obj;
 }
 export function load(path: string): any {
   check(statSync(path).size <= 16000000, "Oversized YAML");
@@ -64,8 +60,30 @@ export function load(path: string): any {
   scan(obj);
   return obj;
 }
+// Matches the journal size that offline inspection and the portfolio accept.
+export const bundleBytes = 64 * 1024 * 1024;
+// Snapshots and handoffs are written as compact JSON, a YAML subset. Files
+// written as YAML by earlier builds stay readable under the YAML limit.
+export function loadBundle(path: string) {
+  check(statSync(path).size <= bundleBytes, "Oversized bundle");
+  const data = readFileSync(path);
+  if (data[0] !== 0x7b) return { value: load(path), data, compact: false };
+  const value = JSON.parse(data.toString("utf8"));
+  scan(value);
+  // Comparing the canonical bytes also rejects repeated keys.
+  check(
+    data.equals(Buffer.from(JSON.stringify(value))),
+    "Noncanonical or changed bundle",
+  );
+  return { value, data, compact: true };
+}
 export function valid(r: any): Entry {
   scan(r);
+  return conforms(r);
+}
+// Schema and date only. Use it for a value whose container already passed
+// valid(), which scans every nested key and string at a greater depth.
+export function conforms(r: any): Entry {
   check(
     validate(r),
     "Schema violation: " +

@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
 import { ProjectionSeals } from "./seals.js";
 import {
+  conforms,
   valid,
   load,
   entry,
@@ -77,7 +78,7 @@ function advance(
         hash === digest(JSON.stringify({ sequence, path, record, ...rest })),
       "Invalid event chain at " + seq,
     );
-    const r = valid(record);
+    const r = conforms(record);
     key(path);
     const prior = map.get(path);
     const s = r.spec;

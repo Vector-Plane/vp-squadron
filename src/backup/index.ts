@@ -2,13 +2,18 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, parse, relative, sep } from "node:path";
-import { type Data, load, loadJson, yaml } from "../domain/record.js";
+import {
+  bundleBytes,
+  type Data,
+  load,
+  loadBundle,
+  yaml,
+} from "../domain/record.js";
 import {
   audit,
   decideFromPolicy,
@@ -43,8 +48,6 @@ const excludes = [
   "leases",
 ];
 const transferBytes = 16000000;
-// Matches the journal size that offline inspection and the portfolio accept.
-const snapshotBytes = 64 * 1024 * 1024;
 type Bundle = ReturnType<typeof bundle>;
 const inside = (parent: string, path: string) => {
   const rel = relative(parent, path);
@@ -81,14 +84,11 @@ function receive(file: string, o: Data, snapshot: boolean, writing: boolean) {
   ownerOnly(file, false);
   let value: Data, actual: string;
   if (snapshot) {
-    check(statSync(file).size <= snapshotBytes, "Oversized snapshot");
-    const data = readFileSync(file);
-    actual = digest(data);
-    // Snapshots created before the compact encoding remain readable.
-    const compact = data[0] === 0x7b;
-    value = compact ? loadJson(data.toString("utf8")) : load(file);
+    const read = loadBundle(file);
+    value = read.value;
+    actual = digest(read.data);
     check(
-      actual === digest(compact ? JSON.stringify(value) : yaml(value)),
+      read.compact || actual === digest(yaml(value)),
       "Noncanonical or changed bundle",
     );
   } else {
@@ -390,7 +390,7 @@ export async function lifecycle(
     const data = isSnapshot ? JSON.stringify(value) : yaml(value);
     const bytes = Buffer.byteLength(data);
     check(
-      bytes <= (isSnapshot ? snapshotBytes : transferBytes),
+      bytes <= (isSnapshot ? bundleBytes : transferBytes),
       isSnapshot
         ? "Snapshot exceeds 64 MiB. Archive and review history first"
         : "Bundle exceeds 16 MB. Use a smaller scoped export",

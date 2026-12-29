@@ -45,7 +45,7 @@ squadron backup restore --target recovered --id before-change --execute --digest
 squadron runbook validate --target recovered
 ```
 
-A snapshot holds up to 64 MiB of compact JSON, a YAML subset, in the usual `.yaml` file. Snapshots written as YAML by earlier builds of the same release remain readable. The snapshot directory stops accepting files above 128 MiB in total. Exports and handoffs keep their 16,000,000-byte limit.
+A snapshot holds up to 64 MiB of compact JSON, a YAML subset, in the usual `.yaml` file. Snapshots written as YAML by earlier builds of the same release remain readable. The snapshot directory stops accepting files above 128 MiB in total. Handoffs use the same encoding and 64 MiB limit, and YAML handoffs from earlier builds remain readable up to 16,000,000 bytes. Transfer the file unedited, because a reformatted one is refused. Exports keep their 16,000,000-byte limit.
 
 Set `SNAPSHOT_SHA256` from the trusted creation receipt. Never rely on a digest supplied alongside an untrusted download. The [bundle schema](../../schemas/data-lifecycle.schema.json) fixes the format and permitted policy sections. Snapshot creation takes the project lease, checks projection consistency, records the event sequence and head, embeds the pre-receipt journal and known governance, skills, documentation, Foundry and data policies, and pins the distribution metadata, schemas and catalogs. The event history includes the recorded locks, source revisions, artifact hashes and checkpoints. Verification checks the creation receipt, source history prefix, effective policy, schema, ownership, canonical YAML, digest chain and trace references. A different release or changed effective profile can require a reviewed migration.
 

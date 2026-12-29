@@ -487,7 +487,7 @@ Compare the mission ID, source revision, last checkpoint and outstanding effects
 | You have a managed backup | Verify it against the trusted digest and restore to an empty destination. Follow the [backup procedure](docs/data-governance/README.md). |
 | A prior version needs additional v3 policies or schemas | Back up first. Preview `runbook migrate`, review the changes and apply with `--execute` only when appropriate. |
 
-**Stop if an effect is uncertain.** Preserve conflicting versions and compare them with an independent backup. Handoffs are plaintext and limited to 16,000,000 bytes. Back up source files, external evidence and approved artifacts separately. A portable checkpoint cannot restore a provider's native session.
+**Stop if an effect is uncertain.** Preserve conflicting versions and compare them with an independent backup. Handoffs are plaintext and limited to 64 MiB. Transfer them unedited. Back up source files, external evidence and approved artifacts separately. A portable checkpoint cannot restore a provider's native session.
 
 [Recovery playbook](docs/operations/README.md) · [Retention and backup scope](docs/data-governance/README.md) · [Recovery graph](examples/recovery.yaml) · [Bounded failure example](examples/bounded.yaml)
 

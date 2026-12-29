@@ -22,7 +22,7 @@ import { blueprint } from "../intelligence/commands.js";
 import * as fs from "node:fs";
 import { dirname, basename } from "node:path";
 import { check, id, pkg, safe, target } from "../policies/files.js";
-import { load, valid } from "../domain/record.js";
+import { load, loadBundle, valid } from "../domain/record.js";
 import { agents } from "../agents/index.js";
 import { init, reconcile } from "../runbook/index.js";
 import { parseInvocation } from "./arguments.js";
@@ -228,7 +228,7 @@ export async function main() {
   );
   const sibling = safe(dirname(root), basename(root) + "-harness-e2e");
   const execute = v.execute && !v["dry-run"];
-  const input = (base = root) => {
+  const input = (base = root, read = load) => {
     const file = opt("file");
     check(
       /^[\w./-]+\.yaml$/.test(file) &&
@@ -238,7 +238,7 @@ export async function main() {
         !/(secret|credential|passwd|token|private)/i.test(file),
       "Specify a reviewed YAML file",
     );
-    return load(safe(base, file));
+    return read(safe(base, file));
   };
 
   const group = routeGroup(command);
@@ -283,7 +283,9 @@ export async function main() {
     if (!execute) return { status: "DRY_RUN", root };
     return reconcile(
       root,
-      command === "handoff import" ? valid(input(process.cwd())) : undefined,
+      command === "handoff import"
+        ? valid(input(process.cwd(), (path) => loadBundle(path).value))
+        : undefined,
     );
   }
   if (command === "harness init") {
