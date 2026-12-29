@@ -111,8 +111,8 @@ You can use any of these tools independently. No native integration is required.
 | Workspace | Output | Navigation |
 | --- | --- | --- |
 | ✅ Console mission status | ✅ Headless JSON status | ✅ Width-aware CLI help |
-| 🟡 Terminal workspace | 🟡 Terminal output protection | ⬜ Command palette |
-| ⬜ Multiline composer | ⬜ Streaming transcript | ⬜ Full-screen Mission Control |
+| 🟡 Terminal workspace | 🟡 Terminal output protection | ✅ Command palette |
+| ⬜ Multiline composer | ✅ Streaming transcript | ✅ Full-screen Mission Control |
 
 ### Control Center
 

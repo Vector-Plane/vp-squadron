@@ -33,6 +33,8 @@ export async function readCommand(root: string, invocation: Invocation) {
   const o = invocation.options;
   try {
     if (command === "observe status") return await readStatus(root);
+    if (command === "observe watch")
+      return await (await import("./terminal/watch.js")).watch(root, v);
     const fitness = command === "architecture fitness";
     if (fitness) {
       // A subtree must never silently escape a parent project's inventory policy.

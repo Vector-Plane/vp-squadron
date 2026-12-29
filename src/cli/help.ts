@@ -2,7 +2,7 @@ import { version } from "../config/version.js";
 
 const usage = `Squadron ${version} | JSON output | Node 24
   squadron (interactive setup or workspace console)
-    In the workspace console: /help /status /exit
+    In the workspace console: /help /status /control /events /palette /exit
   setup [--quick | --non-interactive --config FILE.yaml] [--execute]
   config show                         config validate [--config FILE.yaml]
   config plan (--quick | --config FILE.yaml)
@@ -79,6 +79,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   policy explain --action NAME     approval status|revoke --id ID     tools list|inspect|authorize|invoke
   trust inventory|sbom    provenance record|verify --id ID --path FILE    release propose|readiness
   observe status [--offline]            local mission, wave and task totals
+  observe watch [--json]                full-screen Mission Control, or one text or JSON reading
+    Runbook files are not checked. For one line per change use recovery watch.
   maestro serve --offline --execute     Linux foreground supervisor in current project
   maestro status --offline              local supervisor and queue totals
   maestro submit|resume --mission ID --offline --execute

@@ -251,6 +251,7 @@ export function parseInvocation(argv: string[]) {
       "kernel status",
       "observe status",
       "observe review",
+      "observe watch",
       "runtime status",
       "mcp serve",
       "session list",

@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
 import { existsSync } from "node:fs";
 import {
   currentSettings,
@@ -32,8 +33,12 @@ import { readStatus } from "../readers.js";
 import { jsonOutput } from "../output.js";
 import { wrapAscii } from "../help.js";
 import { journalCustody } from "../../storage/custody.js";
+import { palette } from "../terminal/palette.js";
+import { show as watch } from "../terminal/watch.js";
 
 type Ask = (prompt: string) => Promise<string>;
+// Lends the keyboard to a full-screen view, then returns it to the prompt.
+type Screen = <T>(open: () => Promise<T>) => Promise<T>;
 const show = (value: unknown) => console.log(jsonOutput(value));
 const stop = (s: string) => ["cancel", "exit", "q"].includes(s);
 
@@ -45,7 +50,13 @@ function snapshotScope(root: string) {
   }
 }
 
-async function consoleView(ask: Ask, root: string, c: Settings) {
+async function consoleView(
+  ask: Ask,
+  screen: Screen,
+  root: string,
+  c: Settings,
+  pin: string | null,
+) {
   const home = homes().data;
   for (;;) {
     const project = currentProject(home, root);
@@ -77,19 +88,23 @@ async function consoleView(ask: Ask, root: string, c: Settings) {
             : state.adopted
               ? "Register"
               : "Preview adoption") +
-          "   [3] Doctor   [4] Recovery   [q] Exit\n/status   /help   /exit",
+          "   [3] Doctor   [4] Recovery   [q] Exit\n/control   /events   /palette   /status   /help   /exit",
       ),
     );
     if (!choice || stop(choice) || choice === "/exit") return;
     if (choice === "/help") {
       console.log(
         wrapAscii(
-          "/status  Read a local mission snapshot\n/help    Show console commands\n/exit    Close this console only",
+          "/control  Mission Control, read-only and updated from the journal\n/events   Live transcript of journal events\n/palette  Search commands. Writing ones ask before running\n/status   Read a local mission snapshot\n/help     Show console commands\n/exit     Close this console only",
         ),
       );
       continue;
     }
-    if (choice === "/status") {
+    if (choice === "/palette") {
+      await palette(ask, here, screen);
+      continue;
+    }
+    if (["/status", "/control", "/events"].includes(choice)) {
       if (!custody || !state.adopted) {
         console.log(
           wrapAscii(
@@ -105,8 +120,16 @@ async function consoleView(ask: Ask, root: string, c: Settings) {
               JSON.stringify(project) && journalCustody(here) === custody,
             "Workspace changed",
           );
+          check(rawHash() === pin, "Configuration changed");
         };
         verifyScope();
+        if (choice !== "/status") {
+          const refusal = await screen(() =>
+            watch(here, choice === "/events" ? "events" : "control"),
+          );
+          if (refusal) show(refusal);
+          continue;
+        }
         const { sequence, observedAt, missions, waves, tasks, agents } =
           await readStatus(here);
         verifyScope();
@@ -374,8 +397,23 @@ export async function terminal(
   configure: boolean,
   quick: boolean,
 ) {
+  const { stdin } = process;
+  const typed = new PassThrough();
+  const forward = (data: Buffer) => typed.write(data);
+  const finish = () => typed.end();
+  stdin.on("data", forward);
+  stdin.once("end", finish);
+  const screen: Screen = async (open) => {
+    stdin.off("data", forward);
+    try {
+      return await open();
+    } finally {
+      stdin.on("data", forward);
+      stdin.resume();
+    }
+  };
   const rl = createInterface({
-    input: process.stdin,
+    input: typed,
     terminal: false,
     crlfDelay: Infinity,
   });
@@ -474,8 +512,11 @@ export async function terminal(
       check(rawHash() === pin, "Configuration changed. Reopen the console.");
       return limits(active);
     });
-    await consoleView(ask, root, active);
+    await consoleView(ask, screen, root, active, pin);
   } finally {
     rl.close();
+    stdin.off("data", forward);
+    stdin.off("end", finish);
+    stdin.pause();
   }
 }
