@@ -2,7 +2,7 @@ import { type Data } from "../domain/record.js";
 import { enforce } from "../governance/index.js";
 import { check } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
-import { plaintextHistory, retention } from "./bundle.js";
+import { exportableHistory, retention } from "./bundle.js";
 
 export const reads = [
   "data.read",
@@ -18,10 +18,14 @@ export const reads = [
   "git.read",
 ];
 
-export function authorizeHistoryExport(db: Journal, resource: string) {
+export function authorizeHistoryExport(
+  db: Journal,
+  resource: string,
+  encrypted = false,
+) {
   for (const action of [...reads, "handoff.export", "data.export"])
     enforce(db, action, resource);
-  plaintextHistory(db.events, retention(db));
+  exportableHistory(db.events, retention(db), encrypted);
   db.current();
 }
 
@@ -35,7 +39,7 @@ export function dataStatus(db: Pick<Journal, "root" | "records">) {
     lastSnapshotAt: receipts.at(-1)?.[1].metadata.createdAt ?? null,
     snapshotsRecorded: receipts.length,
     holds: cfg.holds.length,
-    encryption: cfg.requireEncryption ? "REQUIRED_UNAVAILABLE" : "UNAVAILABLE",
+    encryption: cfg.requireEncryption ? "REQUIRED" : "OPTIONAL",
     automatedDeletion: false,
     egress: "none",
   };

@@ -46,8 +46,8 @@ export function retention(db: Pick<Journal, "root">): Data {
 }
 
 // Check all historical revisions. Reclassifying a current record cannot clear its history.
-export function plaintextHistory(events: Entry[], cfg: Data) {
-  check(!cfg.requireEncryption, "Encrypted storage adapter unavailable");
+// A restored copy is plaintext, so sealing a backup does not lift this rule.
+function unrestricted(events: Entry[]) {
   check(
     events.every(
       (e) =>
@@ -56,6 +56,18 @@ export function plaintextHistory(events: Entry[], cfg: Data) {
     ),
     "Restricted history needs encrypted storage",
   );
+}
+
+export function exportableHistory(
+  events: Entry[],
+  cfg: Data,
+  encrypted: boolean,
+) {
+  check(
+    encrypted || !cfg.requireEncryption,
+    "Plaintext copies are refused by requireEncryption. Use backup create --encrypt",
+  );
+  unrestricted(events);
 }
 
 export function policies(db: Journal) {
@@ -150,6 +162,7 @@ export function verify(
   value: ReturnType<typeof bundle>,
   id: string,
   kind: "Snapshot" | "Transfer",
+  encrypted = false,
 ) {
   check(validate(value), "Invalid bundle schema or policy");
   const { integrity, ...payload } = value;
@@ -218,7 +231,7 @@ export function verify(
   );
   const records = [...map.values()];
   trace(records);
-  plaintextHistory(events, spec.policies.data);
+  exportableHistory(events, spec.policies.data, encrypted);
   for (const r of records) {
     check(
       !(

@@ -55,9 +55,21 @@ function validMissionArgs(
   }
 }
 
+function keyOptions(raw: string, flags: Record<string, unknown>) {
+  const user = {
+    encrypt: ["backup create"],
+    identity: ["backup verify", "backup restore"],
+    output: ["backup key create"],
+  };
+  return Object.entries(user).every(
+    ([k, commands]) => flags[k] === undefined || commands.includes(raw),
+  );
+}
+
 const options: Record<string, { type: "boolean" | "string" }> = {};
 for (const k of [
   "help",
+  "encrypt",
   "preview",
   "optimize",
   "consensus",
@@ -122,6 +134,8 @@ for (const k of [
   "exclude",
   "port",
   "file",
+  "identity",
+  "output",
   "run-id",
 ])
   options[k] = { type: "string" };
@@ -249,6 +263,13 @@ export function parseInvocation(argv: string[]) {
   )
     return rejectArguments(
       "Preview recovery release first, then repeat with --execute --confirm DIGEST.",
+    );
+  if (
+    ["encrypt", "identity", "output"].some((k) => v[k] !== undefined) &&
+    (duplicateOption || !keyOptions(raw, v))
+  )
+    return rejectArguments(
+      "Use --encrypt with backup create, --identity FILE with backup verify or restore, and --output FILE with backup key create.",
     );
   if (/^decision\b/.test(raw)) {
     try {

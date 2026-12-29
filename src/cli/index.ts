@@ -50,6 +50,7 @@ const unsuccessfulStates = new Set([
   "NOT_EXECUTED",
   "INCONCLUSIVE",
   "FAILED",
+  "CONTENT_NOT_OPENED",
 ]);
 
 // Reports communicate their gate in decision. Validation returns a separate

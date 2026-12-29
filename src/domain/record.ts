@@ -68,6 +68,9 @@ export function loadBundle(path: string) {
   check(statSync(path).size <= bundleBytes, "Oversized bundle");
   const data = readFileSync(path);
   if (data[0] !== 0x7b) return { value: load(path), data, compact: false };
+  return { value: compactBundle(data), data, compact: true };
+}
+export function compactBundle(data: Buffer) {
   const value = JSON.parse(data.toString("utf8"));
   scan(value);
   // Comparing the canonical bytes also rejects repeated keys.
@@ -75,7 +78,7 @@ export function loadBundle(path: string) {
     data.equals(Buffer.from(JSON.stringify(value))),
     "Noncanonical or changed bundle",
   );
-  return { value, data, compact: true };
+  return value;
 }
 export function valid(r: any): Entry {
   scan(r);

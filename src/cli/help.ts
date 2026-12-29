@@ -15,6 +15,9 @@ const usage = `Squadron ${version} | JSON output | Node 24
   distribution inspect|verify   install|update|rollback|uninstall
     --file RELEASE.tgz --sha256 SHA256 [--execute --confirm PLAN_ID] (terminal approval)
   data inventory|retention     backup create|verify|restore --id NAME [--digest SHA256]
+  backup key create --output FILE [--execute]   private recovery key, new file outside the project
+  backup create --id NAME --encrypt [--execute]
+  backup verify|restore --id NAME --identity FILE   open an encrypted backup with a key file
   export|import --id NAME [--scope summary|public] [--execute] [--digest SHA256]
   ui [--port 4350] [--live]  Local Workbench, --live adds loopback laboratory controls
   events replay [--after SEQUENCE]   live start|status|stop

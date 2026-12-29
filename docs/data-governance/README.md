@@ -2,11 +2,11 @@
 
 ## Scope and trust
 
-Use these commands from an authorized parent directory on a single-user Linux machine. Each project owns its event journal and reviewed YAML projections. The private per-user Squadron data directory stores `backups/ID.yaml` and `exports/ID.yaml` separately from the projects. Keep both under the same trusted operator. Use IDs of 1–48 lowercase letters, digits or hyphens, starting with a letter or digit. A fresh ID creates a fresh file. Existing files and projects are preserved.
+Use these commands from an authorized parent directory on a single-user Linux machine. Each project owns its event journal and reviewed YAML projections. The private per-user Squadron data directory stores `backups/ID.yaml`, `backups/ID.sealed` and `exports/ID.yaml` separately from the projects. Keep both under the same trusted operator. Use IDs of 1–48 lowercase letters, digits or hyphens, starting with a letter or digit. A fresh ID creates a fresh file. Existing files and projects are preserved.
 
 The CLI checks the project policy, including scoped denies, and current profile. Bulk operations require the applicable data action, all contributing read capabilities and `handoff.export`. Source snapshots require `backup.restore` too. The data directory and its children must be private to the current OS user. Only regular, single-link files are accepted. Bundle size is limited to 16,000,000 bytes. Each directory has a preflight budget of 128 files and 128 MiB. Concurrent projects can race this check. There is no outbound transfer. Do not place the directory under a project, a shared writable parent or a synchronized folder.
 
-Permissions provide local access control. The format is plaintext. Protect the host and media independently. Never store credentials, transcripts, identifying data or restricted material in the journal. Parsing and pattern filters have limits. The adapter refuses a backup containing RESTRICTED journal records. Source code, external artifact bytes, package binaries, the control pairing key, native sessions, setup, workspace registrations and live leases are outside the snapshot. Back up approved source and external artifacts separately.
+Permissions provide local access control. Exports, handoffs and ordinary backups are plaintext. [Encrypted backups](#encrypted-backups) seal the snapshot content only. Protect the host and media independently. Never store credentials, transcripts, identifying data or restricted material in the journal. Parsing and pattern filters have limits. A backup containing RESTRICTED journal records is refused, even with encryption, because a restore writes plaintext. Source code, external artifact bytes, package binaries, the control pairing key, native sessions, setup, workspace registrations and live leases are outside the snapshot. Back up approved source and external artifacts separately.
 
 ## Inventory and retention
 
@@ -29,7 +29,7 @@ holds: [audit, evidence]
 requireEncryption: false
 ```
 
-[Data policy schema](../../schemas/data-policy.schema.json) also supports knowledge and the quoted wildcard `"*"` for holds. A hold keeps due records out of the ordinary review queue. The CLI reports counts including `retainedByHold` and performs no deletion. Review the recorded dependencies, retention holds and remaining copies separately before any externally managed archive or cleanup. There is no scheduled job, remote key service, secure erase or multi-tenant isolation. Setting `requireEncryption` to true blocks bundle operations and report persistence until an approved encrypted adapter is available.
+[Data policy schema](../../schemas/data-policy.schema.json) also supports knowledge and the quoted wildcard `"*"` for holds. A hold keeps due records out of the ordinary review queue. The CLI reports counts including `retainedByHold` and performs no deletion. Review the recorded dependencies, retention holds and remaining copies separately before any externally managed archive or cleanup. There is no scheduled job, remote key service, secure erase or multi-tenant isolation. Setting `requireEncryption` to true refuses plaintext `backup create`, `export`, `import` and handoffs. `backup create --encrypt`, verification and reports stay available. The journal, runbook and restored copies remain plaintext.
 
 ## Snapshot drill
 
@@ -53,6 +53,48 @@ Set `SNAPSHOT_SHA256` from the trusted creation receipt. Never rely on a digest 
 Recovery requires an empty disposable destination and independently trusted digest. It replays data, preserves project identity and checks the reconstructed projections. It appends a decision and recovery receipt after the captured head. `replayMs` measures validation and reconstruction through the post-replay check. It excludes manual reconciliation, receipt projection and application recovery. `eventsSinceSnapshot` in verification includes the creation receipt. Two copies can carry the same project identity. Keep one authoritative writer and avoid registering both.
 
 An empty destination cannot independently observe source-side revocations after capture. Reconcile current policy, holds, revocations, locks, pending effects, workspace revision and artifact bytes before enabling work. Application files and referenced external evidence can still be missing. No activation, automatic resume or approval is implied by recovery. The restored copy stays in [import custody](#import-custody) until it is released. A crash can leave a partial file or partially initialized directory. Preserve the interrupted output for inspection. Retry only into a new empty target or fresh ID after reconciling the prior receipt.
+
+## Encrypted backups
+
+```sh
+mkdir -m 700 ~/recovery-key
+squadron backup key create --output ~/recovery-key/squadron.pem
+squadron backup key create --output ~/recovery-key/squadron.pem --execute
+squadron backup create --target app --id before-change --encrypt --execute
+squadron backup verify --target app --id before-change
+squadron backup verify --target app --id before-change --identity ~/recovery-key/squadron.pem
+squadron backup restore --target recovered --id before-change --identity ~/recovery-key/squadron.pem --digest "$SNAPSHOT_SHA256" --execute
+```
+
+`backup key create` writes a new X25519 private key to a file outside every project and Squadron directory, then records the public half in `recovery-recipient.json` in the private configuration directory. Creating a backup needs only the public half. **If every copy of the private key is lost, the encrypted backups cannot be recovered.** Anyone who obtains the private key can open every backup sealed for it, including old ones. There is no key rotation yet, and an existing recipient is never replaced.
+
+The key is always given as a file path. The file must be a regular file owned by you, with mode 0600 and no links. A drive whose file system cannot store these permissions needs a private copy on another disk while you use the key. The command never prints the key. An error can name the unused file that a failed creation left behind.
+
+Create the key on a local disk, in a directory only you can open. FAT and exFAT drives cannot store owner-only permissions, so creation there fails and leaves an unused file to delete. Then copy the key:
+
+1. Store the whole PEM file in a password manager, as an attachment or a multi-line note. A single-line field can break it.
+2. Copy it to an offline drive that you keep elsewhere.
+3. Bring each copy back as a 0600 file and run `backup verify --identity` with it. Continue only when both report `VERIFIED`.
+4. Delete the original file and every copy brought back in step 3 from the machine. Deletion does not guarantee physical removal on an SSD, so prefer an encrypted disk.
+
+Keep the `.sealed` file, its `digest` and the `recipient` fingerprint outside the machine too. Restore needs the digest from the receipt, and the receipt is lost with the machine.
+
+`sameDevice: true` means that the key file shares a file system with the backups. `false` does not prove a separate physical disk, because partitions of one disk also differ. Temporary memory such as `/dev/shm` differs too, and it is erased at restart.
+
+If the key is lost before the first encrypted backup, nothing is lost. Move `recovery-recipient.json` out of the configuration directory and create a new key. If encrypted backups already exist, keep that file and every backup until you are sure that no copy of the key remains. A new key cannot open them.
+
+Each `.sealed` file holds one header line, the encrypted snapshot and a 16-byte authentication tag. A new ephemeral X25519 key pair, HKDF-SHA256 and AES-256-GCM protect each file. The header is readable without the key and shows the ID, creation time and recipient fingerprint. The file size is visible too. Any change to the header, content or tag is refused when the file is opened.
+
+| Situation | Result |
+| --- | --- |
+| Verify without `--identity` | `CONTENT_NOT_OPENED` with exit code 2. Only the file digest and header were compared with the receipt. |
+| Verify or restore with a different key | Refused before any write. |
+| Both `ID.yaml` and `ID.sealed` exist | Refused. Review both files. |
+| A crash between the file and its receipt | The file stays without a receipt and its ID is not reused. Create a new backup. |
+
+Encryption keeps the content private. It does not prove who wrote the file, because anyone with the public key can seal another one. Restore therefore still requires the digest from the trusted receipt. The recipient file is not authenticated either. Compare the `recipient` fingerprint in a creation receipt with the one reported when you created the key. Encryption does not protect the running journal, process memory, swap or a restored copy. A backup on the same disk does not survive the loss of that disk.
+
+The algorithm calls follow the [Node 24 crypto reference](https://nodejs.org/docs/latest-v24.x/api/crypto.html), consulted on 2026-12-29. The format has had no external cryptographic review.
 
 ## Import custody
 

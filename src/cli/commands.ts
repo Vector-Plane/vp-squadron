@@ -9,6 +9,7 @@ import { diagnostics } from "../config/doctor.js";
 import { workspace } from "../workspace/index.js";
 import { distribution } from "../distribution/index.js";
 import { lifecycle } from "../backup/index.js";
+import { createRecoveryKey } from "../backup/recipient.js";
 import {
   profiles,
   profile,
@@ -234,7 +235,12 @@ export async function main() {
       command,
     )
   )
-    return lifecycle(command, args, root, homes().data);
+    return lifecycle(command, args, root, homes().data, homes().config);
+  if (command === "backup key create") {
+    const { config, data, state, cache } = homes();
+    const reserved = [state, cache];
+    return createRecoveryKey(args, { config, data, reserved });
+  }
 
   const opt = invocation.option;
   const mission = id(opt("mission", "demo"));

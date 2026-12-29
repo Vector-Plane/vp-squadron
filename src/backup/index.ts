@@ -1,14 +1,19 @@
 import { randomUUID } from "node:crypto";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
+  readFileSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, parse, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, parse } from "node:path";
 import {
   bundleBytes,
+  compactBundle,
   type Data,
   load,
   loadBundle,
@@ -35,6 +40,13 @@ import {
   summary,
   verify,
 } from "./bundle.js";
+import {
+  inside,
+  persistFolder,
+  readIdentity,
+  readRecipient,
+} from "./recipient.js";
+import { fingerprint, readHeader, seal, sealOverhead, unseal } from "./seal.js";
 import { authorizeHistoryExport, days, inventory, reads } from "./inventory.js";
 
 export { dataStatus } from "./inventory.js";
@@ -51,10 +63,6 @@ const excludes = [
 ];
 const transferBytes = 16000000;
 type Bundle = ReturnType<typeof bundle>;
-const inside = (parent: string, path: string) => {
-  const rel = relative(parent, path);
-  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
-};
 
 function ownerOnly(path: string, dir: boolean) {
   const stat = statSync(path);
@@ -66,7 +74,12 @@ function ownerOnly(path: string, dir: boolean) {
     "Private owner-only storage required",
   );
 }
-function location(root: string, home: string, id: string, snapshot: boolean) {
+export function location(
+  root: string,
+  home: string,
+  id: string,
+  snapshot: boolean,
+) {
   check(
     typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,47}$/.test(id),
     "Use --id with 1–48 lowercase letters, digits or hyphens",
@@ -81,11 +94,62 @@ function location(root: string, home: string, id: string, snapshot: boolean) {
     if (existsSync(path)) ownerOnly(path, true);
   return file;
 }
+const sealedName = (file: string) =>
+  safe(dirname(file), basename(file, ".yaml") + ".sealed");
+
+function readSealed(file: string) {
+  check(
+    statSync(file).size <= bundleBytes + sealOverhead,
+    "Oversized sealed backup",
+  );
+  const data = readFileSync(file);
+  return { data, digest: digest(data) };
+}
+
+function sealedSource(file: string) {
+  const sealed = sealedName(file);
+  if (!existsSync(sealed)) return;
+  check(!existsSync(file), "Two backup files share this ID. Review both");
+  ownerOnly(sealed, false);
+  return sealed;
+}
+
+// Proves which file this is. The content stays unread and unverified.
+function sealedProof(file: string, id: string) {
+  const { data, digest } = readSealed(file);
+  const { header } = readHeader(data);
+  check(header.id === id, "Sealed backup carries a different ID");
+  return {
+    digest,
+    bytes: data.length,
+    createdAt: header.createdAt,
+    recipient: header.recipient,
+  };
+}
+
 function receive(file: string, o: Data, snapshot: boolean, writing: boolean) {
+  const sealed = snapshot ? sealedSource(file) : undefined;
+  if (sealed) file = sealed;
   check(existsSync(file), "Unknown local bundle");
+  check(
+    sealed || o.identity === undefined,
+    "This backup is not encrypted. Omit --identity",
+  );
   ownerOnly(file, false);
   let value: Data, actual: string;
-  if (snapshot) {
+  let opened: { contentDigest: string; recipient: string } | undefined;
+  if (sealed) {
+    const identity = readIdentity(o.identity);
+    const read = readSealed(file);
+    const { header, content } = unseal(read.data, identity);
+    value = compactBundle(content);
+    actual = read.digest;
+    check(
+      header.id === o.id && header.createdAt === value.metadata?.createdAt,
+      "Sealed backup header does not match its content",
+    );
+    opened = { contentDigest: digest(content), recipient: header.recipient };
+  } else if (snapshot) {
     const read = loadBundle(file);
     value = read.value;
     actual = digest(read.data);
@@ -98,7 +162,7 @@ function receive(file: string, o: Data, snapshot: boolean, writing: boolean) {
     actual = checksum(file);
     check(actual === digest(yaml(value)), "Noncanonical or changed bundle");
   }
-  verify(value as Bundle, o.id, snapshot ? "Snapshot" : "Transfer");
+  verify(value as Bundle, o.id, snapshot ? "Snapshot" : "Transfer", !!sealed);
   check(
     !writing || o.digest,
     "Supply --digest from the trusted creation receipt",
@@ -112,12 +176,22 @@ function receive(file: string, o: Data, snapshot: boolean, writing: boolean) {
     digest: actual,
     bytes: statSync(file).size,
     createdAt: value.metadata.createdAt,
+    ...opened,
   };
 }
-function save(file: string, data: string) {
+function save(file: string, data: string | Buffer) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   ownerOnly(dirname(file), true);
-  writeFileSync(file, data, { flag: "wx", mode: 0o600, flush: true });
+  const fd = openSync(file, "wx", 0o600);
+  try {
+    writeFileSync(fd, data, { flush: true });
+  } catch (error) {
+    // A full disk must not keep an unusable file under an immutable ID.
+    unlinkSync(file);
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function capacity(folder: string, bytes: number) {
@@ -135,7 +209,7 @@ function capacity(folder: string, bytes: number) {
   );
 }
 
-function restore(root: string, o: Data, file: string, execute: boolean) {
+export function restore(root: string, o: Data, file: string, execute: boolean) {
   const start = performance.now();
   check(!readdirSync(root).length, "Restore requires a new empty target");
   const {
@@ -223,11 +297,30 @@ function restore(root: string, o: Data, file: string, execute: boolean) {
   }
 }
 
+// Without the key only the file identity can be compared with its receipt.
+function reviewUnopened(db: Journal, file: string, o: Data) {
+  const proof = sealedProof(file, o.id);
+  const receipt = db.records.get("data/backups/" + o.id + ".yaml");
+  check(
+    (o.digest === undefined || o.digest === proof.digest) &&
+      (receipt ? receipt.spec.digest === proof.digest : o.digest),
+    "Missing or mismatched creation receipt",
+  );
+  return {
+    ...proof,
+    id: o.id,
+    status: "CONTENT_NOT_OPENED",
+    signature: "UNVERIFIED",
+    next: "Repeat with --identity FILE to verify the content.",
+  };
+}
+
 export async function lifecycle(
   command: string,
   o: Data,
   root: string,
   home: string,
+  config: string,
 ) {
   const execute = o.execute === true && !o.dry && !o["dry-run"];
   const isSnapshot = command.startsWith("backup ");
@@ -236,6 +329,7 @@ export async function lifecycle(
   const id = isReport ? "review" : o.id;
   check(isAbsolute(root) && root !== parse(root).root, "Use a scoped project");
   safe(parse(root).root, root);
+  const sealing = command === "backup create" && o.encrypt === true;
   const file = isReport ? "" : location(root, home, id, isSnapshot);
   if (command === "backup restore") return restore(root, o, file, execute);
   const action = new Map([
@@ -254,8 +348,9 @@ export async function lifecycle(
   let lease: ReturnType<Journal["lease"]> | undefined;
   try {
     function guard() {
-      if (command === "backup create") authorizeHistoryExport(db, id);
-      else {
+      if (command === "backup create") {
+        authorizeHistoryExport(db, id, sealing);
+      } else {
         for (const name of reads) enforce(db, name, id);
         if (!isReport) enforce(db, "handoff.export", id);
       }
@@ -296,8 +391,11 @@ export async function lifecycle(
       );
     };
     check(
-      !cfg.requireEncryption || (isReport && !execute),
-      "Storage encryption required by policy but unavailable",
+      !cfg.requireEncryption ||
+        isReport ||
+        sealing ||
+        command === "backup verify",
+      "Plaintext transfers are refused by requireEncryption",
     );
     if (isReport) {
       const report = inventory(db, limit);
@@ -310,6 +408,12 @@ export async function lifecycle(
       return { ...report, recorded: execute };
     }
     if (command === "backup verify" || command === "import") {
+      const sealed = isSnapshot ? sealedSource(file) : undefined;
+      if (sealed && o.identity === undefined) {
+        const report = reviewUnopened(db, sealed, o);
+        if (execute) record("verification", report);
+        return { ...report, recorded: execute };
+      }
       const { spec, ...proof } = receive(
         file,
         o,
@@ -367,6 +471,7 @@ export async function lifecycle(
     const group = isSnapshot ? "backups" : "exports";
     check(
       !existsSync(file) &&
+        !(isSnapshot && existsSync(sealedName(file))) &&
         !db.records.has("data/" + group + "/" + id + ".yaml"),
       "Use a fresh immutable bundle ID",
     );
@@ -388,16 +493,20 @@ export async function lifecycle(
         };
     const kind = isSnapshot ? "Snapshot" : "Transfer";
     const value = bundle(id, kind, spec);
-    verify(value, id, kind);
+    verify(value, id, kind, sealing);
     if (lease) db.heartbeat(lease);
     const data = isSnapshot ? JSON.stringify(value) : yaml(value);
-    const bytes = Buffer.byteLength(data);
     check(
-      bytes <= (isSnapshot ? bundleBytes : transferBytes),
+      Buffer.byteLength(data) <= (isSnapshot ? bundleBytes : transferBytes),
       isSnapshot
         ? "Snapshot exceeds 64 MiB. Archive and review history first"
         : "Bundle exceeds 16 MB. Use a smaller scoped export",
     );
+    const recipient = sealing ? readRecipient(config) : undefined;
+    const output = recipient
+      ? seal(Buffer.from(data), recipient, value.metadata)
+      : data;
+    const bytes = Buffer.byteLength(output);
     capacity(dirname(file), bytes);
     const info = {
       id,
@@ -409,6 +518,11 @@ export async function lifecycle(
       scope: isSnapshot ? "project metadata" : (o.scope ?? "summary"),
       classification: "PRIVATE",
       excludes,
+      ...(recipient && {
+        encryption: "X25519-HKDF-SHA256-AES-256-GCM",
+        recipient: fingerprint(recipient),
+        contentDigest: digest(data),
+      }),
     };
     if (!execute) return { ...info, status: "PREVIEW" };
     recheck();
@@ -416,9 +530,13 @@ export async function lifecycle(
       !isSnapshot || hash(policies(db)) === hash(value.spec.policies),
       "Policy changed. Replan.",
     );
-    save(file, data);
+    save(recipient ? sealedName(file) : file, output);
+    persistFolder(dirname(file));
     if (lease) db.heartbeat(lease);
-    const proof = receive(file, { id, digest: digest(data) }, isSnapshot, true);
+    const proof = recipient
+      ? sealedProof(sealedName(file), id)
+      : receive(file, { id, digest: digest(data) }, isSnapshot, true);
+    check(proof.digest === digest(output), "Stored backup changed");
     const result = {
       ...info,
       digest: proof.digest,
