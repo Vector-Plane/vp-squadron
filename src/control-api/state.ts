@@ -110,7 +110,9 @@ function missionProjection(db: Journal, records: Entry[]) {
                 loop.deadlineMs +
                 (n(budget.pausedMs) ?? 0) -
                 (n(task.pausedBeforeMs) ?? 0),
-              t.action === "wait" ? attempt.started + (t.ms ?? NaN) : Infinity,
+              t.action === "wait"
+                ? (n(attempt.resumed) ?? attempt.started) + (t.ms ?? NaN)
+                : Infinity,
             )
           : 0;
         return {

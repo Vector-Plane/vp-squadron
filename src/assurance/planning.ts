@@ -233,6 +233,13 @@ export function budget(db: ProjectView & ChangeBuilder, name: string) {
           task: task.id,
           session,
           started: prior?.started ?? now,
+          // A paused attempt restarts its work under the same reservation.
+          ...(prior?.ended === undefined
+            ? {}
+            : {
+                resumed: now,
+                idleMs: (prior.idleMs ?? 0) + Math.max(0, now - prior.ended),
+              }),
           status,
           worker: "native-local",
           units: 1,
@@ -243,7 +250,7 @@ export function budget(db: ProjectView & ChangeBuilder, name: string) {
           ...prior,
           status,
           ended: now,
-          elapsedMs: now - prior.started,
+          elapsedMs: Math.max(0, now - prior.started - (prior.idleMs ?? 0)),
         };
       }
     }

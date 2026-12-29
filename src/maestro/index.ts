@@ -323,6 +323,21 @@ export class Maestro {
             task(t).started -
             (funds.paused() - (task(t).pausedBeforeMs ?? 0)),
         );
+      // An attempt stopped by a recorded pause continues when resumed. The commit
+      // that interrupted it tells a pause from a crash, also in older journals.
+      const paused = (t: Task) => {
+        const { attemptId } = task(t);
+        const held = funds.current().attempts[attemptId];
+        if (held?.status !== "INTERRUPTED") return false;
+        const cause = db.events.find(({ spec: { record } }) => {
+          const a =
+            record.kind === "Budget" &&
+            record.spec.mission === this.name &&
+            record.spec.attempts[attemptId];
+          return a && a.status === "INTERRUPTED" && a.ended === held.ended;
+        });
+        return cause?.spec.record.spec.status === "SUSPENDED";
+      };
       const step = (t: Task, state: string, extra: Data = {}) =>
         this.change(
           "tasks/" + t.id,
@@ -468,14 +483,18 @@ export class Maestro {
         if (task(t).state === "BLOCKED") return;
         if (
           task(t).state === "RETRYING" &&
+          !paused(t) &&
           task(t).attempt >= Math.min(loop.costBudget, loop.maxAttempts)
         ) {
           write(step(t, "BLOCKED"));
           return;
         }
         while (["READY", "RETRYING", "ASSIGNED"].includes(task(t).state)) {
+          const continued = task(t).state === "RETRYING" && paused(t);
           const attemptId =
-            task(t).state === "ASSIGNED" ? task(t).attemptId : randomUUID();
+            continued || task(t).state === "ASSIGNED"
+              ? task(t).attemptId
+              : randomUUID();
           const verdict = decide(db, t.action, t.id, {
             actor: "native-local",
             task: t.id,
@@ -525,7 +544,7 @@ export class Maestro {
               audit(db, verdict),
               step(t, "ASSIGNED", {
                 documentation: { id: doc.record.metadata.id, ...pack },
-                attempt: task(t).attempt + 1,
+                attempt: task(t).attempt + (continued ? 0 : 1),
                 attemptId,
                 policyDecision: verdict.id,
                 lockDigest: pins.digest,
