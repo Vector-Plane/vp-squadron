@@ -187,7 +187,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Planning | Editors | Integration |
 | --- | --- | --- |
-| ✅ IDE impact planning | ⬜ VS Code extension | ⬜ IDE controls |
+| ✅ IDE impact planning | 🟡 VS Code extension | ⬜ IDE controls |
 | 🟡 Editor discovery | ⬜ Cursor extension | ⬜ Agent plugin bridge |
 | 🟡 Compatibility reports | ⬜ JetBrains plugin | ⬜ IDE marketplace publishing |
 | 🟡 Extension manifest checks | ⬜ Antigravity plugin | ⬜ IDE workspace handoff |

@@ -1,0 +1,106 @@
+{
+  "name": "squadron-vscode",
+  "displayName": "VectorPlane Squadron",
+  "description": "Read-only view of the local Squadron missions in this folder",
+  "version": "0.1.0",
+  "publisher": "vectorplane",
+  "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE.md",
+  "engines": {
+    "vscode": "^1.103.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:.squadron/state.sqlite"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Squadron starts a local program, so it stays off until you trust the folder."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Squadron reads a journal on the local disk."
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Squadron",
+      "properties": {
+        "squadron.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path of the Squadron command, outside the open folders. Folder and workspace settings are ignored."
+        },
+        "squadron.nodePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path of Node 24.14 or later in the 24.x line. Leave empty when the editor already finds that version in PATH."
+        }
+      }
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "squadron.missions",
+          "name": "Squadron"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "squadron.refresh",
+        "title": "Refresh",
+        "category": "Squadron",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "squadron.openDetail",
+        "title": "Open Mission Detail",
+        "category": "Squadron"
+      },
+      {
+        "command": "squadron.prepareCommand",
+        "title": "Prepare Command in Terminal",
+        "category": "Squadron"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "squadron.openDetail",
+          "when": "false"
+        },
+        {
+          "command": "squadron.prepareCommand",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "squadron.refresh",
+          "when": "view == squadron.missions",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "squadron.openDetail",
+          "when": "view == squadron.missions && viewItem == mission"
+        },
+        {
+          "command": "squadron.prepareCommand",
+          "when": "view == squadron.missions && viewItem =~ /^(mission|project)$/"
+        }
+      ]
+    }
+  }
+}
