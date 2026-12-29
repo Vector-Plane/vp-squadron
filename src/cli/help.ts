@@ -32,6 +32,8 @@ cd into the approved workspace first. --target must be an existing descendant or
     Read-only stall check. Follows for 1 to 3600 seconds, one line per change.
   recovery release [--target DIR] [--execute --confirm DIGEST]
     Review and lift the quarantine of a restored or imported project.
+  recovery settle [--target DIR] [--id RECEIPT] [--execute --confirm DIGEST]
+    List open receipts from an imported copy, or cancel one after a preview.
   runtime status [--offline]            local resource sample and parallel limit
   architecture fitness [--target DIR]   agents capabilities
   ask --preview [--optimize] [--consensus] [--agent NAME] [--budget BYTES] "QUESTION"

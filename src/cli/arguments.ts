@@ -242,14 +242,18 @@ export function parseInvocation(argv: string[]) {
   }
 
   if (
-    raw === "recovery release" &&
+    (raw === "recovery release" || raw === "recovery settle") &&
     (duplicateOption ||
       positionals.length !== 2 ||
       !!v.execute !== (v.confirm !== undefined) ||
+      (raw === "recovery release"
+        ? v.id !== undefined
+        : v.execute && v.id === undefined) ||
       (v.target !== undefined && !String(v.target).trim()) ||
       Object.keys(v).some(
         (k) =>
           ![
+            "id",
             "target",
             "execute",
             "confirm",
@@ -262,7 +266,7 @@ export function parseInvocation(argv: string[]) {
       ))
   )
     return rejectArguments(
-      "Preview recovery release first, then repeat with --execute --confirm DIGEST.",
+      `Preview ${raw} first, then repeat with --execute --confirm DIGEST.`,
     );
   if (
     ["encrypt", "identity", "output"].some((k) => v[k] !== undefined) &&

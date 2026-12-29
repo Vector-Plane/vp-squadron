@@ -193,7 +193,9 @@ export function diagnose(value: unknown, sentAt: number) {
   );
   const reason =
     value.phase === "BLOCKED"
-      ? "RECONCILIATION_REQUIRED"
+      ? "heldByPause" in value && value.heldByPause === true
+        ? "LEFTOVER_PAUSE_REQUEST"
+        : "RECONCILIATION_REQUIRED"
       : windows.some((w) => w.state === "MISSED" || w.state === "OVERDUE")
         ? "MISSED_START_WINDOW"
         : waiting
@@ -203,7 +205,7 @@ export function diagnose(value: unknown, sentAt: number) {
             : null;
   return {
     status:
-      reason === "RECONCILIATION_REQUIRED" || reason === "MISSED_START_WINDOW"
+      value.phase === "BLOCKED" || reason === "MISSED_START_WINDOW"
         ? "BLOCKED"
         : "OBSERVED",
     nextWriterCheck,
@@ -219,7 +221,9 @@ export function diagnose(value: unknown, sentAt: number) {
         ? "REVIEW_MISSED_OCCURRENCE"
         : reason === "RECONCILIATION_REQUIRED"
           ? "CHECK_JOURNAL_BEFORE_RETRY"
-          : "OBSERVE",
+          : reason === "LEFTOVER_PAUSE_REQUEST"
+            ? "RUN_MISSION_RESUME_THEN_RESTART_SUPERVISOR"
+            : "OBSERVE",
     agents: "UNKNOWN",
     providerUsage: "UNAVAILABLE",
   };

@@ -1,4 +1,17 @@
-import { unresolvedCommands, continuityView } from "../domain/continuity.js";
+import {
+  commandPhase,
+  continuityView,
+  unresolvedCommands,
+} from "../domain/continuity.js";
+import {
+  command,
+  commandPath,
+  failCommand,
+  finishCommand,
+  pausable,
+  pauseCommand,
+  settleCommands,
+} from "./commands.js";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -7,10 +20,11 @@ import { Maestro } from "./index.js";
 import { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
 import { admitWriter } from "../storage/quarantine.js";
-import { enforce } from "../governance/index.js";
+import { audit, enforce } from "../governance/index.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
 import type { Lease, LeaseAdmission } from "../domain/journal.js";
+import type { Entry } from "../domain/record.js";
 
 import {
   describeWindow,
@@ -38,12 +52,20 @@ const blocked = {
   status: "BLOCKED",
   reason: "RECONCILIATION_REQUIRED",
 } as const;
+// A repeated request is still refused, so callers keep the same exit status.
+// The original's state tells a caller whose first reply was lost what happened.
+const duplicate = (original: { status: string; expiresAt?: string }) => ({
+  status: "BLOCKED",
+  reason: "DUPLICATE_REQUEST",
+  original,
+});
 
 function admission(
   db: Journal,
   mission: string,
   action: Job["action"],
   custody: string,
+  own?: Entry,
 ) {
   const motor = new Maestro(db, mission);
   const scope = { mission };
@@ -55,8 +77,10 @@ function admission(
     scope,
   );
   const plan = motor.get("mission");
-  check(!existsSync(motor.flag), "Pending pause");
-  check(unresolvedCommands(db.records, mission) === 0, "Uncertain effect");
+  // A pause left on a suspended mission was meant for an execution that ended.
+  // The explicit resume supersedes it. An automatic recovery never does.
+  check(plan.state === "SUSPENDED" || !existsSync(motor.flag), "Pending pause");
+  check(unresolvedCommands(db.records, mission, own) === 0, "Uncertain effect");
   const binding = hash([
     db.root,
     custody,
@@ -70,16 +94,40 @@ function admission(
     motor.get("loop"),
     policy.policyHash,
   ]);
-  return { motor, plan, binding };
+  return { motor, plan, binding, policy };
+}
+
+// Derived from the stored intent, so existing queue files need no new field.
+// The expiry distinguishes two requests for the same plan.
+const receiptKey = (j: Job) =>
+  hash([j.binding, j.session, j.expires]).slice(0, 32);
+const requestHash = (action: string, binding: string, session: string | null) =>
+  hash([action, binding, session]);
+
+// A settled receipt is final, whoever settled it, and retires its intent.
+function settledResult(db: Journal, path: string) {
+  const receipt = db.records.get(path);
+  if (!receipt || commandPhase(receipt.spec) !== "SETTLED") return null;
+  const { status } = receipt.spec;
+  return {
+    state: ["SUSPENDED", "FINISHED"].includes(status)
+      ? String(status)
+      : blocked.status,
+    sequence: db.seq,
+  };
 }
 
 // This is a private dispatch intent. Only the journal determines mission
 // state, task ownership, remaining budget and checkpoint eligibility.
+// A claim first commits a receipt to the journal under the writer lease.
+// Until then nothing was dispatched, so an unclaimed intent has no receipt.
 export class MissionQueue {
   private jobs: Job[] = [];
   private active?: { db: Journal; motor: Maestro; lease: Lease };
   private busy = false;
   private stalled = false;
+  private opened = false;
+  private reviewing?: NodeJS.Timeout;
   private closing = false;
   private draining = false;
   private wake?: NodeJS.Timeout;
@@ -203,6 +251,60 @@ export class MissionQueue {
     );
     enforce(db, "host.read", "maestro");
   }
+  // Settle receipts the journal can prove. Without an intent left in this
+  // queue, nothing will recover an interrupted claim automatically.
+  private sweep() {
+    const db: Journal = new Journal(this.root, false, false, () =>
+      this.guard(db),
+    );
+    try {
+      this.guard(db);
+      return settleCommands(db, {
+        takeover: (_, r) =>
+          r.spec.origin === "supervisor" &&
+          !this.jobs.some((j) => j.mission === r.spec.mission),
+      });
+    } finally {
+      db.close();
+    }
+  }
+  // A lease can outlive the process that held it. Review again when it ends.
+  private review() {
+    clearTimeout(this.reviewing);
+    if (this.closing || this.draining) return;
+    let retry: number | null = Date.now() + 5000;
+    if (!this.active)
+      try {
+        retry = this.sweep();
+      } catch {
+        // Receipts stay open and keep blocking their own missions.
+        retry = Date.now() + 30000;
+      }
+    if (retry !== null)
+      this.reviewing = setTimeout(
+        () => this.review(),
+        Math.max(1000, retry - Date.now() + 100),
+      ).unref();
+  }
+  private pause({ db, motor, lease }: NonNullable<MissionQueue["active"]>) {
+    const key = hash(["pause", lease.owner]).slice(0, 32);
+    const prior = db.records.get(commandPath(key));
+    if (prior) return duplicate({ status: String(prior.spec.status) });
+    check(!existsSync(motor.flag) && pausable(motor, lease), "No active work");
+    const mission = motor.name;
+    return pauseCommand(
+      db,
+      motor,
+      lease,
+      key,
+      {
+        mission,
+        origin: "supervisor",
+        requestHash: hash(["pause", lease.owner]),
+      },
+      enforce(db, "mission.pause", mission, { mission }),
+    );
+  }
   request(verb: string, mission: string, due?: string, latest?: string) {
     if (verb === "stop") {
       const cancelled = this.closing
@@ -216,134 +318,181 @@ export class MissionQueue {
         (!this.draining || ["status", "doctor", "pause"].includes(verb)),
       "Draining",
     );
-    const db = this.active?.db ?? new Journal(this.root, false, true);
+    if (this.active)
+      return this.answer(this.active.db, verb, mission, due, latest);
+    const db = new Journal(this.root, false, true);
     try {
       this.guard(db);
-      if (verb === "drain") {
-        db.current();
-        this.draining = true;
-        if (!this.active) this.cancel.abort();
-        clearTimeout(this.wake);
-        if (!this.busy) this.closed();
-        return { status: "DRAINING", cancelled: 0 };
-      }
-      if (verb === "status" || verb === "doctor") {
-        enforce(db, "mission.inspect", "journal");
-        const observation = observeStatus(db);
-        const writer = db.writerStatus();
-        if (this.active)
-          check(
-            writer?.owner === this.active.lease.owner &&
-              writer.expires > Date.now(),
-            "Stale worker",
-          );
-        const now = Date.now();
-        const windows = this.jobs.flatMap((j) =>
-          j.window
-            ? [
-                {
-                  ...describeWindow(j.window),
-                  state: j.claimed
-                    ? "CLAIMED"
-                    : j.window.missed
-                      ? "MISSED"
-                      : now >= j.window.latest
-                        ? "OVERDUE"
-                        : now >= j.window.due
-                          ? "DUE"
-                          : "SCHEDULED",
-                },
-              ]
-            : [],
-        );
-        this.guard(db);
-        db.current();
-        return {
-          status: "OBSERVED",
-          observedAt: new Date(now).toISOString(),
-          writerRefusals: this.writerRefusals,
-          nextWriterCheck: this.writerCheckAt
-            ? new Date(this.writerCheckAt).toISOString()
-            : null,
-          windows,
-          instance: this.instance,
-          started: this.started,
-          phase: this.stalled
-            ? "BLOCKED"
-            : this.active
-              ? "RUNNING"
-              : this.writerCheckAt !== null
-                ? "WAITING_WRITER"
-                : this.busy
-                  ? "RECOVERING"
-                  : this.jobs.some((j) => !j.window?.missed)
-                    ? "WAITING"
-                    : this.jobs.length
-                      ? "REVIEW_REQUIRED"
-                      : "IDLE",
-          queueDepth:
-            this.jobs.length -
-            (this.busy && this.writerCheckAt === null ? 1 : 0),
-          activeTasks: this.active ? observation.tasks.active : 0,
-          executor: "native-local",
-          agents: "UNKNOWN",
-          last: this.last,
-        };
-      }
-      check(!this.stalled, "Reconciliation required");
-      if (verb === "pause") {
-        check(
-          this.active && !existsSync(this.active.motor.flag),
-          "No active work",
-        );
-        db.heartbeat(this.active.lease);
-        return this.active.motor.pause();
-      }
-      check(
+      // Settling writes through its own connection, so it precedes the snapshot.
+      if (
+        !this.stalled &&
         (verb === "submit" || verb === "resume") &&
-          this.jobs.length < capacity &&
-          !this.jobs.some((j) => j.mission === mission),
-        "Duplicate or full",
-      );
-      const { plan, binding } = admission(db, mission, verb, this.custody);
-      check(
-        plan.state === (verb === "submit" ? "PLANNING" : "SUSPENDED"),
-        "Mission unavailable",
-      );
-      if (verb === "resume")
+        unresolvedCommands(db.records, mission)
+      )
+        this.sweep();
+      return db.snapshot(() => this.answer(db, verb, mission, due, latest));
+    } finally {
+      db.close();
+    }
+  }
+  private answer(
+    db: Journal,
+    verb: string,
+    mission: string,
+    due?: string,
+    latest?: string,
+  ) {
+    this.guard(db);
+    if (verb === "drain") {
+      db.current();
+      this.draining = true;
+      if (!this.active) this.cancel.abort();
+      clearTimeout(this.wake);
+      clearTimeout(this.reviewing);
+      if (!this.busy) this.closed();
+      return { status: "DRAINING", cancelled: 0 };
+    }
+    if (verb === "status" || verb === "doctor") {
+      enforce(db, "mission.inspect", "journal");
+      const observation = observeStatus(db);
+      const writer = db.writerStatus();
+      if (this.active)
         check(
-          continuityView(db)(mission).checkpoint.status === "CONSISTENT",
-          "Checkpoint requires review",
+          writer?.owner === this.active.lease.owner &&
+            writer.expires > Date.now(),
+          "Stale worker",
         );
       const now = Date.now();
-      const window =
-        due !== undefined
-          ? startWindow(binding, now, due, latest ?? "")
-          : undefined;
-      const job: Job = {
-        ...(window ? { window } : {}),
-        action: verb,
-        mission,
-        binding: scheduleBinding(binding, window),
-        session: plan.session ?? null,
-        expires: now + lifetime,
-        claimed: null,
-        recovered: false,
-      };
+      const windows = this.jobs.flatMap((j) =>
+        j.window
+          ? [
+              {
+                ...describeWindow(j.window),
+                state: j.claimed
+                  ? "CLAIMED"
+                  : j.window.missed
+                    ? "MISSED"
+                    : now >= j.window.latest
+                      ? "OVERDUE"
+                      : now >= j.window.due
+                        ? "DUE"
+                        : "SCHEDULED",
+              },
+            ]
+          : [],
+      );
+      this.guard(db);
       db.current();
-      this.save([...this.jobs, job]);
-      setImmediate(() => this.start());
       return {
-        status: "QUEUED",
-        ...(window ? describeWindow(window) : {}),
-        expiresAt: new Date(job.expires).toISOString(),
+        status: "OBSERVED",
+        observedAt: new Date(now).toISOString(),
+        writerRefusals: this.writerRefusals,
+        nextWriterCheck: this.writerCheckAt
+          ? new Date(this.writerCheckAt).toISOString()
+          : null,
+        windows,
+        instance: this.instance,
+        started: this.started,
+        phase: this.stalled
+          ? "BLOCKED"
+          : this.active
+            ? "RUNNING"
+            : this.writerCheckAt !== null
+              ? "WAITING_WRITER"
+              : this.busy
+                ? "RECOVERING"
+                : this.jobs.some((j) => !j.window?.missed)
+                  ? "WAITING"
+                  : this.jobs.length
+                    ? "REVIEW_REQUIRED"
+                    : "IDLE",
+        queueDepth:
+          this.jobs.length -
+          (this.busy && !this.stalled && this.writerCheckAt === null ? 1 : 0),
+        // Automatic recovery never overrides a pause left by a dead execution.
+        heldByPause:
+          this.stalled &&
+          this.jobs.some(
+            (j) => j.claimed && existsSync(new Maestro(db, j.mission).flag),
+          ),
+        activeTasks: this.active ? observation.tasks.active : 0,
+        executor: "native-local",
+        agents: "UNKNOWN",
+        last: this.last,
       };
-    } finally {
-      if (this.active?.db !== db) db.close();
     }
+    check(!this.stalled, "Reconciliation required");
+    if (verb === "pause") {
+      check(this.active, "No active work");
+      db.heartbeat(this.active.lease);
+      return this.pause(this.active);
+    }
+    check(verb === "submit" || verb === "resume", "Unknown command");
+    const queued = this.jobs.find((j) => j.mission === mission);
+    const { plan, binding } = admission(
+      db,
+      mission,
+      verb,
+      this.custody,
+      queued && db.records.get(commandPath(receiptKey(queued))),
+    );
+    // A lost reply may repeat the request. Report it instead of adding work.
+    const requested = scheduleBinding(
+      binding,
+      due !== undefined
+        ? { due: Date.parse(due), latest: Date.parse(latest ?? "") }
+        : undefined,
+    );
+    if (queued?.action === verb && queued.binding === requested)
+      return duplicate({
+        status: queued.claimed ? "CLAIMED" : "QUEUED",
+        ...(queued.window ? describeWindow(queued.window) : {}),
+        expiresAt: new Date(queued.expires).toISOString(),
+      });
+    check(!queued && this.jobs.length < capacity, "Duplicate or full");
+    if (verb === "submit" && plan.state !== "PLANNING") {
+      const request = requestHash(verb, requested, null);
+      const receipt = [...db.records.values()].findLast(
+        (r) => r.spec.origin === "supervisor" && r.spec.requestHash === request,
+      );
+      if (receipt) return duplicate({ status: String(receipt.spec.status) });
+    }
+    check(
+      plan.state === (verb === "submit" ? "PLANNING" : "SUSPENDED"),
+      "Mission unavailable",
+    );
+    if (verb === "resume")
+      check(
+        !continuityView(db)(mission).resumeRefusal,
+        "Checkpoint requires review",
+      );
+    const now = Date.now();
+    const window =
+      due !== undefined
+        ? startWindow(binding, now, due, latest ?? "")
+        : undefined;
+    const job: Job = {
+      ...(window ? { window } : {}),
+      action: verb,
+      mission,
+      binding: scheduleBinding(binding, window),
+      session: plan.session ?? null,
+      expires: now + lifetime,
+      claimed: null,
+      recovered: false,
+    };
+    db.current();
+    this.save([...this.jobs, job]);
+    setImmediate(() => this.start());
+    return {
+      status: "QUEUED",
+      ...(window ? describeWindow(window) : {}),
+      expiresAt: new Date(job.expires).toISOString(),
+    };
   }
   stop() {
     if (this.closing) return;
+    const claimed = this.jobs.some((j) => j.claimed);
     if (this.jobs.length)
       atomic(
         this.file + ".stopped-" + this.instance,
@@ -359,14 +508,21 @@ export class MissionQueue {
     }
     this.closing = true;
     clearTimeout(this.wake);
+    clearTimeout(this.reviewing);
     this.cancel.abort();
     if (this.active) {
       try {
         this.guard(this.active.db);
         this.active.db.heartbeat(this.active.lease);
-        this.active.motor.pause();
+        this.pause(this.active);
       } catch {
         // On a denied pause let the already bounded operation drain.
+      }
+    } else if (claimed && !this.busy) {
+      try {
+        this.sweep();
+      } catch {
+        // The open receipt stays visible. The next start settles it.
       }
     }
     if (!this.busy) this.closed();
@@ -385,14 +541,21 @@ export class MissionQueue {
   }
   start() {
     clearTimeout(this.wake);
-    if (
-      this.busy ||
-      this.closing ||
-      this.draining ||
-      this.stalled ||
-      !this.jobs.length
-    )
-      return;
+    if (this.busy || this.closing || this.draining) return;
+    const opening = !this.opened;
+    this.opened = true;
+    if (opening) {
+      this.review();
+      const claim = this.stalled && this.jobs.find((j) => j.claimed);
+      if (claim) {
+        // Review a held claim once per start. Dispatch refuses to execute it
+        // while the queue is stalled.
+        this.busy = true;
+        void this.settle(claim);
+        return;
+      }
+    }
+    if (this.stalled || !this.jobs.length) return;
     const now = Date.now();
     try {
       this.reconcile(now);
@@ -577,9 +740,7 @@ export class MissionQueue {
 
   private async dispatch(j: Job, gate?: LeaseAdmission) {
     check(
-      !this.closing &&
-        Date.now() < j.expires &&
-        journalCustody(this.root) === this.custody,
+      !this.closing && journalCustody(this.root) === this.custody,
       "Stale intent",
     );
     const db: Journal = new Journal(this.root, false, false, () =>
@@ -587,11 +748,25 @@ export class MissionQueue {
     );
     try {
       this.guard(db);
-      const { plan, motor, binding } = admission(
+      // A crash can separate a committed event from its YAML view.
+      if (j.claimed) db.project(true);
+      const key = receiptKey(j);
+      const path = commandPath(key);
+      if (db.records.has(path)) {
+        settleCommands(db, { mission: j.mission });
+        const settled = settledResult(db, path);
+        if (settled) {
+          this.stalled = false;
+          return settled;
+        }
+      }
+      check(!this.stalled && Date.now() < j.expires, "Stale intent");
+      const { plan, motor, binding, policy } = admission(
         db,
         j.mission,
         j.action,
         this.custody,
+        db.records.get(path),
       );
       check(j.binding === scheduleBinding(binding, j.window), "Plan changed");
       if (
@@ -599,7 +774,7 @@ export class MissionQueue {
         plan.session === j.claimed &&
         ["FINISHED", "SUSPENDED", "BLOCKED"].includes(plan.state)
       ) {
-        // The terminal transition and its checkpoint are separate commits.
+        // Earlier builds commit a terminal transition before its checkpoint.
         // Retain an interrupted claim for reconciliation until both agree.
         check(
           continuityView(db)(j.mission).checkpoint.status === "CONSISTENT",
@@ -626,18 +801,35 @@ export class MissionQueue {
       }
       if (resume)
         check(
-          continuityView(db)(j.mission).checkpoint.status === "CONSISTENT",
+          !continuityView(db)(j.mission).resumeRefusal,
           "Checkpoint requires review",
         );
-      const result = await motor.run(
+      const receipt = () => [
+        audit(db, policy),
+        command(
+          db,
+          key,
+          {
+            requestHash: requestHash(j.action, j.binding, j.session),
+            decision: policy.id,
+            action: resume ? "resume" : "run",
+            mission: j.mission,
+            origin: "supervisor",
+            ...(recovering ? { recovers: j.claimed } : {}),
+          },
+          "PENDING",
+        ),
+      ];
+      // Maestro admits only the open receipt it is handed.
+      if (recovering) db.commit(receipt());
+      // Maestro honors a pause aimed at a new execution by itself.
+      const pausing = () => recovering && existsSync(motor.flag);
+      const run = motor.run(
         resume,
         (lease) => {
           db.current();
           this.guard(db);
-          check(
-            Date.now() < j.expires && !existsSync(motor.flag),
-            "Expired or pausing",
-          );
+          check(Date.now() < j.expires && !pausing(), "Expired or pausing");
           enforce(db, "inventory", j.mission, { mission: j.mission });
           enforce(db, "git.read", "repository", { mission: j.mission });
           const observed = discover(this.root);
@@ -648,10 +840,7 @@ export class MissionQueue {
           );
           db.heartbeat(lease, 30000);
           this.guard(db);
-          check(
-            Date.now() < j.expires && !existsSync(motor.flag),
-            "Stale claim",
-          );
+          check(Date.now() < j.expires && !pausing(), "Stale claim");
           const now = Date.now();
           check(this.jobs.includes(j), "Intent changed");
           check(
@@ -661,6 +850,7 @@ export class MissionQueue {
                 now < j.window.latest),
             "Outside start window",
           );
+          if (!recovering) db.commit(receipt(), lease);
           this.save(
             this.jobs.map((other) =>
               other === j
@@ -671,7 +861,28 @@ export class MissionQueue {
           this.active = { db, motor, lease };
         },
         gate,
+        recovering ? db.records.get(path) : undefined,
       );
+      let result;
+      try {
+        result = await run;
+      } catch (error) {
+        try {
+          failCommand(db, path);
+        } catch {
+          // An open receipt keeps blocking dispatch until it is reconciled.
+        }
+        const settled = settledResult(db, path);
+        if (settled) return settled;
+        throw error;
+      }
+      try {
+        finishCommand(db, path, String(result.state));
+      } catch {
+        // Another writer won the lease. The journal still proves the result
+        // for the next settlement.
+        this.review();
+      }
       return { state: String(result.state), sequence: db.seq };
     } finally {
       this.active = undefined;

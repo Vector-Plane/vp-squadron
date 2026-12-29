@@ -188,6 +188,12 @@ export async function main() {
       execute: o.execute && !o.dry,
       confirm: v.confirm as string | undefined,
     });
+  if (command === "recovery settle")
+    return (await import("../recovery/settle.js")).settleImported(root, {
+      id: v.id as string | undefined,
+      execute: o.execute && !o.dry,
+      confirm: v.confirm as string | undefined,
+    });
   if (command.startsWith("decision ")) {
     const { decisionCommand } = await import("./decision.js");
     return decisionCommand(root, invocation);

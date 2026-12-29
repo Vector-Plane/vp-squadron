@@ -18,6 +18,7 @@ import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
 import { recognize, recall } from "../knowledge/index.js";
 import { Maestro } from "../maestro/index.js";
+import { settleCommands } from "../maestro/commands.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
@@ -243,8 +244,16 @@ export async function projectCommand({
         return new Maestro(db, mission).plan(graph, graph?.loop);
       }
       case "mission run":
-      case "mission resume":
-        return await new Maestro(db, mission).run(command.endsWith("resume"));
+      case "mission resume": {
+        const resume = command === "mission resume";
+        enforce(db, resume ? "mission.resume" : "mission.run", mission, {
+          mission,
+        });
+        // An explicit resume takes over an execution that ended without a
+        // result. Nothing settles while a writer lease is live.
+        settleCommands(db, { mission, takeover: () => resume });
+        return await new Maestro(db, mission).run(resume);
+      }
       case "mission status": {
         const inspect = () =>
           enforce(db, "mission.inspect", mission, { mission }).policyHash;

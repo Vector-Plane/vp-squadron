@@ -3,13 +3,24 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { randomBytes, timingSafeEqual, randomUUID } from "node:crypto";
-import { readFileSync, unlinkSync, writeFileSync, lstatSync } from "node:fs";
+import { timingSafeEqual, randomUUID } from "node:crypto";
+import { readFileSync, lstatSync } from "node:fs";
 import { check, safe, pkg, digest } from "../policies/files.js";
 import { decide, enforce, audit } from "../governance/index.js";
 import type { Journal } from "../storage/journal.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { Maestro } from "../maestro/index.js";
+import {
+  command as change,
+  commandPath,
+  failCommand,
+  finishCommand,
+  pauseCommand,
+  pausable,
+  settleCommands,
+} from "../maestro/commands.js";
+import { openCommand } from "../domain/continuity.js";
+import { ServiceKey, random } from "./pairing.js";
 import { bundle } from "../runbook/index.js";
 import { refreshPlan } from "../hosts/index.js";
 import { workbenchAsset, ensureWorkbench } from "./assets.js";
@@ -29,7 +40,6 @@ const headers = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
 };
-const random = () => randomBytes(32).toString("hex");
 function json(res: ServerResponse, status: number, value: unknown) {
   if (res.destroyed || res.writableEnded) return;
   res.writeHead(status, {
@@ -69,7 +79,7 @@ const actions = new Map([
   ["pause", "mission.pause"],
   ["handoff", "handoff.export"],
 ]);
-type Active = { lease: ReturnType<Journal["lease"]>; pause?: string };
+type Active = { lease: ReturnType<Journal["lease"]>; paused?: boolean };
 async function perform(
   db: Journal,
   payload: Data,
@@ -105,14 +115,18 @@ async function perform(
       decision: decision.decision,
     });
   const key = digest(id).slice(0, 32),
-    path = "operations/center/" + key + ".yaml";
-  const before = db.records.get(path);
+    path = commandPath(key);
+  let before = db.records.get(path);
   const requestHash = digest(
     JSON.stringify([action, id, sequence, mission ?? null]),
   );
   if (before) {
     if (before.spec.requestHash !== requestHash)
       return json(res, 409, { error: "Idempotency key already used" });
+    if (openCommand(path, before)) {
+      settleCommands(db, { mission: before.spec.mission });
+      before = db.records.get(path)!;
+    }
     return json(res, 200, {
       status: before.spec.status,
       sequence: db.seq,
@@ -125,40 +139,38 @@ async function perform(
       error: "Journal changed. Refresh before acting.",
       sequence: db.seq,
     });
+  // An explicit resume takes over an execution that ended without a result.
+  // Nothing settles while any writer lease is live.
+  if (action === "run" || action === "resume")
+    settleCommands(db, { mission, takeover: () => action === "resume" });
   const motor = needsMission ? new Maestro(db, mission) : undefined;
-  const command = (status: string) =>
-    db.change(
-      path,
-      "HostRecord",
-      "center-" + key,
-      {
-        category: "control-command",
-        status,
-        requestHash,
-        decision: decision.id,
-        action,
-        mission: mission ?? null,
-      },
-      "CENTER_" + status,
-    );
+  const request = {
+    requestHash,
+    decision: decision.id,
+    action,
+    mission: mission ?? null,
+  };
+  const command = (status: string) => change(db, key, request, status);
   if (action === "pause") {
     // Only the owning Maestro may serialize a pause while holding its fence.
     const worker = active.get(mission);
-    if (!worker || worker.pause || motor!.get("mission").state !== "RUNNING")
+    if (!worker || worker.paused || !pausable(motor!, worker.lease))
       return json(res, 409, {
         error:
-          "Pause requires a running mission owned by this service with no pending pause. Use the owning host otherwise.",
+          "Pause requires a running mission owned by this service with no pending pause. If it is starting, retry in a moment. Use the owning host otherwise.",
       });
-    db.commit([audit(db, decision), command("PENDING")], worker.lease);
-    worker.pause = path;
+    worker.paused = true;
     try {
-      db.heartbeat(worker.lease);
-      const result = motor!.pause();
-      db.commit([command(result.status)], worker.lease);
+      const result = pauseCommand(
+        db,
+        motor!,
+        worker.lease,
+        key,
+        request,
+        decision,
+      );
       return json(res, 200, { ...result, sequence: db.seq });
     } catch {
-      // Preserve PENDING if ownership changed. Never retry an uncertain signal.
-      db.commit([command("REVIEW_REQUIRED")], worker.lease);
       return json(res, 409, {
         error: "Reconcile pause intent with the mission and its checkpoint.",
       });
@@ -173,25 +185,6 @@ async function perform(
     return json(res, 409, { error: "Mission already planned." });
   db.commit([audit(db, decision), command("PENDING")]);
   let worker: Active | undefined;
-  function finish(status: string) {
-    const batch = [command(status)];
-    if (worker?.pause) {
-      const pause = db.records.get(worker.pause);
-      if (pause?.spec.status === "PAUSE_REQUESTED") {
-        const outcome = status === "SUSPENDED" ? "PAUSED" : "REVIEW_REQUIRED";
-        batch.push(
-          db.change(
-            worker.pause,
-            "HostRecord",
-            pause.metadata.id,
-            { ...pause.spec, outcome },
-            "CENTER_PAUSE_" + outcome,
-          ),
-        );
-      }
-    }
-    db.commit(batch);
-  }
   try {
     enforce(db, operation, mission ?? action, mission ? { mission } : {});
     let status = "RECORDED";
@@ -212,7 +205,8 @@ async function perform(
           db.records.get(path),
         )
       ).state;
-    finish(status);
+    if (mission) finishCommand(db, path, status);
+    else db.commit([command(status)]);
     return json(res, 200, {
       status,
       sequence: db.seq,
@@ -224,13 +218,12 @@ async function perform(
     try {
       // The lease callback precedes the first dispatch mutation. A known
       // admission refusal cannot turn into a permanent ambiguous effect.
-      finish(
-        (action === "run" || action === "resume") && !worker
-          ? "REJECTED"
-          : "REVIEW_REQUIRED",
-      );
+      if ((action === "run" || action === "resume") && !worker)
+        finishCommand(db, path, "REJECTED");
+      else if (mission) failCommand(db, path);
+      else db.commit([command("REVIEW_REQUIRED")]);
     } catch {
-      /* The PENDING record requires manual reconciliation. */
+      /* The open receipt keeps blocking dispatch until it is reconciled. */
     }
     return json(res, 409, {
       error:
@@ -268,9 +261,7 @@ export async function startCenter(
   const keyName = workbench
     ? ".squadron/workbench.key"
     : ".squadron/center.key";
-  const keyPath = safe(db.root, keyName);
   const manager = new LiveManager(db, () => mayInspect(db));
-  const pairing = random();
   const sessions = new Map<string, number>();
   let owner: string | undefined;
   let expires: ReturnType<typeof setTimeout> | undefined;
@@ -295,6 +286,8 @@ export async function startCenter(
       "/mark.png",
       readFileSync(safe(pkg, "packages/workbench-kit/mark.png")),
     );
+  const service = new ServiceKey(db.root, keyName);
+  const pairing = service.value;
   let windowStart = Date.now(),
     requests = 0,
     pairs = 0;
@@ -561,22 +554,42 @@ export async function startCenter(
   );
   server.maxConnections = 24;
   server.maxRequestsPerSocket = 120;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
   try {
-    writeFileSync(keyPath, pairing, { mode: 0o600, flag: "wx", flush: true });
-  } catch {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    service.publish();
+  } catch (error) {
     server.close();
-    throw new Error(
-      "Could not create private pairing file. Check permissions and inspect any prior service before recovery.",
-    );
+    service.close();
+    throw error;
   }
-  const keyFile = lstatSync(keyPath);
+  // Close receipts left by a crashed service, once its lease has expired.
+  // Leave interrupted supervisor work for the supervisor or an explicit resume.
+  let reviewed = -1;
+  const settle = () => {
+    if (active.size) return;
+    try {
+      const writer = db.writerStatus();
+      if (writer && writer.expires > Date.now()) return;
+      db.follow();
+      // An unprovable receipt stays so until the journal changes.
+      if (reviewed === db.seq) return;
+      const busy = settleCommands(db, {
+        takeover: (_, r) => r.spec.origin !== "supervisor",
+      });
+      if (busy === null) reviewed = db.seq;
+    } catch {
+      /* Open receipts keep blocking their own missions. */
+      reviewed = db.seq;
+    }
+  };
+  settle();
+  const settling = setInterval(settle, 5000).unref();
   const stop = () => {
     stopSharing();
     sessions.clear();
@@ -588,18 +601,8 @@ export async function startCenter(
   server.once("close", () => {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
-    try {
-      const live = lstatSync(safe(db.root, keyName));
-      if (
-        live.dev === keyFile.dev &&
-        live.ino === keyFile.ino &&
-        live.size === 64 &&
-        readFileSync(keyPath, "utf8") === pairing
-      )
-        unlinkSync(keyPath);
-    } catch {
-      /* Preserve changed or missing paths. */
-    }
+    clearInterval(settling);
+    service.close();
   });
   return {
     status: "LISTENING",

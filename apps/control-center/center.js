@@ -229,14 +229,7 @@ function actionLink(m) {
   const c = m.continuity;
   if (c?.schemaVersion !== 1 || c.unresolvedCommands !== 0) return "";
   if (m.state === "PLANNING") return button("run", "Start", m.id);
-  if (
-    c.checkpoint?.status !== "CONSISTENT" ||
-    m.tasks.some((task) => task.state === "BLOCKED")
-  )
-    return "";
-  if (["SUSPENDED", "BLOCKED", "VERIFYING"].includes(m.state))
-    return button("resume", "Resume", m.id);
-  return "";
+  return c.resumeRefusal === null ? button("resume", "Resume", m.id) : "";
 }
 function hero(m) {
   if (!m)

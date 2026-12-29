@@ -456,6 +456,27 @@ export class Journal implements MissionJournal {
   refreshIfStale() {
     if (!this.atHead()) this.reload();
   }
+  // Read and decide on one snapshot while another process keeps writing. Only
+  // the new tail is replayed here, because the snapshot delays that writer.
+  snapshot<T>(fn: () => T) {
+    check(this.readOnly, "Snapshots belong to read-only connections");
+    return this.transaction(() => {
+      this.follow();
+      this.current();
+      return fn();
+    });
+  }
+  // Validate and append only what other processes wrote since the last read.
+  follow() {
+    const tail: Entry[] = this.#db
+      .prepare("SELECT body FROM events WHERE seq>? ORDER BY seq")
+      .all(this.seq)
+      .map((row) => JSON.parse(String(row.body)));
+    if (!tail.length) return;
+    this.records = advance(tail, this.records, this.events);
+    this.events.push(...tail);
+    this.seq = this.events.length;
+  }
   current() {
     check(this.atHead(), "Stale sequence. Reopen and reconcile");
   }

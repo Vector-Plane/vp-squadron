@@ -175,14 +175,38 @@ export function openCommand(path: string, r: Entry) {
 
 // Last sequence that came from the source in the latest released import, or 0.
 // Later local records say nothing about what the source did with a request it
-// received up to here. Nothing in this build calls this yet, so it does not
-// protect any receipt by itself.
+// received up to here.
 export function importedThrough(events: readonly Entry[]): number {
   const released = events.findLast((e) => e.spec.action === "CUSTODY_RELEASED");
   return released?.spec.record.spec.import.sequence ?? 0;
 }
 
-// A command in the control center owns exactly its current durable receipt.
+// A receipt first recorded at the source of an imported copy. Only the operator
+// can close it, because the source may have continued after the copy was taken.
+export function importedCommand(events: readonly Entry[], path: string) {
+  const { sequence } = events.find((e) => e.spec.path === path)!.spec;
+  return sequence <= importedThrough(events);
+}
+
+// The run or resume that a pause was aimed at. A request turns PENDING again for
+// each execution it starts, and no other request can while that one holds the
+// writer lease. So the latest PENDING one before the pause owns it.
+export function pausedCommand(events: readonly Entry[], pause: string) {
+  const first = events.findIndex((e) => e.spec.path === pause);
+  const { mission } = events[first].spec.record.spec;
+  return events.slice(0, first).findLast(({ spec: { path, record } }) => {
+    const { spec } = record;
+    return (
+      path.startsWith("operations/center/") &&
+      spec.mission === mission &&
+      ["run", "resume"].includes(spec.action) &&
+      spec.status === "PENDING"
+    );
+  })?.spec.path as string | undefined;
+}
+
+// A command owns exactly its current durable receipt, whether the control
+// center or the supervisor issued it.
 // Never accept a user-supplied exemption or suppress another request.
 function commandCounts(records: Records, own?: Entry) {
   const counts = new Map<string, number>();
@@ -413,6 +437,21 @@ function onlyInterrupts(prior: Entry | undefined, record: Entry) {
   );
 }
 
+const resumable = new Set(["RUNNING", "SUSPENDED", "BLOCKED", "VERIFYING"]);
+
+// The only rule for whether an explicit resume can continue a mission. Leases,
+// open receipts, policy and budget are separate admission checks.
+function resumeRefusal(records: Records, mission: string, checkpoint: string) {
+  const base = "missions/" + mission + "/";
+  const get = (key: string) => records.get(base + key + ".yaml")?.spec;
+  if (!resumable.has(get("mission")?.state)) return "MISSION_STATE";
+  if (!["CONSISTENT", "INTERRUPTED"].includes(checkpoint)) return "CHECKPOINT";
+  const { tasks } = get("dag") as Graph;
+  return tasks.some((t) => get("tasks/" + t.id)?.state === "BLOCKED")
+    ? "TASK_BLOCKED"
+    : null;
+}
+
 // One ordered projection per read, including when the center lists many missions.
 export function continuityView(db: View) {
   const cut = new Map<string, Entry>();
@@ -476,10 +515,44 @@ export function continuityView(db: View) {
         reason: cp && phases.has(cp.reason) ? cp.reason : null,
       },
       unresolvedCommands: pending,
+      resumeRefusal: resumeRefusal(db.records, mission, status),
       nextAction,
       independentAcceptance: "UNKNOWN",
       externalEffects: "UNKNOWN",
       automaticDispatch: false,
     } as const;
   };
+}
+
+// Decide what an open receipt's request did, from the journal alone. The caller
+// must first establish that no writer lease is live. An open receipt blocks
+// every other dispatch, so later mission records belong to its own request.
+// Null means the journal cannot prove a result.
+export function commandOutcome(db: View, path: string, takeover: boolean) {
+  if (importedCommand(db.events, path)) return null;
+  const { mission, action, recovers } = db.records.get(path)!.spec;
+  const base = "missions/" + mission + "/";
+  const first = db.events.findIndex((e) => e.spec.path === path) + 1;
+  // A session that was only created has not changed the mission or any task.
+  const executed = db.events.some(
+    ({ spec: { sequence, path: p, record: r } }) =>
+      sequence > first &&
+      p.startsWith(base) &&
+      !(r.kind === "Session" && r.spec.state === "CREATED"),
+  );
+  // Rejecting a recovery would also discard the execution it recovers.
+  if (action !== "pause" && !recovers && !executed) return "REJECTED";
+  const state = db.records.get(base + "mission.yaml")?.spec.state;
+  if (action === "plan") return state ? "RECORDED" : "BLOCKED";
+  const { checkpoint, resumeRefusal } = continuityView(db)(mission);
+  if (
+    ["SUSPENDED", "FINISHED", "BLOCKED"].includes(state) &&
+    checkpoint.status === "CONSISTENT" &&
+    checkpoint.sequence! > first
+  )
+    return String(state);
+  // A blocked task only refuses the resume. The execution still ended here.
+  return takeover && (!resumeRefusal || resumeRefusal === "TASK_BLOCKED")
+    ? "INTERRUPTED"
+    : null;
 }

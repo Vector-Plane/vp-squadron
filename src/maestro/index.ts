@@ -210,12 +210,11 @@ export class Maestro {
       const mission = this.get("mission"),
         graph = this.get("dag") as Graph,
         loop = this.get("loop") as typeof limits;
+      const refusal = resume
+        ? continuityView(db)(this.name).resumeRefusal
+        : null;
       check(
-        resume
-          ? ["RUNNING", "SUSPENDED", "BLOCKED", "VERIFYING"].includes(
-              mission.state,
-            )
-          : mission.state === "PLANNING",
+        resume ? refusal !== "MISSION_STATE" : mission.state === "PLANNING",
         "Check mission state or use resume",
       );
       const decision = enforce(
@@ -228,13 +227,11 @@ export class Maestro {
       enforce(db, "docs.read", this.name, { mission: this.name });
       if (resume) {
         check(
-          !this.status().tasks.some((t) => t.state === "BLOCKED"),
+          refusal !== "TASK_BLOCKED",
           "Escalated. Review the blocker and create a new mission ID",
         );
         check(
-          ["CONSISTENT", "INTERRUPTED"].includes(
-            continuityView(db)(this.name).checkpoint.status,
-          ),
+          !refusal,
           "Checkpoint missing, stale or incomplete. Reconcile before resume",
         );
       }
@@ -255,7 +252,7 @@ export class Maestro {
         );
       check(
         unresolvedCommands(db.records, this.name, controlReceipt) === 0,
-        "Unresolved command. Reconcile the original receipt before dispatch",
+        "Unresolved command. Check mission status. Use mission resume to take over an interrupted run, or restart the supervisor or Control Center that issued it. Use recovery settle for a receipt from an imported copy",
       );
       check(
         funds.remaining() > 0,
