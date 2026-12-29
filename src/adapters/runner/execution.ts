@@ -4,8 +4,14 @@ import { isAbsolute, join } from "node:path";
 import { privateDirectory } from "../../config/local.js";
 import type { Data } from "../../domain/record.js";
 import { check, digest } from "../../policies/files.js";
+import { Egress } from "./egress.js";
 import type { AgentProgram, Report } from "./programs.js";
-import { contained, type Launch, type Outcome } from "./sandbox.js";
+import {
+  contained,
+  type Launch,
+  type Limits,
+  type Outcome,
+} from "./sandbox.js";
 import { Worktree, type Review } from "./workspace.js";
 
 function readLogin(program: AgentProgram, validUntil: number) {
@@ -38,7 +44,6 @@ async function inspectProgram(program: AgentProgram, launch: Launch) {
     launch,
     environment: program.environment,
     nestedSandbox: program.nestedSandbox,
-    network: false,
     wallMs: 20000,
     maxOutputBytes: 262144,
   };
@@ -161,6 +166,8 @@ interface Call {
   root: string;
   directory: string;
   base: string;
+  signal?: AbortSignal;
+  limits?: Limits;
 }
 // What the journal stores, and what only the caller sees.
 interface Execution {
@@ -176,34 +183,40 @@ export async function execute(
   call: Call,
 ): Promise<Execution> {
   const { root, directory } = call;
+  const notStarted = (reason: string): Execution => ({
+    result: {
+      status: "FAILED",
+      reason,
+      costBasis: "NOT_STARTED",
+      costMicroUsd: 0,
+      worktreeRemoved: !Worktree.leftover(directory),
+    },
+    shown: {},
+  });
+  const egress = await Egress.open(program.destinations).catch(() => null);
+  if (!egress) return notStarted("EGRESS_NOT_OPENED");
   let tree: Worktree;
   try {
     privateDirectory(directory, true);
     tree = Worktree.create(root, directory, call.base);
   } catch {
-    return {
-      result: {
-        status: "FAILED",
-        reason: "WORKTREE_NOT_CREATED",
-        costBasis: "NOT_STARTED",
-        costMicroUsd: 0,
-        worktreeRemoved: !Worktree.leftover(directory),
-      },
-      shown: {},
-    };
+    await egress.close();
+    return notStarted("WORKTREE_NOT_CREATED");
   }
   const outcome = await contained({
     launch,
     args: program.command(call.model, call.ceiling),
     environment: program.environment,
     nestedSandbox: program.nestedSandbox,
-    network: true,
+    egress,
+    signal: call.signal,
+    limits: call.limits,
     wallMs: call.wallMs,
     maxOutputBytes: call.maxOutputBytes,
     input: call.prompt,
     workspace: tree,
     login,
-  });
+  }).finally(() => egress.close());
   let report: Report | null = null;
   if (outcome.ended === "EXITED")
     try {
@@ -233,7 +246,11 @@ export async function execute(
   if (diff) writeFileSync(artifact, diff, { flag: "wx", mode: 0o600 });
   const cleaned = finished && Worktree.discard(root, directory);
   return {
-    result: { ...result, worktreeRemoved: cleaned },
+    result: {
+      ...result,
+      network: egress.traffic(),
+      worktreeRemoved: cleaned,
+    },
     shown: {
       // File names come from the agent. Treat them as untrusted data.
       files: files?.slice(0, 200) ?? null,

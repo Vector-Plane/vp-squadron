@@ -7,8 +7,8 @@ import { sensitive } from "../ask.js";
 import type { Consent } from "./consent.js";
 import type { RunLedger } from "./ledger.js";
 import { inScope, micro, optIn, type OptIn } from "./opt-in.js";
-import type { AgentProgram } from "./programs.js";
-import { locate, sandboxAvailable } from "./sandbox.js";
+import { effectiveContainment, type AgentProgram } from "./programs.js";
+import { inspectHost, locate } from "./sandbox.js";
 
 const maxPromptBytes = 32768;
 // The base policy denies outbound access by default. The project opt-in lifts
@@ -82,12 +82,14 @@ export class Authorization {
     const spent = ledger.spending();
     const unapproved = consent.problem(db, limits.digest);
     const launch = locate(program.id, root);
+    const host = inspectHost();
+    const containment = effectiveContainment(program, host);
 
     const blockers = [
       [authorize(db, program.id, limits).decision !== "ALLOW", "POLICY_DENY"],
       [unapproved, unapproved],
       [bounds.profile === "CI_CD", "PROFILE_CI_CD"],
-      [!sandboxAvailable(), "SANDBOX_UNAVAILABLE"],
+      [!host.sandbox, "SANDBOX_UNAVAILABLE"],
       [!launch, "PROGRAM_NOT_FOUND"],
       [text === null, "PROMPT_UNSUPPORTED_OR_SENSITIVE"],
       [ceiling <= 0 || ceiling > limits.perCallMicroUsd, "CALL_CEILING"],
@@ -97,7 +99,7 @@ export class Authorization {
         "CALL_CEILING_UNENFORCEABLE",
       ],
       ...limits.require.map((name) => [
-        !["ENFORCED", "CHECKED_AFTER_EXIT"].includes(program.containment[name]),
+        !["ENFORCED", "CHECKED_AFTER_EXIT"].includes(containment[name]),
         "CONTAINMENT_UNENFORCEABLE:" + name,
       ]),
       [spent.unresolved.length > 0, "UNRESOLVED_COST"],
@@ -121,7 +123,7 @@ export class Authorization {
       wallMs,
       paths,
       promptDigest: text === null ? null : digest(text),
-      containment: program.containment,
+      containment,
     };
     return { blockers, launch, text, plan };
   }

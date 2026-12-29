@@ -81,18 +81,19 @@ agents:
 
 ### What is contained
 
-| Boundary                                                                 | Claude Code                                     | Codex                                                                 |
-| ------------------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------- |
-| `hostFiles`: only system files, the program and the worktree are visible | Enforced                                        | Enforced                                                              |
-| `processes`: every process ends with the run, detached ones included     | Enforced                                        | Enforced                                                              |
-| `environment`: a fixed list of variables and an empty home               | Enforced                                        | Enforced                                                              |
-| `allowedPaths`: changes are compared with the allowed paths              | Checked after exit                              | Checked after exit                                                    |
-| `network`                                                                | Program policy: file tools only                 | Program policy: its own sandbox closes the network for shell commands |
-| `credential`: the login copy inside the sandbox                          | Program policy: file tools stay in the worktree | None: shell commands can read it                                      |
-| `spend`: stop at the call ceiling                                        | Program policy: `--max-budget-usd`              | None: no such option                                                  |
-| `resources`: CPU, memory and disk                                        | None                                            | None                                                                  |
+| Boundary                                                                 | Claude Code                                     | Codex                                  |
+| ------------------------------------------------------------------------ | ----------------------------------------------- | -------------------------------------- |
+| `hostFiles`: only system files, the program and the worktree are visible | Enforced                                        | Enforced                               |
+| `processes`: every process ends with the run, detached ones included     | Enforced                                        | Enforced                               |
+| `environment`: a fixed list of variables and an empty home               | Enforced                                        | Enforced                               |
+| `allowedPaths`: changes are compared with the allowed paths              | Checked after exit                              | Checked after exit                     |
+| `network`: only TLS that names the provider host, no local service       | Enforced                                        | Enforced                               |
+| `credential`: the login copy inside the sandbox                          | Program policy: file tools stay in the worktree | None: shell commands can read it       |
+| `spend`: stop at the call ceiling                                        | Program policy: `--max-budget-usd`              | None: no such option                   |
+| `resources`: CPU, memory, processes and temporary files                  | Enforced, needs a systemd user manager          | Enforced, needs a systemd user manager |
+| `disk`: a floor of free space                                            | Monitored                                       | Monitored                              |
 
-The sandbox shares the host network, because the program has to reach its provider. Local services on this machine are reachable from it. A policy that requires `network` therefore blocks both adapters.
+The preview shows the value that holds on this machine. `disk` cannot be required, because Squadron only samples it. `network` covers the address and TLS name of each connection, not a different host named inside TLS. Read [how the sandbox isolates a run](../security/README.md#agent-run-isolation) and its limits.
 
 The program receives a copy of the login without the refresh credential. Squadron refuses to start when the login could expire during the run. Open the program once to renew it. A result that contains the login value is rejected and its diff is not stored. The scan covers the output, file contents, file names and link targets. It finds exact copies only: an encoded or split value passes. `credentialScan: INCOMPLETE` means that at least one item was not read, such as a hard link or a nested repository, so do not assume that the worktree was clean. A Codex login that uses an API key, or holds one next to an account login, is refused.
 

@@ -1,10 +1,14 @@
 import { check } from "../../policies/files.js";
+import type { Destination } from "./egress.js";
+import type { Host } from "./sandbox.js";
 
 export type Strength =
   // Imposed by the kernel on every process the agent starts.
   | "ENFORCED"
   // Compared by Squadron after every process has ended.
   | "CHECKED_AFTER_EXIT"
+  // Sampled by Squadron during the run. A fast change can pass it.
+  | "MONITORED"
   // Only the agent program itself promises this.
   | "PROGRAM_POLICY"
   | "NONE";
@@ -17,6 +21,7 @@ export const boundaries = [
   "credential",
   "spend",
   "resources",
+  "disk",
 ] as const;
 export type Containment = Record<(typeof boundaries)[number], Strength>;
 
@@ -30,7 +35,10 @@ export interface Report {
 }
 export interface AgentProgram {
   id: "claude" | "codex";
+  // The most this adapter can offer. effectiveContainment gives what holds here.
   containment: Containment;
+  // The only hosts that the sandbox can reach. Login renewal is not one.
+  destinations: Destination[];
   // The program can start its own sandbox, which needs nested namespaces.
   nestedSandbox: boolean;
   helpArgs: string[];
@@ -66,10 +74,22 @@ const enforced = {
   processes: "ENFORCED",
   environment: "ENFORCED",
   allowedPaths: "CHECKED_AFTER_EXIT",
-  // The provider connection needs the host network. Nothing narrows it.
-  network: "PROGRAM_POLICY",
-  resources: "NONE",
+  network: "ENFORCED",
+  resources: "ENFORCED",
+  disk: "MONITORED",
 } as const;
+
+// A boundary whose mechanism does not work on this machine counts as absent.
+export function effectiveContainment(
+  { containment }: Pick<AgentProgram, "containment">,
+  host: Host,
+): Containment {
+  if (!host.sandbox)
+    return Object.fromEntries(
+      boundaries.map((name) => [name, "NONE"]),
+    ) as Containment;
+  return host.limits ? containment : { ...containment, resources: "NONE" };
+}
 
 const claude: AgentProgram = {
   id: "claude",
@@ -78,6 +98,7 @@ const claude: AgentProgram = {
     credential: "PROGRAM_POLICY",
     spend: "PROGRAM_POLICY",
   },
+  destinations: [{ host: "api.anthropic.com", port: 443 }],
   nestedSandbox: false,
   helpArgs: ["--help"],
   requiredFlags: [
@@ -183,6 +204,7 @@ const codex: AgentProgram = {
     credential: "NONE",
     spend: "NONE",
   },
+  destinations: [{ host: "chatgpt.com", port: 443 }],
   nestedSandbox: true,
   helpArgs: ["exec", "--help"],
   requiredFlags: [

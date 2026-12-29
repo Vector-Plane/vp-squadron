@@ -1,26 +1,141 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   accessSync,
   constants,
   existsSync,
   readFileSync,
   realpathSync,
+  statfsSync,
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
-import { check } from "../../policies/files.js";
+import { fileURLToPath } from "node:url";
+import { check, digest } from "../../policies/files.js";
+import type { Egress } from "./egress.js";
 
 const bwrap = "/usr/bin/bwrap";
+const systemdRun = "/usr/bin/systemd-run";
+const systemctl = "/usr/bin/systemctl";
 const home = "/home/agent";
 const node = "/opt/agent/node";
-export const sandboxAvailable = () =>
-  process.platform === "linux" &&
-  existsSync(bwrap) &&
-  statSync(bwrap).uid === 0 &&
-  (statSync(bwrap).mode & 0o022) === 0;
+const bridge = {
+  source: fileURLToPath(new URL("./bridge.js", import.meta.url)),
+  inside: "/opt/agent/bridge.mjs",
+  port: "3128",
+};
+
+export interface Limits {
+  memoryBytes: number;
+  tasks: number;
+  cpuPercent: number;
+  // Both are charged to memoryBytes as well.
+  tmpBytes: number;
+  homeBytes: number;
+  // Sampled, not imposed. A fast writer can pass it between two samples.
+  minFreeDiskBytes: number;
+}
+const MiB = 2 ** 20;
+export const runLimits: Limits = {
+  memoryBytes: 4096 * MiB,
+  tasks: 512,
+  cpuPercent: 200,
+  tmpBytes: 512 * MiB,
+  homeBytes: 256 * MiB,
+  minFreeDiskBytes: 5e9,
+};
+const diskSampleMs = 500;
+// Longer than Squadron itself waits after the deadline.
+const scopeGraceMs = 15000;
+// Space that cannot be measured counts as missing.
+const lowDisk = (path: string, floor: number) => {
+  try {
+    const { bavail, bsize } = statfsSync(path);
+    return bavail * bsize < floor;
+  } catch {
+    return true;
+  }
+};
+
+// The limits cover the whole process tree. systemd-run joins the new scope and
+// then becomes the command: same PID, same descriptors and same parent.
+const scopeName = (workspace: string) =>
+  "squadron-agent-" + digest(workspace).slice(0, 32) + ".scope";
+const scoped = (limits: Limits, wallMs: number, workspace?: string) => [
+  systemdRun,
+  ...["--user", "--scope", "--quiet", "--collect"],
+  ...(workspace ? ["--unit=" + scopeName(workspace)] : []),
+  // The default description would copy the command line to the system journal.
+  "--description=Squadron agent run",
+  ...["-p", "MemoryMax=" + limits.memoryBytes, "-p", "MemorySwapMax=0"],
+  // systemd ends the scope even when Squadron cannot.
+  ...["-p", "RuntimeMaxSec=" + Math.ceil((wallMs + scopeGraceMs) / 1000)],
+  ...["-p", "TimeoutStopSec=5"],
+  ...["-p", "TasksMax=" + limits.tasks],
+  ...["-p", "CPUQuota=" + limits.cpuPercent + "%", "--"],
+];
+const hostEnvironment = () => ({
+  PATH: "/usr/bin:/bin",
+  XDG_RUNTIME_DIR: "/run/user/" + process.getuid?.(),
+});
+const systemPaths = () =>
+  ["bin", "lib", "lib64", "sbin"]
+    .filter((name) => existsSync("/" + name))
+    .flatMap((name) => ["--symlink", "usr/" + name, "/" + name]);
+const trusted = (file: string) => {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  return stat?.uid === 0 && !(stat.mode & 0o022);
+};
+const output = (command: string[]) =>
+  spawnSync(command[0]!, command.slice(1), {
+    cwd: "/",
+    env: hostEnvironment(),
+    encoding: "utf8",
+    timeout: 5000,
+    stdio: ["ignore", "pipe", "ignore"],
+  }).stdout;
+
+export interface Host {
+  sandbox: boolean;
+  limits: boolean;
+}
+let observed: Host | undefined;
+// Tries each mechanism once per process. The limits count only when the kernel
+// shows the requested values.
+export function inspectHost(): Host {
+  if (observed) return observed;
+  const linux = process.platform === "linux";
+  const { memoryBytes, tasks, cpuPercent } = runLimits;
+  const read =
+    'cd "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)" && cat memory.max memory.swap.max pids.max cpu.max';
+  observed = {
+    sandbox:
+      linux &&
+      trusted(bwrap) &&
+      output([
+        bwrap,
+        ...["--unshare-all", "--unshare-user", "--disable-userns"],
+        ...["--ro-bind", "/usr", "/usr", ...systemPaths()],
+        ...["--", "/usr/bin/echo", "ready"],
+      ]) === "ready\n",
+    limits:
+      linux &&
+      trusted(systemdRun) &&
+      output([...scoped(runLimits, 0), "/bin/sh", "-c", read]) ===
+        [memoryBytes, 0, tasks, cpuPercent * 1000 + " 100000", ""].join("\n"),
+  };
+  return observed;
+}
+
+// Whether a process of the run in this workspace can still exist.
+export function scopeActive(workspace: string) {
+  if (!trusted(systemctl)) return false;
+  const show = ["--user", "show", "--property=ActiveState", "--value"];
+  const state = output([systemctl, ...show, scopeName(workspace)])?.trim();
+  return !!state && !["inactive", "failed"].includes(state);
+}
 
 export interface Launch {
   entry: string;
@@ -72,10 +187,7 @@ export function locate(name: string, project: string): Launch | null {
     return {
       entry,
       command: [node, inside + entry.slice(root.length)],
-      mounts: [
-        [realpathSync(process.execPath), node],
-        [root, inside],
-      ],
+      mounts: [[root, inside]],
     };
   }
   return null;
@@ -98,15 +210,20 @@ interface Request {
   args: string[];
   environment: Record<string, string>;
   nestedSandbox: boolean;
-  network: boolean;
+  // Without it, the sandbox has no network at all.
+  egress?: Egress;
+  signal?: AbortSignal;
+  limits?: Limits;
   wallMs: number;
   maxOutputBytes: number;
   input?: string;
   workspace?: { path: string; mask: string };
   login?: { destination: string; content: string };
 }
+type Interruption =
+  "DEADLINE" | "OUTPUT_LIMIT" | "CANCELLED" | "LOW_DISK" | "NETWORK_DOWN";
 export interface Outcome {
-  ended: "EXITED" | "DEADLINE" | "OUTPUT_LIMIT" | "NOT_STARTED";
+  ended: "EXITED" | "NOT_STARTED" | Interruption;
   exit: number | null;
   signal: string | null;
   stdout: string;
@@ -117,7 +234,7 @@ export interface Outcome {
   tree: "TERMINATED" | "UNKNOWN";
 }
 
-function sandboxArgs(r: Request) {
+function sandboxArgs(r: Request, limits: Limits) {
   const args = [
     "--die-with-parent",
     "--new-session",
@@ -129,17 +246,18 @@ function sandboxArgs(r: Request) {
     "3",
     "--clearenv",
     ...["--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev"],
-    ...["--tmpfs", "/tmp", "--perms", "0700", "--tmpfs", home],
+    ...["--size", String(limits.tmpBytes), "--tmpfs", "/tmp"],
+    ...["--perms", "0700", "--size", String(limits.homeBytes)],
+    ...["--tmpfs", home, ...systemPaths()],
+    ...["--ro-bind", realpathSync(process.execPath), node],
   ];
   if (!r.nestedSandbox) args.push("--disable-userns");
-  for (const name of ["bin", "lib", "lib64", "sbin"])
-    if (existsSync("/" + name))
-      args.push("--symlink", "usr/" + name, "/" + name);
-  if (r.network) {
-    args.push("--share-net");
-    for (const name of ["resolv.conf", "hosts", "nsswitch.conf", "ssl"])
-      if (existsSync("/etc/" + name))
-        args.push("--ro-bind", realpathSync("/etc/" + name), "/etc/" + name);
+  if (r.egress) {
+    args.push("--ro-bind", bridge.source, bridge.inside);
+    args.push("--ro-bind", r.egress.socket, "/run/egress.sock");
+    // The program checks the certificates of its provider.
+    if (existsSync("/etc/ssl"))
+      args.push("--ro-bind", realpathSync("/etc/ssl"), "/etc/ssl");
   }
   for (const [source, destination] of r.launch.mounts)
     args.push("--ro-bind", source, destination);
@@ -155,24 +273,79 @@ function sandboxArgs(r: Request) {
       ...["--perms", "0700", "--dir", dirname(r.login.destination)],
       ...["--perms", "0600", "--file", "4", r.login.destination],
     );
+  const command = [...r.launch.command];
   const environment = {
     HOME: home,
     PATH: "/usr/bin:/bin",
     LANG: "C.UTF-8",
     TMPDIR: "/tmp",
+    ...(r.egress && { HTTPS_PROXY: "http://127.0.0.1:" + bridge.port }),
     ...r.environment,
   };
   for (const [name, value] of Object.entries(environment))
     args.push("--setenv", name, value);
-  return [...args, "--", ...r.launch.command, ...r.args];
+  if (r.egress)
+    command.unshift(node, bridge.inside, "/run/egress.sock", bridge.port);
+  return [...args, "--", ...command, ...r.args];
 }
 
-export async function contained(r: Request): Promise<Outcome> {
+// Every reason to end a run from outside. Returns the way to stop watching.
+function watch(
+  r: Request,
+  limits: Limits,
+  kill: (reason: Interruption) => void,
+) {
+  const listeners = [
+    [r.signal, () => kill("CANCELLED")],
+    [r.egress?.closed, () => kill("NETWORK_DOWN")],
+  ] as const;
+  for (const [signal, end] of listeners) signal?.addEventListener("abort", end);
+  const deadline = setTimeout(() => kill("DEADLINE"), r.wallMs);
+  const disk = setInterval(() => {
+    if (r.workspace && lowDisk(r.workspace.path, limits.minFreeDiskBytes))
+      kill("LOW_DISK");
+  }, diskSampleMs);
+  return () => {
+    for (const [signal, end] of listeners)
+      signal?.removeEventListener("abort", end);
+    clearTimeout(deadline);
+    clearInterval(disk);
+  };
+}
+
+const notStarted: Outcome = {
+  ended: "NOT_STARTED",
+  exit: null,
+  signal: null,
+  stdout: "",
+  stdoutBytes: 0,
+  stderrBytes: 0,
+  elapsedMs: 0,
+  tree: "TERMINATED",
+};
+
+export async function contained(
+  r: Request,
+  host = inspectHost(),
+): Promise<Outcome> {
   const from = performance.now();
-  const child = spawn(bwrap, sandboxArgs(r), {
+  const limits = r.limits ?? runLimits;
+  if (
+    r.signal?.aborted ||
+    r.egress?.closed.aborted ||
+    (r.workspace && lowDisk(r.workspace.path, limits.minFreeDiskBytes))
+  )
+    return notStarted;
+  // No fallback: if the scope cannot be created now, nothing runs.
+  const [file, ...args] = [
+    ...(host.limits ? scoped(limits, r.wallMs, r.workspace?.path) : []),
+    bwrap,
+    ...sandboxArgs(r, limits),
+  ];
+  const child = spawn(file!, args, {
     // Its own process group. The PID namespace also covers detached children.
     detached: true,
-    env: { PATH: "/usr/bin:/bin" },
+    env: hostEnvironment(),
     cwd: "/",
     stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
   });
@@ -182,7 +355,7 @@ export async function contained(r: Request): Promise<Outcome> {
     info = "";
   const chunks: Buffer[] = [];
   let first: { pid: number; start: string | null } | undefined;
-  const kill = (reason: "DEADLINE" | "OUTPUT_LIMIT") => {
+  const kill = (reason: Interruption) => {
     if (ended !== "EXITED" || !child.pid || child.exitCode !== null) return;
     ended = reason;
     try {
@@ -217,7 +390,7 @@ export async function contained(r: Request): Promise<Outcome> {
   login.end(r.login?.content ?? "");
   stdin.end(r.input ?? "");
 
-  const timer = setTimeout(() => kill("DEADLINE"), r.wallMs);
+  const unwatch = watch(r, limits, kill);
   const closed = new Promise<void>((done) => {
     child.once("error", () => {
       if (!child.pid) ended = "NOT_STARTED";
@@ -230,7 +403,7 @@ export async function contained(r: Request): Promise<Outcome> {
     // Never wait without a limit for a pipe held by a surviving process.
     wait(r.wallMs + 5000, undefined, { ref: false }),
   ]);
-  clearTimeout(timer);
+  unwatch();
 
   const alive = () =>
     !!first && first.start !== null && started(first.pid) === first.start;

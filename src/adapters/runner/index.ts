@@ -11,7 +11,7 @@ import { execute, prepare } from "./execution.js";
 import { active, RunLedger } from "./ledger.js";
 import { optIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
-import { started } from "./sandbox.js";
+import { scopeActive, started } from "./sandbox.js";
 import { Worktree } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
@@ -266,8 +266,9 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
       const ledger = new RunLedger(db, new Consent(home.config, root));
       const spec = ledger.find(run);
       if (!spec) return blocked("UNKNOWN_RUN");
-      if (active(spec)) return blocked("RUN_STILL_ACTIVE");
       const directory = runDirectory(home.data, root, run);
+      if (active(spec) || scopeActive(join(directory, "workspace")))
+        return blocked("RUN_STILL_ACTIVE");
       privateDirectory(directory);
       const leftover = Worktree.leftover(directory);
       if (options.execute !== true)

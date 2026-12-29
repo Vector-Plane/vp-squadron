@@ -44,7 +44,7 @@ Events contain versioned records and link through hashes. Sequence, metadata, FS
 
 `maestro serve` runs in the foreground and accepts requests from the same user through a private socket. Its queue file in the private state directory holds dispatch intents only. The journal still decides mission state, budget and checkpoints. A claim commits a receipt under the writer lease before any task starts. After a crash, a restarted supervisor recovers an interrupted mission at most once. It does not recover one submitted with a start window. Read [command receipts](../operations/README.md#command-receipts) for the operator steps.
 
-`agents run` is a separate path. The Maestro, its queue and the router never start it. The runner reserves the call ceiling in the journal, then starts one agent program under bubblewrap in a detached Git worktree. The sandbox shares the host network. The result is a diff for review, and nothing is applied. Read [what is contained](../adapters/README.md#what-is-contained) before you use it.
+`agents run` is a separate path. The Maestro, its queue and the router never start it. The runner reserves the call ceiling in the journal, then starts one agent program under bubblewrap in a detached Git worktree. The sandbox has no route to the host network. A local proxy admits only the provider host. The result is a diff for review, and nothing is applied. Read [what is contained](../adapters/README.md#what-is-contained) before you use it.
 
 ## Foundry and Documentation Intelligence
 
