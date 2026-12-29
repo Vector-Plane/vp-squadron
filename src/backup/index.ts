@@ -114,6 +114,8 @@ function sealedSource(file: string) {
   return sealed;
 }
 
+export const backupFile = (file: string) => sealedSource(file) ?? file;
+
 // Proves which file this is. The content stays unread and unverified.
 function sealedProof(file: string, id: string) {
   const { data, digest } = readSealed(file);
@@ -127,7 +129,12 @@ function sealedProof(file: string, id: string) {
   };
 }
 
-function receive(file: string, o: Data, snapshot: boolean, writing: boolean) {
+export function receive(
+  file: string,
+  o: Data,
+  snapshot: boolean,
+  writing: boolean,
+) {
   const sealed = snapshot ? sealedSource(file) : undefined;
   if (sealed) file = sealed;
   check(existsSync(file), "Unknown local bundle");

@@ -242,6 +242,8 @@ export async function main() {
     )
   )
     return lifecycle(command, args, root, homes().data, homes().config);
+  if (command === "backup drill")
+    return (await import("../backup/drill.js")).drill(args, root, homes().data);
   if (command === "backup key create") {
     const { config, data, state, cache } = homes();
     const reserved = [state, cache];

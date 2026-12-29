@@ -246,7 +246,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | 🟡 Data inventory | ✅ Runbook restore | ✅ Encrypted backups |
 | 🟡 Local backup bundles | ✅ Local archive restore | ⬜ Off-device backups |
-| ✅ Backup verification | 🟡 Isolated recovery mode | ⬜ Restore drills |
+| ✅ Backup verification | 🟡 Isolated recovery mode | ✅ Restore drills |
 | ✅ Standalone journal inspection | ✅ Restore quarantine | ⬜ Recovery key rotation |
 
 ### Distribution & Release Engineering

@@ -18,6 +18,9 @@ const usage = `Squadron ${version} | JSON output | Node 24
   backup key create --output FILE [--execute]   private recovery key, new file outside the project
   backup create --id NAME --encrypt [--execute]
   backup verify|restore --id NAME --identity FILE   open an encrypted backup with a key file
+  backup drill --id NAME [--identity FILE] [--execute]
+    Restore into a private quarantined copy, check it, remove it and record the result.
+    A large history can take more than a minute.
   export|import --id NAME [--scope summary|public] [--execute] [--digest SHA256]
   ui [--port 4350] [--live]  Local Workbench, --live adds loopback laboratory controls
   events replay [--after SEQUENCE]   live start|status|stop

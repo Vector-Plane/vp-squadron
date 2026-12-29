@@ -58,7 +58,7 @@ function validMissionArgs(
 function keyOptions(raw: string, flags: Record<string, unknown>) {
   const user = {
     encrypt: ["backup create"],
-    identity: ["backup verify", "backup restore"],
+    identity: ["backup verify", "backup restore", "backup drill"],
     output: ["backup key create"],
   };
   return Object.entries(user).every(
@@ -273,7 +273,7 @@ export function parseInvocation(argv: string[]) {
     (duplicateOption || !keyOptions(raw, v))
   )
     return rejectArguments(
-      "Use --encrypt with backup create, --identity FILE with backup verify or restore, and --output FILE with backup key create.",
+      "Use --encrypt with backup create, --identity FILE with backup verify, restore or drill, and --output FILE with backup key create.",
     );
   if (/^decision\b/.test(raw)) {
     try {

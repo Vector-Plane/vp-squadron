@@ -96,6 +96,23 @@ Encryption keeps the content private. It does not prove who wrote the file, beca
 
 The algorithm calls follow the [Node 24 crypto reference](https://nodejs.org/docs/latest-v24.x/api/crypto.html), consulted on 2026-12-29. The format has had no external cryptographic review.
 
+## Restore drill
+
+```sh
+squadron backup drill --target app --id before-change
+squadron backup drill --target app --id before-change --identity ~/recovery-key/squadron.pem --execute
+```
+
+Ordinary backups need no `--identity`. The drill takes the digest from the project's own creation receipt. It restores the backup into a new owner-only directory under `drills/` in the Squadron data directory, where the copy stays in [import custody](#import-custody). It confirms that the copy refuses a writer, that its sequence, head and projections match, and that `recovery inspect` accepts it. That observer reads databases of up to 64 MiB. For a larger one the result says `SKIPPED_OVER_64_MIB` and the other checks still apply. The drill then removes only the directory it created and records the result in `data/drills/`. It never releases the copy.
+
+`PASSED` applies to that file, key, profile and build on that date. `FAILED` names the step (`file`, `key`, `open`, `restore`, `check`, `cleanup` or `record`) and exits 2. A `record` failure means that the result is not in the journal. `exposure` is the number of events, and the time, between the snapshot and the journal head when the drill started. It includes the creation receipt and earlier drills. `restoreMs` covers opening and restoring the backup, and `checkMs` covers the checks. Neither includes fetching the key, source files, external artifacts, human review or the custody release.
+
+The drill needs free space for five times the backup size plus 16 MiB. The temporary copy is plaintext, like the journal. Removal is an ordinary deletion. It takes the database first and the custody marker last, so an interrupted removal leaves nothing that accepts a write.
+
+If a drill is interrupted or its cleanup fails, the copy stays under `drills/`. The result or the next drill lists its path under `leftovers` and leaves it alone, because it may belong to a drill that is still running. Do not run commands inside it. After you confirm that no drill is running, you can delete that directory.
+
+A backup restores the project policy it was created with. `policyDiffers` tells whether that policy differs from the current one, and `changedPolicies` names the sections (`governance`, `skills`, `documentation`, `foundry` or `data`). A difference does not fail the drill. Review it before a real recovery. The value is `UNKNOWN` in a preview of an encrypted backup without `--identity`, when the drill fails before the comparison, or when the project has an unrecognized policy file. A preview that can open the backup reads and verifies it. Repeat the drill after a change to the release or active profile, because a backup restores only with matching ones.
+
 ## Import custody
 
 A copy cannot know about effects, revocations or reservations recorded at the source after it was made. `backup restore`, `runbook restore` and `handoff import` therefore place the destination in quarantine. The importer writes `.squadron/import-custody.json` and flushes it to disk before it creates a database, pin, extension or event. The marker binds the import ID, the destination path and directory, and the source sequence and head. An import interrupted at any later point stays quarantined.
