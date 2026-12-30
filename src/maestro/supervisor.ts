@@ -18,6 +18,38 @@ const denied = {
   status: "BLOCKED",
   reason: "LOCAL_SUPERVISOR_UNAVAILABLE_OR_DENIED",
 };
+// SQLite reports a full disk as SQLITE_FULL, which is 13.
+const isFull = (error: unknown) =>
+  error instanceof Error &&
+  (("code" in error && error.code === "ENOSPC") ||
+    ("errcode" in error && (Number(error.errcode) & 0xff) === 13));
+// Name a full disk and what is certain about the request. The queue is the last
+// write of a submit or resume, and serve fails before it starts any work. A
+// pause or stop can fail between two writes.
+function refusal(error: unknown, verb: string) {
+  if (!isFull(error)) return denied;
+  const [outcome, known, next] =
+    verb === "serve"
+      ? ["NOT_STARTED", "The supervisor did not start.", "start it again"]
+      : ["submit", "resume", "schedule"].includes(verb)
+        ? [
+            "NOT_QUEUED",
+            "This request was not queued and nothing of it was recorded.",
+            "send it again",
+          ]
+        : [
+            "UNKNOWN",
+            "This request may be partly recorded.",
+            "check maestro status before you repeat it",
+          ];
+  return {
+    status: "BLOCKED",
+    reason: "STORAGE_FULL",
+    outcome,
+    nextAction: "FREE_DISK_SPACE",
+    guidance: `No space is left on the disk of this project or of the Squadron state directory. ${known} Free space there, then ${next}.`,
+  };
+}
 const commands =
   /^(status|doctor|pause|drain|stop|(?:submit|resume) [A-Za-z0-9][A-Za-z0-9_.-]{0,31}|schedule [A-Za-z0-9][A-Za-z0-9_.-]{0,31}(?: [0-9T:.Z-]{24}){2})$/;
 
@@ -131,18 +163,19 @@ async function serve(
   const server = createServer((socket) => {
     socket.on("error", () => socket.destroy());
     frame(socket, 96, 5000, (line) => {
-      let result: unknown = denied;
+      let result: unknown;
+      const [verb, mission = "", due, latest] = line.split(" ");
       try {
         check(commands.test(line), "Unknown command");
-        const [verb, mission = "", due, latest] = line.split(" ");
         result = queue.request(
           verb === "schedule" ? "submit" : verb,
           mission,
           due,
           latest,
         );
-      } catch {
-        /* never reflect command arguments or journal content */
+      } catch (error) {
+        // Never reflect command arguments or journal content.
+        result = refusal(error, verb);
       }
       socket.end(JSON.stringify(result) + "\n", () => socket.destroy());
     });
@@ -194,7 +227,7 @@ export async function supervise(
         : verb;
     check(commands.test(line), "Bad request");
     return await client(locator, line, root, custody);
-  } catch {
-    return denied;
+  } catch (error) {
+    return refusal(error, verb);
   }
 }

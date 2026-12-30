@@ -32,8 +32,16 @@ export function safe(root: string, name: string) {
 export function atomic(path: string, data: string) {
   fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = path + "." + randomUUID() + ".tmp";
-  fs.writeFileSync(tmp, data, { flag: "wx", mode: 0o600, flush: true });
-  fs.renameSync(tmp, path);
+  try {
+    fs.writeFileSync(tmp, data, { flag: "wx", mode: 0o600, flush: true });
+    fs.renameSync(tmp, path);
+  } catch (error) {
+    // A full disk leaves a partial file behind. The first error stays the reason.
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {}
+    throw error;
+  }
 }
 export function id(v: string) {
   check(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(v), "Invalid ID");

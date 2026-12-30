@@ -347,7 +347,8 @@ export class Journal implements MissionJournal {
       this.#db.exec("COMMIT");
       return result;
     } catch (err) {
-      this.#db.exec("ROLLBACK");
+      // SQLite already ended it when the disk is full. Keep that error.
+      if (this.#db.isTransaction) this.#db.exec("ROLLBACK");
       throw err;
     }
   }

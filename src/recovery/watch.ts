@@ -2,7 +2,13 @@
 // Like inspect, it runs on Node built-ins alone so a broken application cannot
 // silence it. It never writes, signals, claims, renews, repairs or restarts.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statfsSync,
+} from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -148,6 +154,11 @@ const outcomes = {
     "REVIEW_REQUIRED",
     "REVIEW_SCHEDULE",
     "The supervisor stopped a recurring schedule and it starts nothing. Review its reason in schedule list. Then activate it again or end it.",
+  ],
+  STORAGE_FULL: [
+    "REVIEW_REQUIRED",
+    "FREE_DISK_SPACE",
+    "No space is left on the disk of this project or of the Squadron state directory, so new work cannot be recorded. Free space there. Then check mission status and send again what was refused.",
   ],
   SCHEDULE_UNSERVED: [
     "SUPERVISOR_ABSENT",
@@ -1091,6 +1102,9 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
     for (const schedule of schedules ?? [])
       if (awaitsSupervisor(schedule, checked.custody, now))
         findings.push({ reason: "SCHEDULE_UNSERVED", mission: schedule.name });
+  // First, because it can explain the others.
+  if (checked && !custody && [".squadron", stateDirectory()].some(full))
+    findings.unshift({ reason: "STORAGE_FULL" });
   const finding =
     custody && !diverged(journal.status)
       ? custodyFinding(custody)
@@ -1155,6 +1169,17 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
     automaticAction: false,
   };
   return { finding, attention, facts };
+}
+
+// Reads the free space and writes nothing. Quotas are not visible here. Only
+// root can use the reserved blocks.
+function full(directory: string) {
+  try {
+    const { blocks, bfree, bavail } = statfsSync(directory);
+    return blocks > 0 && (process.getuid?.() === 0 ? bfree : bavail) <= 0;
+  } catch {
+    return false;
+  }
 }
 
 // Whether a supervisor started now could still run an occurrence. The rules live
