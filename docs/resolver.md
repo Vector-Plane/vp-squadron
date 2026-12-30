@@ -51,6 +51,42 @@ The search covers decisions, specifications, findings, changes, plans, milestone
 
 Each result shows its origin, version, state and validity. Installed references are rechecked on every search. Only a current verified source reads VERIFIED. The index lives in memory for one command and nothing is written. A match shows where a text is, not that it is right.
 
+## Keep lessons from finished work
+
+A lesson is short advice that you write after a run, mission or decision. Squadron shows the recorded facts and never writes, summarizes or suggests a lesson.
+
+```sh
+squadron lesson evidence --mission demo
+squadron lesson propose --file lesson.yaml --execute
+squadron lesson approve --id check-types
+squadron lesson approve --id check-types --execute --confirm DIGEST
+squadron lesson list
+squadron lesson revoke --id check-types --execute
+```
+
+```yaml
+id: check-types
+when: Changing a shared type
+advice: Update every consumer in the same change and run the type check.
+origin: { mission: demo }
+appliesTo: [src/contract.ts]
+days: 90
+```
+
+`origin` names one recorded `run`, `mission` or `decision`. `appliesTo` lists 1 to 10 files. A lesson lasts 90 days unless `days` says otherwise, 180 at most, counted from approval. Approval needs an interactive terminal and the exact digest from the preview. A terminal does not prove that a person is there: a program can open one. New text needs a new approval and withdraws the earlier one. A revoked ID cannot be used again.
+
+| State | Meaning |
+| --- | --- |
+| `ACTIVE` | Approved here, still valid and its files are unchanged. |
+| `PROPOSED` | Waiting for your approval. |
+| `EXPIRED`, `REVOKED` | No longer counts. Expired text can be approved again. |
+| `NOT_YET_VALID` | Approved while the clock was ahead of the current one. Approve it again. |
+| `STALE` | A file in `appliesTo` changed. Propose the lesson again. |
+| `IMPORTED` | Approved in the source of a restored or imported copy. Approve it again here after `recovery release`. |
+| `INVALID` | The record does not match its digest or limits. |
+
+Text with control or invisible characters, `://`, shell symbols such as `$`, `|`, `<`, `>` and `&&`, or a known credential format is refused. This is not a filter for addresses or commands: `example.com/x` and a plain command still pass, and so does a plausible but wrong sentence. Read each one. A clock set back does not revive an expired lesson once a later event is recorded. An event dated in the future can expire a lesson early. Approve it again. A lesson is advice and never grants permission, spending or scope. No agent, model or provider receives lessons in this build.
+
 ## Mark a consultation
 
 `docs query` returns the `id` of the recorded pack. `docs rate --id ID --useful yes|no` stores your mark in that record and `docs status` counts the marks. The last mark counts and earlier ones stay in the history. A mark changes no source status or gate. Text searches are not recorded, so they take no mark.

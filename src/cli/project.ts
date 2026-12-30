@@ -17,6 +17,7 @@ import { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
 import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
+import { lessonCommand } from "../knowledge/lessons.js";
 import { recognize, recall, find } from "../knowledge/index.js";
 import { acknowledgeCommand } from "../maestro/acknowledge.js";
 import { Maestro } from "../maestro/index.js";
@@ -118,6 +119,7 @@ export async function projectCommand({
   const readOnly =
     queries.has(command) ||
     v.text !== undefined ||
+    (command.startsWith("lesson ") && !execute) ||
     (command === "mission plan" && args.dry) ||
     (command === "mission acknowledge" && !execute) ||
     (/^intent (approve|reject)$/.test(command) && !execute) ||
@@ -167,6 +169,8 @@ export async function projectCommand({
         args,
         input,
       );
+    if (command.startsWith("lesson "))
+      return lessonCommand(db, command, args, input);
     if (skillRoute) return await skillsCommand(db, command, args);
     if (pluginRoute) return await pluginsCommand(db, command, args);
     if (hostRoute) return await hostsCommand(db, command, args);

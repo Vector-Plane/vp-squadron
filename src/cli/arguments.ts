@@ -95,6 +95,29 @@ function validIntentArgs(raw: string, flags: Record<string, unknown>) {
   );
 }
 
+function validLessonArgs(raw: string, flags: Record<string, unknown>) {
+  const uses: Record<string, { required: string[]; optional?: string[] }> = {
+    "lesson list": { required: [] },
+    "lesson evidence": { required: [], optional: ["run-id", "mission"] },
+    "lesson propose": { required: ["file"], optional: ["execute"] },
+    "lesson approve": { required: ["id"], optional: ["execute", "confirm"] },
+    "lesson revoke": { required: ["id"], optional: ["execute"] },
+  };
+  const use = Object.hasOwn(uses, raw) ? uses[raw] : null;
+  const shared = ["target", "json", "offline", "non-interactive"];
+  return (
+    use !== null &&
+    use.required.every((k) => flags[k] !== undefined) &&
+    Object.keys(flags).every((k) =>
+      [...shared, ...use.required, ...(use.optional ?? [])].includes(k),
+    ) &&
+    Object.values(flags).every((x) => typeof x !== "string" || x.trim()) &&
+    (raw !== "lesson evidence" ||
+      (flags["run-id"] === undefined) !== (flags.mission === undefined)) &&
+    (raw !== "lesson approve" || !!flags.execute === !!flags.confirm)
+  );
+}
+
 const options: Record<string, { type: "boolean" | "string" }> = {};
 for (const k of [
   "help",
@@ -340,6 +363,10 @@ export function parseInvocation(argv: string[]) {
     return rejectArguments("Use docs rate --id CONSULTATION --useful yes|no.");
   if (v.reason !== undefined && raw !== "mission acknowledge")
     return rejectArguments("Use --reason with mission acknowledge.");
+  if (/^lesson\b/.test(raw) && (duplicateOption || !validLessonArgs(raw, v)))
+    return rejectArguments(
+      "Use the documented lesson arguments once. Approval needs --execute with --confirm DIGEST.",
+    );
   if (/^decision\b/.test(raw)) {
     try {
       if (duplicateOption || positionals.length !== 2) throw Error();

@@ -12,6 +12,7 @@ import {
   sourcePassages,
   type Kind,
 } from "./search.js";
+import { standing, workingFiles } from "./lessons.js";
 import { discover } from "../discovery/index.js";
 import { snapshot } from "../runbook/index.js";
 import type { Journal } from "../storage/journal.js";
@@ -45,16 +46,16 @@ export function recognize(db: Journal, incremental: boolean) {
     stack: registry.stack.coverage,
   };
 }
-export function find(
-  db: Pick<Journal, "root" | "records">,
-  query: string,
-  kind?: string,
-) {
+export function find(db: Journal, query: string, kind?: string) {
   check(
     kind === undefined || kinds.includes(kind as Kind),
     "Use --kind with one of " + kinds.join(", "),
   );
-  const passages = recordPassages(db.records);
+  // A lesson shows what it is worth now, not the state it was recorded with.
+  const files = workingFiles(db);
+  const passages = recordPassages(db.records).map((p) =>
+    p.kind === "Knowledge" ? { ...p, state: standing(db, p.origin, files) } : p,
+  );
   // Recheck the installed references. A recorded verification may have expired.
   if (kind === undefined || kind === "Documentation")
     passages.push(...sourcePassages(collect(db.root, db.records).sources));
@@ -73,6 +74,7 @@ export function recall(db: Journal, scope: string) {
     .filter(
       (r) =>
         r.kind === "Knowledge" &&
+        r.spec.category !== "lesson" &&
         r.spec.scope === scope &&
         r.spec.fingerprint === fingerprint,
     )

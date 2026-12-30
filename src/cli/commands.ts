@@ -68,6 +68,12 @@ export async function main() {
       reason:
         "Live sharing requires an interactive terminal. Omit --execute for a preview.",
     };
+  if (command === "lesson approve" && o.execute && !tty)
+    return {
+      status: "BLOCKED",
+      reason:
+        "Approving a lesson requires an interactive terminal. Omit --execute for a preview.",
+    };
   if (!command || (command === "setup" && tty && !v.config && !v.execute)) {
     if (!tty)
       return {

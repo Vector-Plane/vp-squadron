@@ -31,6 +31,10 @@ cd into the approved workspace first. --target must be an existing descendant or
   discover [--incremental]             knowledge query [--scope project]
   knowledge query --text "WORDS" [--kind ADR|Spec|Evidence|Documentation...]
     Read-only local text search over records and documentation sources.
+  lesson list                          lesson evidence --run-id ID | --mission ID
+  lesson propose --file lesson.yaml [--execute]     lesson revoke --id ID [--execute]
+  lesson approve --id ID [--execute --confirm DIGEST]
+    You write each lesson. Approval needs a terminal and lasts 90 days, 180 at most.
   kernel status [--offline]             journal head and projection consistency
   recovery inspect --offline --json     read-only local journal diagnosis
   recovery watch --offline --json [--for SECONDS]
