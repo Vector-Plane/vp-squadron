@@ -31,7 +31,7 @@ import { active, RunLedger } from "./ledger.js";
 import { optIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { started } from "./sandbox.js";
-import { sourcesOf } from "./sources.js";
+import { composed, sourcesOf } from "./sources.js";
 import { committedBy, exceeded } from "./usage.js";
 import { Worktree } from "./workspace.js";
 
@@ -78,13 +78,53 @@ class ProjectRuns {
       plan: { ...plan, wallMs },
     };
   }
-  #sources?: { base: string; value: Sources };
-  // Null when the task asked for the whole revision.
-  context({ agent, ...task }: AgentTask, base: string) {
+  // The exact accepted bytes, read once and kept for the whole run, so a later
+  // change of a file has no effect. Refused before anything is reserved.
+  start({ inputs, baseRevision }: RunRequest, protect: string[]) {
+    if (!inputs.length) return { diffs: [] };
+    const accepted: { run: string; bytes: Buffer }[] = [];
+    for (const { run, diffDigest } of inputs) {
+      const diff = this.diff(run, diffDigest);
+      if (!diff) return { refusal: "INPUT_DIFF_UNAVAILABLE_OR_CHANGED:" + run };
+      accepted.push({ run, bytes: diff.bytes });
+    }
+    try {
+      const { db, home } = this;
+      const start = composed(
+        db.root,
+        home.data,
+        baseRevision,
+        accepted,
+        protect,
+      );
+      return "refusal" in start
+        ? start
+        : { diffs: accepted.map((a) => a.bytes), tree: start.tree };
+    } catch {
+      return { refusal: "INPUT_UNAVAILABLE" };
+    }
+  }
+  diff(run: string, diffDigest: string) {
+    const directory = this.directory(run);
+    const file = join(directory, "changes.diff");
+    try {
+      const bytes = readFileSync(safe(directory, file));
+      return digest(bytes) === diffDigest ? { file, bytes } : null;
+    } catch {
+      return null;
+    }
+  }
+  #sources?: { key: string; value: Sources };
+  // Null when the task asked for every file.
+  context({ agent, ...task }: AgentTask, base: string, diffs: Buffer[] = []) {
     if (reachOf({ agent, ...task }) === "commit") return null;
     const { db, home } = this;
-    if (this.#sources?.base !== base)
-      this.#sources = { base, value: sourcesOf(db.root, home.data, base) };
+    const key = [base, ...diffs.map((diff) => digest(diff))].join();
+    if (this.#sources?.key !== key)
+      this.#sources = {
+        key,
+        value: sourcesOf(db.root, home.data, base, diffs),
+      };
     return selectContext(this.#sources.value, {
       paths: [...agent.paths, ...task.writes],
       files: agent.files ?? [],
@@ -124,6 +164,7 @@ class ReadyRun implements PreparedRun {
     readonly resolved: Resolved,
     readonly login: Ready["login"],
     readonly context: Selection | null,
+    readonly accepted: Buffer[],
   ) {}
 }
 
@@ -165,9 +206,11 @@ class RunnerTasks implements AgentTasks {
     if (over) return { refusal: over };
     if (Worktree.inspect(runs.db.root) !== request.baseRevision)
       return { refusal: "BASE_REVISION_CHANGED" };
+    const start = runs.start(request, limits.protect);
+    if ("refusal" in start) return { refusal: String(start.refusal) };
     let context: Selection | null;
     try {
-      context = runs.context(task, request.baseRevision);
+      context = runs.context(task, request.baseRevision, start.diffs);
     } catch {
       return { refusal: "CONTEXT_UNAVAILABLE" };
     }
@@ -182,18 +225,19 @@ class RunnerTasks implements AgentTasks {
       context: context
         ? contextRecord(context, request.baseRevision)
         : { version: 1, base: request.baseRevision, reach: "commit" },
+      ...(start.tree ? { inputs: request.inputs, startTree: start.tree } : {}),
     };
     const intent = { request, ceilingMicroUsd: plan.ceilingMicroUsd, pins };
-    return new ReadyRun(intent, resolved, ready.login, context);
+    return new ReadyRun(intent, resolved, ready.login, context, start.diffs);
   }
   async execute(prepared: PreparedRun, signal: AbortSignal) {
     check(prepared instanceof ReadyRun, "Run was not prepared here");
-    const { resolved, login, intent, context } = prepared;
+    const { resolved, login, intent, context, accepted } = prepared;
     const { program, launch, text, plan, limits, choice } = resolved;
     const { run, baseRevision: base } = intent.request;
     const { root } = this.runs.db;
     const { result } = await execute(program, launch!, login, {
-      ...{ run, root, base, signal, model: choice.model },
+      ...{ run, root, base, accepted, signal, model: choice.model },
       ceiling: plan.ceilingMicroUsd,
       wallMs: plan.wallMs,
       maxOutputBytes: limits.maxOutputBytes,
@@ -211,14 +255,7 @@ class RunnerTasks implements AgentTasks {
     } as RunResult;
   }
   diff(run: string, diffDigest: string) {
-    const directory = this.runs.directory(run);
-    const file = join(directory, "changes.diff");
-    try {
-      const bytes = readFileSync(safe(directory, file));
-      return digest(bytes) === diffDigest ? { file, bytes } : null;
-    } catch {
-      return null;
-    }
+    return this.runs.diff(run, diffDigest);
   }
 }
 

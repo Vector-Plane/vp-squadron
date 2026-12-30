@@ -93,20 +93,22 @@ export interface Review {
   diff: Buffer | null;
 }
 
-// A detached checkout of HEAD, or of a selection of its files. It has no branch
-// and holds no uncommitted work.
+// A detached checkout of HEAD with the accepted diffs that the task starts from,
+// or of a selection of those files. A review shows only later changes. It has no
+// branch and holds no uncommitted work.
 export class Worktree {
   readonly path: string;
   readonly mask: string;
   readonly #repository: PrivateRepository;
   readonly #before: Map<string, Item>;
-  // Files of the revision that the agent was not given.
+  // Files of the starting point that the agent was not given.
   readonly #hidden: string[];
   private constructor(
     readonly project: string,
     readonly directory: string,
     readonly base: string,
     selected?: string[],
+    accepted: Buffer[] = [],
   ) {
     this.path = join(directory, "workspace");
     this.mask = join(directory, "mask");
@@ -124,6 +126,8 @@ export class Worktree {
       base,
       this.path,
     );
+    for (const diff of accepted)
+      check(this.#repository.add(diff), "Accepted diff does not apply");
     this.#repository.checkout(selected);
     this.#before = files(this.path);
     this.#hidden = [...this.#repository.tree().keys()].filter(
@@ -152,9 +156,10 @@ export class Worktree {
     directory: string,
     base: string,
     selected?: string[],
+    accepted?: Buffer[],
   ) {
     try {
-      return new Worktree(project, directory, base, selected);
+      return new Worktree(project, directory, base, selected, accepted);
     } catch (error) {
       Worktree.discard(project, directory);
       throw error;

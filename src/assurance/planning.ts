@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import {
   agentMarginMs,
   agentOptIn,
+  agentSources,
   isAgentTask,
   maxAgentWallMs,
   reachOf,
@@ -92,17 +93,6 @@ function pinned(root: string, t: Task) {
   );
 }
 
-// An agent works on the committed revision, never on the unapplied result of
-// another agent.
-function buildsOnAgent(g: Graph, t: Task, seen = new Set<string>()): boolean {
-  return t.depends.some((id) => {
-    const before = g.tasks.find((x) => x.id === id);
-    if (!before || seen.has(id)) return false;
-    seen.add(id);
-    return isAgentTask(before) || buildsOnAgent(g, before, seen);
-  });
-}
-
 function inspectAgents(
   g: Graph,
   maxWallMs: number,
@@ -124,13 +114,20 @@ function inspectAgents(
       continue;
     }
     if (!agents) add("AGENT_TASKS_UNAVAILABLE");
-    if (buildsOnAgent(g, t)) add("AGENT_TASK_BUILDS_ON_AGENT_TASK");
     if (t.agent.wallMs + agentMarginMs >= maxWallMs)
       add("Minimum workload exceeds budget");
     // A mission starts with the first provider. The others are alternatives.
     const planned = agents?.plan(t, t.agent.providers[0]);
     for (const reason of planned?.blockers ?? []) add(reason);
-    agentTasks.push({ task: t.id, reach: reachOf(t), ...planned?.offered });
+    // Their accepted code goes to the provider of this task as well. The counts
+    // are of the committed revision, because that code does not exist yet.
+    const startsFrom = agentSources(g, t);
+    agentTasks.push({
+      ...{ task: t.id, reach: reachOf(t), ...planned?.offered },
+      // Each of them can receive the files, and the code of `startsFrom`.
+      providers: t.agent.providers,
+      ...(startsFrom.length ? { startsFrom } : {}),
+    });
   }
   return { blockers, agentTasks };
 }

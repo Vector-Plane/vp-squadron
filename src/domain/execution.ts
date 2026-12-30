@@ -1,4 +1,4 @@
-import type { Task } from "../graph/index.js";
+import type { Graph, Task } from "../graph/index.js";
 import { digest } from "../policies/files.js";
 import type { Change, Lease, ProjectView } from "./journal.js";
 import type { Data, Entry } from "./record.js";
@@ -43,6 +43,23 @@ export type AgentTask = Task & { action: "handoff"; agent: AgentSpec };
 // A handoff without an agent stays manual.
 export const isAgentTask = (task: Task): task is AgentTask =>
   task.action === "handoff" && !!(task as Partial<AgentTask>).agent;
+// The agent tasks before this one, direct or not, dependencies first. Their
+// accepted diffs are the starting point of its agent.
+export function agentSources(graph: Graph, task: Task): string[] {
+  const found = new Set<string>();
+  const seen = new Set<string>();
+  const visit = ({ depends }: Task) => {
+    for (const id of depends) {
+      const before = graph.tasks.find((t) => t.id === id);
+      if (!before || seen.has(id)) continue;
+      seen.add(id);
+      visit(before);
+      if (isAgentTask(before)) found.add(id);
+    }
+  };
+  visit(task);
+  return [...found];
+}
 // The default offers the chosen files only.
 export const reachOf = ({ agent }: AgentTask) => agent.reach ?? "selected";
 // The operator's own limits for this project, read by the plan and the runner.
@@ -78,6 +95,11 @@ export interface AgentLimits {
   ): "COST_CEILING" | "UNRESOLVED_COST" | "LOW_DISK" | null;
 }
 
+// One accepted diff that another run left.
+export interface RunInput {
+  run: string;
+  diffDigest: string;
+}
 // One leg of one attempt. The run ID derives from the attempt and the leg, so
 // the same leg cannot produce two runs.
 export interface RunRequest {
@@ -88,6 +110,9 @@ export interface RunRequest {
   leg: number;
   provider: string;
   baseRevision: string;
+  // Applied to the revision in this order before the agent starts. The diff of
+  // this run does not contain them.
+  inputs: RunInput[];
   // The run or decision subject that led to this one.
   causedBy: string | null;
   // Every earlier attempt and leg counts. null: the plan states no such limit.

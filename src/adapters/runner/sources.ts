@@ -10,6 +10,7 @@ import {
   type Sources,
 } from "../../knowledge/context.js";
 import { check } from "../../policies/files.js";
+import { isProtectedFile } from "../../policies/protected.js";
 import { ignored, PrivateRepository } from "./repository.js";
 import { started } from "./sandbox.js";
 import { maxFiles, maxTreeBytes } from "./workspace.js";
@@ -52,20 +53,58 @@ function excludedNow(project: string, paths: string[]) {
   return new Set([...ignored(project, paths), ...byRules]);
 }
 
-// Reads the committed revision, never the content of the working directory. The
-// exclusions of discovery and of the project apply. The copy is private and
-// removed before returning. Digests are of the files after the checkout.
-export function sourcesOf(
+// Works on a private copy that is removed before returning.
+function inCopy<T>(
   project: string,
   data: string,
   base: string,
-): Sources {
+  work: (repository: PrivateRepository, copy: string) => T,
+): T {
   privateDirectory(data, true);
   removeLeftovers(data);
   const owner = `${process.pid}-${started(process.pid) ?? 0}-`;
   const copy = mkdtempSync(join(data, "agent-context-" + owner));
   try {
-    const repository = new PrivateRepository(project, copy, base);
+    return work(new PrivateRepository(project, copy, base), copy);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+// The tree after the accepted diffs, or why they cannot be a starting point. The
+// protection of today applies, whenever each diff was accepted.
+export function composed(
+  project: string,
+  data: string,
+  base: string,
+  accepted: { run: string; bytes: Buffer }[],
+  protect: string[],
+): { tree: string } | { refusal: string } {
+  return inCopy(project, data, base, (repository) => {
+    let tree = "";
+    for (const { run, bytes } of accepted) {
+      const step = repository.add(bytes);
+      if (!step) return { refusal: "INPUT_CONFLICT:" + run };
+      if (step.paths.some((path) => isProtectedFile(path, protect)))
+        return { refusal: "INPUT_PROTECTED_PATH:" + run };
+      tree = step.tree;
+    }
+    return { tree };
+  });
+}
+
+// Reads the committed revision with the accepted diffs, never the content of the
+// working directory. The exclusions of discovery and of the project apply to
+// both. Digests are of the files after the checkout.
+export function sourcesOf(
+  project: string,
+  data: string,
+  base: string,
+  accepted: Buffer[] = [],
+): Sources {
+  return inCopy(project, data, base, (repository, copy) => {
+    for (const diff of accepted)
+      check(repository.add(diff), "Accepted diff does not apply");
     const tree = repository.tree();
     const bytes = [...tree.values()].reduce((a, b) => a + b, 0);
     check(
@@ -89,9 +128,7 @@ export function sourcesOf(
       ),
       excluded: [...tree.keys()].filter((path) => !readable.has(path)),
     };
-  } finally {
-    rmSync(copy, { recursive: true, force: true });
-  }
+  });
 }
 
 // Exactly the files that the operator named, without their imports.

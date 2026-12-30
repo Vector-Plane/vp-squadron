@@ -163,6 +163,11 @@ export function decideTask(
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
     ...{ digest: subject, answers: waits.answers, run: waits.run },
+    ...(waits.reason.startsWith("INPUT_IMPORTED:")
+      ? {
+          next: "The diff was accepted before an import. Reject this task and repeat the work in a new mission",
+        }
+      : {}),
     question: dag.tasks.find((t) => t.id === task)?.decide ?? null,
     ...(kind === "DIFF"
       ? {
@@ -170,6 +175,8 @@ export function decideTask(
           diff: stored?.file ?? null,
           // Names chosen by the agent. Treat them as untrusted data.
           changedPaths: spec?.changedPaths ?? [],
+          // Accepted earlier. This diff does not repeat them.
+          ...(spec?.inputs ? { startsFrom: spec.inputs } : {}),
         }
       : {}),
     // Refused for good. The operator can still read what the agent wrote.
@@ -214,8 +221,11 @@ export function decideTask(
     status: "RECORDED",
     answer: options.answer,
     ...view,
-    // A change of the project before the resume makes the resume refuse.
-    next: "mission resume --mission " + mission + ", then apply the diff",
+    // A change of the project makes every later resume refuse.
+    next:
+      "mission resume --mission " +
+      mission +
+      ". Change the project or apply a diff only after the mission finishes",
   };
 }
 

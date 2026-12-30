@@ -207,6 +207,8 @@ interface Call {
   root: string;
   directory: string;
   base: string;
+  // Accepted diffs to apply to it first.
+  accepted?: Buffer[];
   // Files of the revision to give to the agent. Without it, all of them.
   selected?: string[];
   signal?: AbortSignal;
@@ -241,7 +243,13 @@ export async function execute(
   let tree: Worktree;
   try {
     privateDirectory(directory, true);
-    tree = Worktree.create(root, directory, call.base, call.selected);
+    tree = Worktree.create(
+      root,
+      directory,
+      call.base,
+      call.selected,
+      call.accepted,
+    );
   } catch {
     await egress.close();
     return notStarted("WORKTREE_NOT_CREATED");

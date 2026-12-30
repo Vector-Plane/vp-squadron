@@ -165,7 +165,23 @@ squadron mission resume --mission demo
 
 A task with the reason `START_NOT_RECORDED` was about to start, and nothing was reserved or called. Another project may have used the balance first. `mission resume` tries again.
 
-The plan pins the task, the prompt and the opt-in. A later change to any of them stops the mission before a call. `totalUsd` covers every attempt of the task and `budgetUsd` at the top covers the mission. `wallMs` is at most 120000. An agent task cannot depend on another agent task, because no diff is applied between them. Calls of one mission run one at a time, each in one slot, while other tasks use the remaining slots. `mission status` explains an empty slot with `PROVIDER_LIMIT`.
+The plan pins the task, the prompt and the opt-in. A later change to any of them stops the mission before a call. `totalUsd` covers every attempt of the task and `budgetUsd` at the top covers the mission. `wallMs` is at most 120000. Calls of one mission run one at a time, each in one slot, while other tasks use the remaining slots. `mission status` explains an empty slot with `PROVIDER_LIMIT`.
+
+An agent task can depend on another one, directly or through other tasks. It then starts from the committed revision with the accepted diffs of those tasks, applied in a private copy. Your project stays unchanged. `startsFrom` in the plan names these tasks, because their code also goes to the provider of the later task. The planned file counts cover the committed revision only. The call selects its files again with the accepted code included, under the same exclusions and protected paths. `providers` lists every provider that can receive these files and this code, because the task can change provider. The accepted code can bring files outside the `paths` of the later task into its copy.
+
+Only a diff that you accepted, with its exact digest, enters the starting point. The run records them as `inputs`, and the resulting tree as `startTree`. Its own diff contains only the later changes. These reasons hold the task before any reservation or call:
+
+| Reason                              | Meaning                                                                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `INPUT_NOT_ACCEPTED`                | A diff has no matching accepted answer in this mission.                                                                               |
+| `INPUT_IMPORTED`                    | The answer came with an import. Repeat the work in a new mission of this project.                                                     |
+| `INPUT_BASE_CHANGED`                | A diff was made from another revision.                                                                                                |
+| `INPUT_DIFF_UNAVAILABLE_OR_CHANGED` | The kept file is missing or its bytes differ.                                                                                         |
+| `INPUT_CONFLICT`                    | Two accepted diffs changed the same place, and the second agent did not see the first change. This holds even if the diffs would fit. |
+| `INPUT_PROTECTED_PATH`              | A diff changes a path that is protected now.                                                                                          |
+| `INPUT_UNAVAILABLE`                 | The private copy could not be built, for example with a full disk, a missing Git object or a Git failure. Resume to try again.        |
+
+Squadron does not merge or repair a conflict. Make one of the tasks depend on the other in a new mission. `mission resume` checks again, and `reject` ends the task. Apply the diffs to your project only after the mission has finished, because a changed project stops the mission.
 
 By default the agent receives only a selection of the committed files: those named in `files`, the task paths and `writes`, then files up to two imports away in either direction. At most 40 files are offered. Protected or unsupported files, nested projects and files that `.squadronignore`, `.gitignore` or `.git/info/exclude` exclude in the project now never are, even if the revision holds them. The list of names added to the prompt is limited to 16 KB. Files beyond that limit are not offered and count as `TEXT_LIMIT`.
 

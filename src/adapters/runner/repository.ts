@@ -7,7 +7,7 @@ export function git(
   cwd: string,
   args: string[],
   env: Record<string, string> = {},
-  input?: string,
+  input?: string | Buffer,
   statuses = [0],
 ) {
   check(gitAvailable(), "Approved Git unavailable");
@@ -89,11 +89,13 @@ export function notInCommit(project: string, paths: string[]) {
 // unchanged, and its settings cannot change what is written or compared here.
 export class PrivateRepository {
   readonly #env: Record<string, string>;
+  // The revision, or the tree after the accepted diffs.
+  #start: string;
   // Without `workTree`, the repository directory itself holds the files.
   constructor(
     project: string,
     directory: string,
-    private readonly base: string,
+    base: string,
     private readonly workTree = directory,
   ) {
     git(project, ["init", "--quiet", "--template=", "--", directory]);
@@ -109,19 +111,36 @@ export class PrivateRepository {
         ]),
       ),
     };
+    this.#start = base;
     this.#git(["read-tree", base]);
   }
-  #git(args: string[], input?: string) {
-    return git(this.workTree, args, this.#env, input);
+  #git(args: string[], input?: string | Buffer, statuses?: number[]) {
+    return git(this.workTree, args, this.#env, input, statuses);
   }
-  // Every path of the revision with its size.
+  // Applies an accepted diff in the index and makes the result the new start.
+  // The same bytes must come out again: this proves that every file was exactly
+  // as the first agent saw it. Null, without a change, for text that only fits.
+  add(accepted: Buffer) {
+    // 1: it does not apply, and the index stays as it was.
+    this.#git(["apply", "--cached", "--whitespace=nowarn"], accepted, [0, 1]);
+    if (!this.diff().equals(accepted)) {
+      this.#git(["read-tree", this.#start]);
+      return null;
+    }
+    const paths = this.changed();
+    this.#start = line(this.#git(["write-tree"]));
+    return { tree: this.#start, paths };
+  }
+  // Every path of the start with its size.
   tree() {
     return new Map(
-      names(this.#git(["ls-tree", "-r", "-l", "-z", this.base])).map((row) => {
-        const tab = row.indexOf("\t");
-        const size = Number(row.slice(0, tab).split(/ +/)[3]) || 0;
-        return [row.slice(tab + 1), size];
-      }),
+      names(this.#git(["ls-tree", "-r", "-l", "-z", this.#start])).map(
+        (row) => {
+          const tab = row.indexOf("\t");
+          const size = Number(row.slice(0, tab).split(/ +/)[3]) || 0;
+          return [row.slice(tab + 1), size];
+        },
+      ),
     );
   }
   checkout(paths?: string[]) {
@@ -138,7 +157,7 @@ export class PrivateRepository {
   #compare(options: string[]) {
     return this.#git([
       ...["diff-index", "--cached", "--no-renames", "--no-ext-diff"],
-      ...[...options, this.base, "--"],
+      ...[...options, this.#start, "--"],
     ]);
   }
   changed() {

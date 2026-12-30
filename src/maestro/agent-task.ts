@@ -22,11 +22,15 @@ import {
   following,
   type Choices,
 } from "./failover.js";
+import { acceptedInputs } from "./inputs.js";
 import type { MissionSession } from "./session.js";
 
 const accepted = "REVIEW_ACCEPTED";
 const micro = (usd: number | undefined) =>
   usd === undefined ? null : Math.round(usd * 1e6);
+
+// The accepted diffs are looked up at the last moment before a start.
+type Unchained = Omit<RunRequest, "inputs">;
 
 export const runId = (attemptId: string, leg: number) =>
   "run-" + digest(attemptId + "/" + leg).slice(0, 24);
@@ -260,7 +264,7 @@ export class AgentExecutor implements TaskExecutor {
     const causedBy = continued
       ? task.causedBy
       : (decision ?? (again ? (task.run ?? null) : null));
-    const request: RunRequest = {
+    const request: Unchained = {
       run: runId(attemptId, leg),
       mission: run.records.name,
       task: t,
@@ -284,7 +288,7 @@ export class AgentExecutor implements TaskExecutor {
     return { request, assignment };
   }
   // Every condition of a start that costs nothing to check.
-  private async prepare(request: RunRequest, signal: AbortSignal) {
+  private async prepare(request: Unchained, signal: AbortSignal) {
     const { run, agents } = this;
     const { agent } = request.task;
     const ready = agents.readiness?.(run.db, request.mission);
@@ -297,7 +301,11 @@ export class AgentExecutor implements TaskExecutor {
       run.funds.remaining() < agent.wallMs + agentMarginMs
     )
       return { refusal: "MISSION_BUDGET_EXHAUSTED" };
-    return agents.tasks.prepare(request, signal);
+    const { db, records, graph } = run;
+    const inputs = acceptedInputs(db, records.name, graph, request.task);
+    return typeof inputs === "string"
+      ? { refusal: inputs }
+      : agents.tasks.prepare({ ...request, inputs }, signal);
   }
   // The task keeps its place and the mission can continue without it. Only a
   // policy denial ends the task.
