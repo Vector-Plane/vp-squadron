@@ -193,13 +193,13 @@ export function locate(name: string, project: string): Launch | null {
   return null;
 }
 
-// Identifies a process across PID reuse. A zombie has already ended.
+// Identifies a process across PID reuse. Z and X have already ended.
 export function started(pid: number) {
   try {
     const fields = readFileSync("/proc/" + pid + "/stat", "utf8")
       .replace(/^.*\) /s, "")
       .split(" ");
-    return fields[0] === "Z" ? null : fields[19];
+    return /^[ZX]$/.test(fields[0]!) ? null : fields[19];
   } catch {
     return null;
   }
