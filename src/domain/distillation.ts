@@ -26,6 +26,7 @@ export interface About {
   leg?: number;
   // Null when the recorded name does not have the form of one.
   run?: string | null;
+  session?: string;
   // Tells apart several lines of one event.
   item?: string;
 }
@@ -45,7 +46,12 @@ export interface Line {
   origin?: { sequence: number; event: string };
 }
 export type Counted =
-  "EARLIER_VERSION" | "ALLOWED" | "REDUNDANT" | "REFERENCE" | "RESTRICTED";
+  | "EARLIER_VERSION"
+  | "ALLOWED"
+  | "ORDINARY_GATE"
+  | "REDUNDANT"
+  | "REFERENCE"
+  | "RESTRICTED";
 export type Gap = "UNKNOWN_RECORDS" | "RESTRICTED_RECORDS";
 export interface Unknown {
   // The folder. A part that the product does not use reads UNLISTED_FOLDER.

@@ -1,11 +1,15 @@
+import type { Failure } from "../adapters/runner/programs.js";
 import { decisionPath, leakedLogin, openRun } from "../domain/execution.js";
 import type { About, Fact } from "../domain/distillation.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
 import {
   aboutTask,
+  amount,
   began,
   formed,
+  keysOf,
+  oneOf,
   specOf,
   type Context,
   type Draft,
@@ -15,15 +19,14 @@ import { reasonOf } from "./reasons.js";
 
 const running = ["RESERVED", "DISPATCHED"];
 const ended = ["REVIEW_REQUIRED", "REJECTED", "FAILED", "INCONCLUSIVE"];
-const providerFailures = ["QUOTA", "UNAVAILABLE", "AUTH", "WORK", "UNKNOWN"];
+const providerFailures = keysOf<Failure>({
+  QUOTA: true,
+  UNAVAILABLE: true,
+  AUTH: true,
+  WORK: true,
+  UNKNOWN: true,
+});
 const costBases = ["MEASURED", "DECLARED", "NOT_STARTED", "UNKNOWN"];
-const oneOf = (list: readonly string[], value: unknown): Fact =>
-  value === undefined || value === null
-    ? null
-    : (list.find((known) => known === value) ?? "UNLISTED");
-const amount = (value: unknown): Fact =>
-  Number.isSafeInteger(value) ? Number(value) : null;
-
 const taskPath = ({ mission }: Context, task: unknown) =>
   "missions/" + mission + "/tasks/" + String(task) + ".yaml";
 // The first version of the task that this call moved to another end.

@@ -42,7 +42,9 @@ const rules = {
     JSON.stringify([
       version,
       sections,
-      families.map(({ id, kind, path, lines }) => [id, kind, path, lines]),
+      families.map(({ id, kind, path, lines, decision }) => [
+        ...[id, kind, path, lines, decision ?? null],
+      ]),
       counted,
       reasons,
       sentences,
@@ -121,12 +123,16 @@ function fold(events: Entry[], context: Context): Fold {
   const matching = <T extends { path: string }>(rows: readonly T[]) =>
     rows.map((row) => ({ row, test: matcher(row.path, mission) }));
   const [readers, silent] = [matching(families), matching(counted)];
-  const find = <T extends { kind: string }>(
+  const find = <T extends { kind: string; decision?: string }>(
     rows: { row: T; test: RegExp }[],
     { path, record }: Data,
   ) =>
-    rows.find(({ row, test }) => row.kind === record.kind && test.test(path))
-      ?.row;
+    rows.find(
+      ({ row, test }) =>
+        row.kind === record.kind &&
+        (!row.decision || row.decision === record.spec.decision) &&
+        test.test(path),
+    )?.row;
 
   const open = events.filter((e) => !restrictedEvent(e));
   const byPath = new Map<string, Entry[]>();
@@ -155,6 +161,7 @@ function fold(events: Entry[], context: Context): Fold {
   const notExtracted: Record<Counted, number> = {
     EARLIER_VERSION: 0,
     ALLOWED: 0,
+    ORDINARY_GATE: 0,
     REDUNDANT: 0,
     REFERENCE: 0,
     RESTRICTED: events.length - open.length,
@@ -173,10 +180,7 @@ function fold(events: Entry[], context: Context): Fold {
         notExtracted.EARLIER_VERSION++;
         continue;
       }
-      if (
-        silence &&
-        (!silence.decision || record.spec.decision === silence.decision)
-      ) {
+      if (silence) {
         notExtracted[silence.reason]++;
         continue;
       }

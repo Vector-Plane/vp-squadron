@@ -1,5 +1,14 @@
 import type { Counted } from "../domain/distillation.js";
 import { answer, run } from "./calls.js";
+import {
+  budget,
+  denial,
+  drift,
+  lesson,
+  mode,
+  schedule,
+  session,
+} from "./conditions.js";
 import type { Family } from "./family.js";
 import { graph, lock, loop, refusedPlan } from "./limits.js";
 import { mission, task } from "./progress.js";
@@ -18,6 +27,13 @@ export const families: readonly Family[] = [
   lock,
   graph,
   refusedPlan,
+  budget,
+  drift,
+  denial,
+  mode,
+  schedule,
+  session,
+  lesson,
 ];
 
 // Declared records that are counted and give no line. A record that names the
@@ -39,6 +55,14 @@ export const counted: readonly {
     path: "governance/decisions/{item}.yaml",
     decision: "ALLOW",
   },
+  // The first is the usual step before a commit and the second marks manual
+  // work. Neither refuses anything by itself.
+  ...["REQUIRE_APPROVAL", "BLOCKED"].map((decision) => ({
+    reason: "ORDINARY_GATE" as const,
+    kind: "PolicyDecision",
+    path: "governance/decisions/{item}.yaml",
+    decision,
+  })),
   {
     reason: "REFERENCE",
     kind: "Plan",
