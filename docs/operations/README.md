@@ -216,6 +216,21 @@ The command changes nothing in the project or the journal. To read the revision 
 
 The plan fixes the prompt and the paths. To change them, plan a new mission.
 
+## Hand a mission to the next session
+
+`mission handoff --mission ID` shows a summary of the recorded state for the person or session that takes over. Use it before a session ends or its context is full. With `--execute` it writes one private file of at most 16 KiB in `.squadron/` and returns its path and digest.
+
+The file has the reason and advice that `mission status` gives, the next step or the reason to stop, open receipts in `unresolvedCommands`, open costs, `externalEffects`, the checkpoint, the mode and its expiry, the delivery phase, the time limit of the mission, and the status and alerts of the context sizes. Open tasks come first with their reason, what they wait for, and the question with the meaning of each answer. An open receipt comes before every step: `next.stop` is then `CHECK_COMMAND_RECEIPTS`.
+
+- It starts nothing, records nothing in the journal and grants no permission. The next session still needs your consent and your answers.
+- It leaves out prompts, diffs, logins, the text of lessons, file names chosen by an agent, the amount spent, the history of attempts and what the delivery checks said. Use `mission status`, `mission decide`, `agents usage` and `delivery status` for them.
+- A text or path that looks like a secret or names a home directory appears as `WITHHELD`. Addresses and names of people are not detected. Text is cut after 280 characters, the advice after 600. Read the file before you share it.
+- When the state is too large, completed tasks are left out first, then refusals, context alerts and open tasks that wait for nobody. Tasks with an open cost, blocked tasks and tasks that wait for you go last. `omitted` counts each kind.
+- Compare its `sequence` with `sequence` in `mission status`. If the number is higher there, prepare a new file.
+- The same state gives the same file, reported as `UNCHANGED`. If that file was edited or is no longer private, the answer is `BLOCKED` with `HANDOFF_FILE_CHANGED` or `HANDOFF_FILE_MODE`, and the file is left as it is.
+
+It needs the policy actions `mission.inspect` and `handoff.export`. It is not a backup and cannot be imported. `handoff export` writes the complete journal.
+
 ## Check a mission before resuming
 
 From the authorized project directory, replace `demo` with the mission ID.

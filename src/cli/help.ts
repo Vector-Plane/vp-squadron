@@ -90,6 +90,9 @@ cd into the approved workspace first. --target must be an existing descendant or
     With your commit message it also prepares and checks the delivery. You commit.
   mission context --mission ID
     Size of the prompt, file list and lessons of each agent task against its limits. Exit 2 near one.
+  mission handoff --mission ID [--execute]
+    Show or write a small private file with the recorded state of the mission, for you or the
+    next session. It starts nothing. The complete journal is handoff export.
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
   mission summary --mission ID

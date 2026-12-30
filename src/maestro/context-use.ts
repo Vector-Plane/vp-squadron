@@ -115,14 +115,16 @@ export function contextUse(
     providerWindow: "UNKNOWN",
     ...(alerts.length
       ? {
-          next: "The plan fixes the prompt and the paths of each task. To change them, plan a new mission with a shorter prompt, narrower paths or smaller tasks",
+          next: "The plan fixes the prompt and the paths of each task. To change them, plan a new mission with a shorter prompt, narrower paths or smaller tasks. Use mission handoff to keep the recorded state",
         }
       : {}),
   };
 }
 
 // For a command that reports something else. Empty without an alert.
-export function contextNotice(...asked: Parameters<typeof contextUse>) {
+export function contextNotice(...asked: Parameters<typeof contextUse>): {
+  context?: ContextAlert[];
+} {
   const { alerts } = contextUse(...asked);
   return alerts.length ? { context: alerts } : {};
 }

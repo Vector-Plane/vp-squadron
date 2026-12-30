@@ -1,5 +1,4 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { continuityView } from "../domain/continuity.js";
 import { installExtension } from "../intelligence/registry.js";
 import { replay } from "../control-api/state.js";
 import { enforce } from "../governance/index.js";
@@ -12,6 +11,7 @@ import { trace } from "../specs/index.js";
 import { acknowledgeCommand } from "../maestro/acknowledge.js";
 import { messageFile } from "../skills/git.js";
 import { Maestro } from "../maestro/index.js";
+import { missionStatus } from "../maestro/mission-status.js";
 import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
 import { missionCopies, runDirectory } from "../adapters/runner/index.js";
@@ -45,6 +45,7 @@ const queries = new Set([
   "mission status",
   "mission summary",
   "mission context",
+  "mission handoff",
   "checkpoint list",
   "quality status",
   "report executive",
@@ -391,8 +392,9 @@ export async function projectCommand({
       case "mission resume":
         return await runMission(command === "mission resume");
       case "mission autonomy":
-      case "mission advance": {
-        const { autonomyCommand, MissionAutonomy } =
+      case "mission advance":
+      case "mission handoff": {
+        const { autonomyCommand, autonomyPosition, MissionAutonomy } =
           await import("../maestro/autonomy.js");
         const { deliverySteps } = await import("./delivery.js");
         enforce(db, "mission.inspect", mission, { mission });
@@ -408,7 +410,16 @@ export async function projectCommand({
           },
           agents,
         });
-        const { contextNotice } = await import("../maestro/context-use.js");
+        const { contextNotice, contextUse } =
+          await import("../maestro/context-use.js");
+        if (command === "mission handoff") {
+          const { missionHandoff } = await import("../maestro/handoff.js");
+          const read = () => ({
+            position: autonomyPosition(autonomy),
+            context: contextUse(db, mission, agents),
+          });
+          return missionHandoff(db, mission, read, !!execute);
+        }
         const notice = () => contextNotice(db, mission, agents);
         // Before the call. The result stays the only text on the standard output.
         const early = command === "mission advance" && execute ? notice() : {};
@@ -450,8 +461,7 @@ export async function projectCommand({
           enforce(db, "mission.inspect", mission, { mission }).policyHash;
         const policy = inspect();
         const result = {
-          ...new Maestro(db, mission).status(),
-          continuity: continuityView(db)(mission),
+          ...missionStatus(db, mission),
           ...missionCopies(db, homes(), mission),
         };
         check(inspect() === policy, "Stale mission policy");

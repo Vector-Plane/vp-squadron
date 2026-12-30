@@ -669,6 +669,18 @@ export class MissionAutonomy {
   }
 }
 
+// The mode, the next step and what stops it. Read-only.
+export function autonomyPosition(autonomy: MissionAutonomy) {
+  const state = autonomy.observe();
+  return {
+    status: "OBSERVED",
+    current: autonomy.effective(),
+    next: autonomy.next(state),
+    refused: state.refused,
+    delivery: deliveryNext(state.view),
+  };
+}
+
 // Read-only without a requested mode.
 export function autonomyCommand(
   autonomy: MissionAutonomy,
@@ -682,12 +694,5 @@ export function autonomyCommand(
     );
     return autonomy.change(mode as Mode, { execute, confirm });
   }
-  const state = autonomy.observe();
-  return {
-    status: "OBSERVED",
-    current: autonomy.effective(),
-    next: autonomy.next(state),
-    refused: state.refused,
-    delivery: deliveryNext(state.view),
-  };
+  return autonomyPosition(autonomy);
 }
