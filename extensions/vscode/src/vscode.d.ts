@@ -67,6 +67,9 @@ declare module "vscode" {
     hide(): void;
   }
   export interface Terminal {
+    // Undefined while the terminal is open.
+    readonly exitStatus: { readonly code: number | undefined } | undefined;
+    readonly state: { readonly isInteractedWith: boolean };
     show(): void;
     sendText(text: string, shouldExecute?: boolean): void;
   }
@@ -82,9 +85,19 @@ declare module "vscode" {
       viewId: string,
       provider: TreeDataProvider<T>,
     ): Disposable;
-    function createTerminal(options: { name?: string; cwd?: Uri }): Terminal;
+    const onDidCloseTerminal: Event<Terminal>;
+    const onDidChangeTerminalShellIntegration: Event<{
+      readonly terminal: Terminal;
+      readonly shellIntegration: { readonly cwd: Uri | undefined };
+    }>;
+    function createTerminal(options: {
+      name?: string;
+      cwd?: Uri;
+      message?: string;
+    }): Terminal;
     function showWarningMessage(
       message: string,
+      ...items: string[]
     ): PromiseLike<string | undefined>;
     function showTextDocument(
       uri: Uri,
@@ -103,6 +116,7 @@ declare module "vscode" {
     const isTrusted: boolean;
     const workspaceFolders: readonly WorkspaceFolder[] | undefined;
     const onDidChangeWorkspaceFolders: Event<unknown>;
+    const onDidGrantWorkspaceTrust: Event<void>;
     const onDidChangeConfiguration: Event<{
       affectsConfiguration(section: string): boolean;
     }>;

@@ -1,6 +1,6 @@
 # Squadron for VS Code and Cursor
 
-**Development preview. It has not run in a real editor yet.** This local extension shows what `squadron recovery watch` reports for each open folder. It only reads. It does not run missions, approve work, use the network or send telemetry.
+**Development preview. Tested by an automated operator in VS Code 1.103.1 on Linux, not yet by a person.** This local extension shows what `squadron recovery watch` reports for each open folder. It only reads. It does not run missions, approve work, use the network or send telemetry.
 
 ## Use it without installing
 
@@ -11,6 +11,8 @@ npm run build
 npx tsc -p extensions/vscode
 code --extensionDevelopmentPath="$PWD/extensions/vscode"
 ```
+
+In this mode VS Code does not turn the extension off in a folder you have not trusted. Only the extension's own check holds it back: it reads nothing and starts no process until you trust the folder. Installed as a normal extension, VS Code also keeps it off.
 
 Set these in your **user** settings. Both accept only absolute paths outside the open folders.
 
@@ -49,16 +51,20 @@ It reads every 30 seconds while the window has focus, one process at a time. Wit
 
 **Open Mission Detail** runs `mission status` once. This can take several seconds because it verifies the whole journal. The text does not update by itself.
 
-**Prepare Command in Terminal** opens a new terminal and types a command without pressing Enter. It offers only readings and previews. Review the line before you run it.
+**Prepare Command in Terminal** opens a new terminal and types a command without pressing Enter. It offers only readings and previews. Review the line before you run it. The text appears when the shell is ready, or after 10 seconds in a shell that does not report this to the editor. If you type first, or the shell sends input by itself, nothing is added to that terminal. A notice offers to try again in a new one.
 
 ## Limits
 
-- The extension stays off in folders you have not trusted and in virtual workspaces.
+- VS Code 1.103.1 on Linux sometimes keeps reporting that a window has no focus after you return to it. The automatic reading then stays stopped, and the age of the last reading keeps growing.
+- The extension reads nothing in folders you have not trusted and in virtual workspaces.
+- A shell that takes more than 10 seconds to start, or a prompt that is slow to draw, can show the prepared command twice. It still does not run.
+- A shell that sends input by itself every time it starts never gets the command. The notice returns in each new terminal. Use another shell for this action.
+- If a program in your shell startup asks a question, the command can be typed as its answer. Finish the startup questions first, or use a shell without them.
 - Settings from a folder or workspace are ignored.
 - The configured paths are checked together with every link they go through. A path that passes through an open folder is refused. Two unusual links that you create yourself are not detected: a `node` in one of your own `PATH` folders that points into the project, and a link whose target uses `..` after another link. Set `squadron.nodePath` and use direct paths to avoid both.
 - Only the folders open in the window count as the project. If you open just a subfolder of a repository, a command elsewhere in that repository is not refused. The view also shows "Not initialized", because it does not look in parent folders.
 - Each process has a deadline of 20 seconds, or 60 for the detail, and an output limit of 1 MiB. It is stopped when it passes either, or when the window closes. If `squadron.path` is your own wrapper script, start Squadron in it with `exec`. Otherwise only the wrapper is stopped, and the process it started can outlive it. A settings change can then wait until the deadline.
 - Text from the project is shown as plain text. In the detail, the editor can still offer to open a web address, as in any text file. A mission with an ID that Squadron does not accept is listed, but it cannot be opened or used in a command.
-- Developed against the VS Code 1.103.1 declarations on Linux. Cursor is untested.
+- Developed against VS Code 1.103.1 on Linux with bash and dash. Cursor, zsh, fish, PowerShell, Windows and macOS are untested.
 
 `src/vscode.d.ts` declares by hand the part of the editor API in use, so the extension has no dependencies.

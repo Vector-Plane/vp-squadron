@@ -9,6 +9,7 @@ import {
   workspace,
   type Disposable,
   type ExtensionContext,
+  type Terminal,
   type TextDocumentContentProvider,
   type TreeDataProvider,
   type WorkspaceFolder,
@@ -23,6 +24,34 @@ import { detail, plain, rows, status, type Row } from "./view";
 
 const interval = 30_000;
 const scheme = "squadron-mission";
+// Text sent before the shell reads its first line is shown twice. The editor
+// reports a folder just before that line. Not every shell reports one, so the
+// wait has a limit.
+const shellLimit = 10_000;
+const shellSettle = 300;
+
+function shellReady(terminal: Terminal, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      for (const item of listeners) item.dispose();
+      resolve();
+    };
+    let timer = setTimeout(finish, shellLimit);
+    signal.addEventListener("abort", finish);
+    const listeners = [
+      window.onDidChangeTerminalShellIntegration((event) => {
+        if (event.terminal !== terminal || !event.shellIntegration.cwd) return;
+        clearTimeout(timer);
+        timer = setTimeout(finish, shellSettle);
+      }),
+      window.onDidCloseTerminal((closed) => {
+        if (closed === terminal) finish();
+      }),
+    ];
+  });
+}
 
 class Node {
   constructor(
@@ -72,6 +101,7 @@ class MissionView
       ),
       window.onDidChangeWindowState(() => this.#tick()),
       workspace.onDidChangeWorkspaceFolders(() => this.#restart()),
+      workspace.onDidGrantWorkspaceTrust(() => this.#restart()),
       workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration("squadron")) void this.#restart();
       }),
@@ -229,7 +259,7 @@ class MissionView
     await window.showTextDocument(uri, { preview: true });
   }
 
-  #prepare(node: unknown) {
+  async #prepare(node: unknown): Promise<void> {
     if (!(node instanceof Node) || !node.row?.prepare) return;
     const line = this.#client().commandLine(node.row.prepare);
     if (line === null) {
@@ -238,13 +268,36 @@ class MissionView
       );
       return;
     }
-    // A new terminal, so the text never joins an unfinished line or reaches a
-    // running program.
+    // A new terminal, so the text does not join the unfinished line of another.
+    // A program that the shell startup runs can still receive it.
     const terminal = window.createTerminal({
       name: "Squadron",
       cwd: node.folder.uri,
+      message:
+        "Squadron types a command here. It runs only if you press Enter.",
     });
+    const { signal } = this.#abort;
     terminal.show();
+    await shellReady(terminal, signal);
+    if (terminal.exitStatus !== undefined) return;
+    // Some shells answer the terminal by themselves, which also counts as input.
+    // Earlier input can leave the line drawn wrong even after it is cleared, so
+    // another try needs another terminal.
+    const again = "Open New Terminal";
+    if (!signal.aborted && terminal.state.isInteractedWith) {
+      const answer = await window.showWarningMessage(
+        "Squadron: This terminal received input first, so no command was typed in it.",
+        again,
+      );
+      if (answer !== again) return;
+      if (!signal.aborted) return this.#prepare(node);
+    }
+    if (signal.aborted) {
+      void window.showWarningMessage(
+        "Squadron: The folders or settings changed, so no command was typed. Choose it again.",
+      );
+      return;
+    }
     terminal.sendText(line, false);
   }
 }
