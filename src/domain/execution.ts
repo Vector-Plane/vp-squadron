@@ -207,6 +207,14 @@ export interface AgentSupport {
 
 export const runPath = (run: string) =>
   "operations/agent-runs/" + run + ".yaml";
+// The lessons that one recorded call received, and why it did not get others. A
+// call that never started received none. Null when the opt-in sent none.
+export function lessonsReceived({ run, context, costBasis }: Data) {
+  if (!context?.lessons) return null;
+  const { sent, omitted } = context.lessons;
+  const none = costBasis === "NOT_STARTED";
+  return { run: String(run), sent: (none ? [] : sent) as Data[], omitted };
+}
 // An unknown status or cost counts as open.
 export const openRun = ({ status, costBasis }: Data) =>
   !["REVIEW_REQUIRED", "REJECTED", "FAILED", "INCONCLUSIVE"].includes(status) ||

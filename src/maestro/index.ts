@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { budget, refusedPlan, simulate } from "../assurance/planning.js";
-import { isAgentTask, type AgentSupport } from "../domain/execution.js";
+import {
+  isAgentTask,
+  lessonsReceived,
+  runPath,
+  type AgentSupport,
+} from "../domain/execution.js";
 import type {
   Change,
   Lease,
@@ -183,6 +188,14 @@ export class Maestro implements MissionRecords {
     }
     return [...found.values()];
   }
+  // Once a task has a recorded call, that record says which lessons were sent.
+  // The plan only said which ones could be.
+  private called({ lessons, ...planned }: Data): Data {
+    const { run } = this.get("tasks/" + planned.task);
+    const spec = run && this.db.records.get(runPath(run))?.spec;
+    const shown = spec ? lessonsReceived(spec) : lessons;
+    return { ...planned, ...(shown ? { lessons: shown } : {}) };
+  }
   status() {
     const mission = this.get("mission"),
       dag = this.get("dag"),
@@ -199,7 +212,9 @@ export class Maestro implements MissionRecords {
       vacancy:
         this.db.records.get("operations/budgets/" + this.name + ".yaml")?.spec
           .vacancy ?? null,
-      ...(agentTasks ? { agentTasks } : {}),
+      ...(agentTasks
+        ? { agentTasks: agentTasks.map((t: Data) => this.called(t)) }
+        : {}),
       ...(held.length ? { waiting: held } : {}),
     };
   }

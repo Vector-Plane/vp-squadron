@@ -1,5 +1,6 @@
 import {
   decisionPath,
+  lessonsReceived,
   openRun,
   runPath,
   subjectDigest,
@@ -167,6 +168,7 @@ export function decideTask(
     kind === "DIFF" && spec?.diffDigest
       ? agents.tasks.diff(waits.run!, content)
       : null;
+  const lessons = spec && lessonsReceived(spec);
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
     ...{ digest: subject, answers: waits.answers, run: waits.run },
@@ -186,6 +188,8 @@ export function decideTask(
           ...(spec?.inputs ? { startsFrom: spec.inputs } : {}),
         }
       : {}),
+    // What the run received, by digest. lesson list has the text.
+    ...(lessons ? { lessons } : {}),
     // Refused for good. The operator can still read what the agent wrote.
     ...(kind === "RETRY" && spec?.protectedPaths
       ? {

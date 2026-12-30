@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { importedThrough } from "../domain/continuity.js";
 import type { ProjectView } from "../domain/journal.js";
-import { admit, type Data, type Entry } from "../domain/record.js";
+import { lessonsReceived } from "../domain/execution.js";
+import { admit, storable, type Data, type Entry } from "../domain/record.js";
 import { allowedInput, enforce } from "../governance/index.js";
 import { check, digest, id } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
@@ -51,9 +52,12 @@ export const plain = (value: unknown, max: number) =>
   value.trim() === value &&
   value.length > 0 &&
   value.length <= max &&
+  // Full-width and other compatibility forms count as the plain characters.
+  [value, value.normalize("NFKC")].every(readable);
+const readable = (text: string) =>
   !/[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029`$|<>\\]|&&|:\/\//u.test(
-    value,
-  );
+    text,
+  ) && storable(text);
 const pinnedFile = (f: Data | null | undefined) =>
   typeof f?.path === "string" &&
   typeof f.sha256 === "string" &&
@@ -248,7 +252,7 @@ function parse(db: Journal, input: Data): Data {
   );
   check(
     plain(input.when, 200) && plain(input.advice, 600),
-    "Use one plain line for when (200) and advice (600), without links, shell symbols or invisible characters",
+    "Use one plain line for when (200) and advice (600), without links, shell symbols, invisible characters or credentials",
   );
   check(
     Number.isInteger(days) && days >= 1 && days <= validity.maxDays,
@@ -268,9 +272,11 @@ function parse(db: Journal, input: Data): Data {
     "List 1 to 10 different files in appliesTo",
   );
   const record = originRecord(db, kind, id(key));
-  const copied =
-    record.spec.lessonProposal?.digest ===
-    digest(JSON.stringify({ when: input.when, advice: input.advice }));
+  // Any run counts, because the origin can name a mission or another run.
+  const text = digest(
+    JSON.stringify({ when: input.when, advice: input.advice }),
+  );
+  const copied = agentRuns(db).some((r) => r.lessonProposal?.digest === text);
   return {
     lesson: input.id,
     when: input.when,
@@ -335,6 +341,8 @@ export function proposeLesson(db: Journal, input: Data, execute: boolean) {
   return {
     status: execute ? "RECORDED" : "PREVIEW",
     state: "PROPOSED",
+    // The runs that received the text it withdraws. They keep it.
+    sentTo: prior?.state === "APPROVED" ? receivers(db, prior.fingerprint) : [],
     // An approved lesson stops counting once other text takes its place.
     withdraws: prior?.state === "APPROVED" ? prior.fingerprint : null,
     lesson: content(lesson),
@@ -387,14 +395,17 @@ export function approveLesson(db: Journal, o: Data) {
       };
 }
 
-// The runs that received exactly this text. A revocation cannot take it back.
-const receivers = (db: ProjectView, fingerprint: string) =>
+const agentRuns = (db: ProjectView) =>
   [...db.records]
     .filter(([path]) => path.startsWith("operations/agent-runs/"))
-    .filter(([, { spec }]) =>
-      spec.context?.lessons?.sent.some((l: Data) => l.digest === fingerprint),
+    .map(([, { spec }]) => spec);
+// The runs that received exactly this text. A revocation cannot take it back.
+const receivers = (db: ProjectView, fingerprint: string) =>
+  agentRuns(db)
+    .filter((run) =>
+      lessonsReceived(run)?.sent.some((l) => l.digest === fingerprint),
     )
-    .map(([, { spec }]) => String(spec.run));
+    .map((run) => String(run.run));
 
 export function revokeLesson(db: Journal, o: Data) {
   enforce(db, "docs.read", "lessons");

@@ -14,10 +14,12 @@ const providers =
 const database =
   /^(?:node:sqlite|sqlite3?|better-sqlite3|pg|mysql2?|mongodb|@prisma\/client)(?:\/|$)/;
 
-const lessons = "src/knowledge/lessons.ts";
-// Advice never decides what a run may do, so these cannot read it.
-const authority =
-  /^src\/adapters\/runner\/(?:authorization|consent|egress|ledger|opt-in|sandbox|usage|workspace)\.ts$/;
+// Approved advice, and the step that selects it for one call.
+const lessons = ["src/knowledge/lessons.ts", "src/adapters/runner/lessons.ts"];
+const adapter = /^src\/adapters\//;
+// Advice never decides what a run may do. Of the adapters, only the ones that
+// put it in a prompt can read it.
+const adviser = /^src\/adapters\/runner\/(?:index|lessons|mission)\.ts$/;
 
 type Finding = { rule: string; paths: string[]; dependency?: string };
 type ImportGap =
@@ -161,8 +163,10 @@ function inspect(root: string) {
         report({ rule: "PLUGIN_DATABASE", paths: [path], dependency: name });
       if (name.startsWith(".")) {
         const targets = localTargets(path, name).filter((t) => graph.has(t));
-        if (targets[0] === lessons && (core.test(path) || authority.test(path)))
-          report({ rule: "LESSON_AUTHORITY", paths: [path, lessons] });
+        const guarded =
+          core.test(path) || (adapter.test(path) && !adviser.test(path));
+        if (guarded && lessons.includes(targets[0]))
+          report({ rule: "LESSON_AUTHORITY", paths: [path, targets[0]] });
         if (targets.length === 1) graph.get(path)!.add(targets[0]);
         else importGap("UNRESOLVED_LOCAL_IMPORT", site);
       } else if (name.startsWith("/") || name.startsWith("file:"))

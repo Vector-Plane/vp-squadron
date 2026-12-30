@@ -201,7 +201,9 @@ With more than one provider in the list, the next one is tried only after a know
 
 With `context: { lessons: true }` in the opt-in, an agent also receives the [lessons that you approved](../resolver.md#keep-lessons-from-finished-work). A lesson is sent when it is `ACTIVE`, one of its `appliesTo` files is offered to that agent, and the revision of the run, with the accepted diffs, still holds the approved bytes of all its files. At most 6 lessons and 8192 bytes are sent, in the order of their IDs. They are added after the prompt as data. They change no path, cost, time or review.
 
-`mission plan`, with or without `--dry-run`, and `mission status` show in `agentTasks` the exact text, version, digest and expiry of each lesson, and count the others by reason. Only those can be sent when the task starts. A lesson approved after the plan counts as `NOT_REVIEWED` until you plan a new mission. One that has expired, was revoked or has a changed file by then is left out, no other takes its place, and the task goes on without it.
+`mission plan`, with or without `--dry-run`, and `mission status` before the first call show in `agentTasks` the exact text, version, digest and expiry of each lesson, and count the others by reason. Only those can be sent when the task starts. A lesson approved after the plan counts as `NOT_REVIEWED` until you plan a new mission. One that has expired, was revoked or has a changed file by then is left out, no other takes its place, and the task goes on without it.
+
+After a call, `lessons` in `mission status` and `mission decide` comes from the record of that `run`: the ID, version and digest of each lesson it received in `sent`, and the number left out for each reason in `omitted`. For a call that is open or was interrupted, `sent` means that the agent may have received it. Before the first call, `lessons` shows the plan. `lesson list` has the text.
 
 `agents run` shows the same in its preview, with one digest for the whole set. Repeat it to send them:
 

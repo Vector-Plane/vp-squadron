@@ -73,7 +73,9 @@ appliesTo: [src/contract.ts]
 days: 90
 ```
 
-`origin` names one recorded `run`, `mission` or `decision`. `appliesTo` lists 1 to 10 files. A lesson lasts 90 days unless `days` says otherwise, 180 at most, counted from approval. Approval needs an interactive terminal and the exact digest from the preview. A terminal does not prove that a person is there: a program can open one. New text needs a new approval and withdraws the earlier one. A revoked ID cannot be used again.
+`origin` names one recorded `run`, `mission` or `decision`. `appliesTo` lists 1 to 10 files. A lesson lasts 90 days unless `days` says otherwise, 180 at most, counted from approval. Approval needs an interactive terminal and the exact digest from the preview. A terminal does not prove that a person is there: a program can open one. New text under the same ID needs a new approval and withdraws the earlier one. `lesson propose` then shows the digest of the earlier text in `withdraws` and the runs that received it in `sentTo`. A revoked ID cannot be used again.
+
+While a mission runs, `lesson revoke` answers `Maestro lease busy`: the mission keeps the journal until it stops. Wait or use `mission pause`, then revoke. A lesson revoked in that pause is not sent after the resume. Full-width and other compatibility forms in a lesson are checked as the plain characters.
 
 | State | Meaning |
 | --- | --- |
@@ -95,9 +97,11 @@ With `context: { proposals: true }` in the opt-in, the prompt tells the agent th
 squadron lesson evidence --run-id RUN
 ```
 
-`suggestedByAgent` shows the text. Treat it as unverified. To use it, write your own lesson file with that run as `origin`, propose it and approve its digest as usual. If you copy the text unchanged, `source` says `agent` in the proposal, the approval and `lesson list`. Any other text says `operator`.
+`suggestedByAgent` shows the text. Treat it as unverified. To use it, write your own lesson file with that run as `origin`, propose it and approve its digest as usual. If you copy both lines of any recorded suggestion unchanged, `source` says `agent` in the proposal, the approval and `lesson list`, whatever `origin` names. Any other text says `operator`.
 
 A suggestion is dropped if the run was not ready for review, or if its text breaks the rules above. `UNAVAILABLE_OR_CHANGED` means that the file is missing or no longer matches its digest.
+
+`agents clean` removes the working copy of a run and keeps its diff and its suggestion. Nothing deletes a suggestion by itself. To delete one, remove `lesson-proposal.json` from the folder of the run, beside `changes.diff`, under `agent-runs/` in the Squadron data directory. The digest stays in the run record. A lesson that you proposed from it is separate: use `lesson revoke`.
 
 ## Mark a consultation
 
