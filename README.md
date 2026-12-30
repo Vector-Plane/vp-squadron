@@ -35,8 +35,8 @@ You can use any of these tools independently. No native integration is required.
 | Planning | Execution | Review |
 | --- | --- | --- |
 | ✅ Mission planning | ✅ Pause and resume | ✅ Review coverage summary |
-| 🟡 Dependency graphs | 🟡 Parallel task dispatch | 🟡 Independent review gates |
-| 🟡 Mission simulation | 🟡 Automatic capacity refill | ⬜ Review loop detection |
+| ✅ Dependency graphs | ✅ Parallel task dispatch | 🟡 Independent review gates |
+| ✅ Mission simulation | 🟡 Automatic capacity refill | ⬜ Review loop detection |
 | ⬜ Free Flow mode | ✅ Autonomy controls | ✅ Mission drift alerts |
 | ✅ Agent tasks in missions | ✅ Operator answers for held tasks | ✅ Protected paths in agent results |
 | ✅ Agent tasks from accepted code | ✅ Local commit delivery | ✅ Local commit revert |
@@ -183,8 +183,8 @@ You can use any of these tools independently. No native integration is required.
 
 | Policy | Tools | Protection |
 | --- | --- | --- |
-| 🟡 Policy explanations | 🟡 Tool authorization | 🟡 Session revocation |
-| 🟡 Approval tracking | 🟡 Capability restrictions | ⬜ Device passkeys |
+| ✅ Policy explanations | ✅ Tool authorization | 🟡 Session revocation |
+| 🟡 Approval tracking | ✅ Capability restrictions | ⬜ Device passkeys |
 | ⬜ Grant epochs | 🟡 Native process sandboxing | ⬜ Architecture Guardian |
 | | | ✅ Shared credential formats |
 
@@ -237,25 +237,25 @@ You can use any of these tools independently. No native integration is required.
 | Analysis | Validation | Evidence |
 | --- | --- | --- |
 | 🟡 Digital Twin | ✅ Validation plan preview | ✅ Mission passport preview |
-| 🟡 Impact analysis | 🟡 Requirements tracing | 🟡 Evidence reports |
-| 🟡 Intent inspection | 🟡 Quality gates | ⬜ Flight Recorder |
+| ✅ Impact analysis | ✅ Requirements tracing | ✅ Evidence reports |
+| ✅ Intent inspection | 🟡 Quality gates | ⬜ Flight Recorder |
 | ✅ Intent history | | |
 
 ### Usage & Resource Intelligence
 
 | Resources | Usage | Budgets |
 | --- | --- | --- |
-| ✅ Runtime resource sampling | 🟡 Provider usage ledger | 🟡 Mission budget estimates |
-| 🟡 Concurrency limits | 🟡 Token attribution | 🟡 Cost reservations |
-| 🟡 Resource conflicts | 🟡 Quota tracking | 🟡 Usage settlement |
+| ✅ Runtime resource sampling | 🟡 Provider usage ledger | ✅ Mission budget estimates |
+| ✅ Concurrency limits | 🟡 Token attribution | 🟡 Cost reservations |
+| ✅ Resource conflicts | 🟡 Quota tracking | 🟡 Usage settlement |
 | | | ✅ Cross-project agent spending limit |
 
 ### Backup & Disaster Recovery
 
 | Local data | Restore | Protection |
 | --- | --- | --- |
-| 🟡 Data inventory | ✅ Runbook restore | ✅ Encrypted backups |
-| 🟡 Local backup bundles | ✅ Local archive restore | ⬜ Off-device backups |
+| ✅ Data inventory | ✅ Runbook restore | ✅ Encrypted backups |
+| ✅ Local backup bundles | ✅ Local archive restore | ⬜ Off-device backups |
 | ✅ Backup verification | 🟡 Isolated recovery mode | ✅ Restore drills |
 | ✅ Standalone journal inspection | ✅ Restore quarantine | ⬜ Recovery key rotation |
 
@@ -263,10 +263,10 @@ You can use any of these tools independently. No native integration is required.
 
 | Packaging | Lifecycle | Qualification |
 | --- | --- | --- |
-| ✅ Linux archive inspection | 🟡 Installation planning | 🟡 Release readiness |
-| 🟡 Candidate packaging | 🟡 Update and rollback | 🟡 Software bill of materials |
+| ✅ Linux archive inspection | ✅ Installation planning | 🟡 Release readiness |
+| ✅ Candidate packaging | 🟡 Update and rollback | ✅ Software bill of materials |
 | ✅ Update preflight | | |
-| ⬜ Signed installers | 🟡 Uninstall planning | ⬜ Platform certification |
+| ⬜ Signed installers | ✅ Uninstall planning | ⬜ Platform certification |
 
 </details>
 
