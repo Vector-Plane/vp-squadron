@@ -95,13 +95,50 @@ function refused(text: string) {
     return true;
   }
 }
-const place = (trail: Trail, owner?: string) =>
-  "at " +
-  (trail
-    .slice(0, 12)
-    .map((part) => shown(part, refused).slice(0, 40))
-    .join(".") || "the top level") +
-  (owner === undefined ? "" : " for " + shown(owner, refused));
+// The parts of a text that can tell a value. Shorter ones match ordinary names.
+const parts = (text: string) =>
+  [/[^\w./-]+/, /[^\w-]+/, /[\W_]+/]
+    .flatMap((by) =>
+      text.split(by).map((part) => part.replace(/(?<![./])[./]+$/, "")),
+    )
+    .filter(
+      (part) => part.length >= 8 || (part.length >= 4 && /\d/.test(part)),
+    );
+// The text from the word where its first refused match ends, or where a known
+// format starts. Halving finds that end. A long text is compared whole.
+function refusedPart(text: string) {
+  if (text.length > 2_000) return text;
+  let low = 0;
+  let high = text.length;
+  if (!refused(text)) low = high - 1;
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (refused(text.slice(0, middle))) high = middle;
+    else low = middle;
+  }
+  const known = text.search(knownFormat);
+  const end = known < 0 ? high - 1 : Math.min(high - 1, known);
+  return text.slice(text.lastIndexOf(" ", end) + 1);
+}
+// Names that share a part with a refused text are hidden with it.
+function place(texts: string[], trail: Trail, owner?: string, path?: string) {
+  const values = texts.map(refusedPart).join("\n").toLowerCase();
+  const words = parts(values);
+  const repeats = (name: string) => {
+    const lower = name.toLowerCase();
+    return (
+      refused(name) ||
+      parts(lower).some((part) => values.includes(part)) ||
+      words.some((word) => lower.includes(word))
+    );
+  };
+  const fields = trail.map((part) => shown(part, repeats).slice(0, 40));
+  return (
+    (path === undefined ? "" : `in ${shown(path, repeats)} `) +
+    `at ${fields.join(".") || "the top level"}` +
+    (owner === undefined ? "" : ` for ${shown(owner, repeats)}`)
+  );
+}
 // Repeats a failed scan only to say where, never what.
 function vet(v: any) {
   try {
@@ -110,7 +147,10 @@ function vet(v: any) {
     if ((error as Error).message === "Sensitive value rejected")
       strings(v, (text, trail, owner) => {
         if (refused(text))
-          throw Error("Sensitive value rejected " + place(trail, owner));
+          throw Error(
+            "Sensitive value rejected " +
+              place([text], trail.slice(0, 12), owner),
+          );
       });
     throw error;
   }
@@ -118,15 +158,18 @@ function vet(v: any) {
 // Only new history meets the full list of formats. Values the journal already
 // holds may be carried forward, or an older mission could never advance.
 export function admit(path: string, record: Entry, held: Iterable<Entry>) {
-  const found = new Map<string, string>();
+  const found = new Map<string, [Trail, string?]>();
   strings(record, (text, trail, owner) => {
     if (knownFormat.test(text) && !found.has(text))
-      found.set(text, place(trail, owner));
+      found.set(text, [trail.slice(0, 12), owner]);
   });
   if (!found.size) return;
   for (const old of held) strings(old, (text) => found.delete(text));
-  for (const where of found.values())
-    throw Error(`Sensitive value rejected in ${shown(path, refused)} ${where}`);
+  for (const [trail, owner] of found.values())
+    throw Error(
+      "Sensitive value rejected " +
+        place([...found.keys()], trail, owner, path),
+    );
 }
 // Whether a new record may hold this value. Use it for text from an agent.
 export function storable(value: unknown) {
