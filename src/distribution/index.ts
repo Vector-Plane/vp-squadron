@@ -94,6 +94,8 @@ function free(folder: string) {
   const info = fs.statfsSync(existing, { bigint: true });
   return Number(info.bavail * info.bsize);
 }
+const label = (r: Reference) =>
+  r ? r.version + " (" + r.sha256.slice(0, 12) + ")" : "no managed release";
 const launch = (r: Reference) =>
   r
     ? '#!/usr/bin/env node\nimport("../releases/' +
@@ -184,7 +186,7 @@ function replaceLauncher(
   check(readLauncher(dir) === before, "Launcher changed before activation");
   fs.renameSync(tmp, file);
 }
-async function authorize(command: string, planId: string) {
+async function authorize(command: string, planId: string, notice: string) {
   check(
     process.stdin.isTTY && process.stderr.isTTY && !process.env.CI,
     "Approval requires a local interactive operator outside CI",
@@ -197,7 +199,8 @@ async function authorize(command: string, planId: string) {
   const phrase = command + " " + planId.slice(0, 12);
   try {
     const reply = await rl.question(
-      "Verify the digest and publisher independently. Close active work first. Type " +
+      notice +
+        "Verify the digest and publisher independently. Close active work first. Type " +
         phrase +
         " to change the managed launcher, or press Enter to cancel.\n> ",
       { signal: AbortSignal.timeout(90000) },
@@ -224,6 +227,8 @@ export async function distribution(
       reason:
         "Only Linux x64 with Node 24.14 or later in the 24.x line is supported by this local installer",
     };
+  const retained = (r: Release) =>
+    safe(home, "distribution/releases/" + r.sha256);
   const verifying = command === "distribution verify";
   const candidate =
     verifying || command === "install" || (command === "update" && o.file)
@@ -335,6 +340,23 @@ export async function distribution(
     (candidate?.release.bytes ?? 0) +
     (candidate?.release.files ?? 0) * 4096 +
     2097152;
+  // The plan ID leaves these observations out. They change on their own, and an
+  // interrupted switch must stay resumable under its reviewed ID.
+  const projects: string[] = o.project ?? [];
+  const review =
+    target && state.active && command !== "install"
+      ? await import("./preflight.js")
+      : undefined;
+  const backups = review?.compatibility(
+    home,
+    { release: state.active!, files: review.folder(retained(state.active!)) },
+    {
+      release: target!,
+      files: candidate
+        ? (name) => candidate.files.get(name)
+        : review.folder(retained(target!)),
+    },
+  );
   const plan = {
     ...info,
     ...common,
@@ -342,7 +364,30 @@ export async function distribution(
     estimatedBytes,
     availableBytes: free(dir),
     resume: Boolean(state.pending),
+    ...(review && {
+      preflight: {
+        projects,
+        scope: projects.length
+          ? "Named projects, and running supervisors on this host. Other projects were not checked."
+          : "No project was checked. Only running supervisors on this host were. Name each project with --project DIR.",
+        backups,
+        orphanedQueues: review.orphans(projects),
+      },
+    }),
   };
+  const refusal = () => {
+    const blockers = review?.activity(projects) ?? [];
+    return blockers.length
+      ? {
+          ...plan,
+          status: "BLOCKED",
+          reason: "Active or unresolved work. Nothing was changed",
+          blockers,
+        }
+      : undefined;
+  };
+  const refused = refusal();
+  if (refused) return refused;
   if (!o.execute || o.dry) return { ...plan, status: "DRY_RUN" };
   check(!o.json && !o["non-interactive"], "Interactive installation required");
   outsideProjects(root);
@@ -354,9 +399,28 @@ export async function distribution(
   );
   check(
     o.confirm === planId,
-    "Review the current dry run and repeat with --execute --confirm PLAN_ID",
+    "Review the current dry run and repeat with --execute --confirm PLAN_ID. After an interrupted attempt, run distribution inspect first. The earlier change may already be complete",
   );
-  await authorize(command, planId);
+  await authorize(
+    command,
+    planId,
+    "Change from " +
+      label(state.active) +
+      " to " +
+      label(target) +
+      ". " +
+      (review
+        ? (projects.length
+            ? "Projects checked: " + projects.length + ". "
+            : "No project was checked. ") +
+          (backups?.status === "UNCHANGED"
+            ? ""
+            : "Existing backups may not open after this change. Review preflight.backups. ")
+        : ""),
+  );
+  // Work can start while the operator reads the question.
+  const late = refusal();
+  if (late) return late;
   check(
     validateHome(home) === dir && free(dir) > estimatedBytes,
     "Insufficient staging space",

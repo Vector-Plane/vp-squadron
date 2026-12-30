@@ -35,7 +35,7 @@ node "$cli" distribution verify --file "$artifact" --sha256 "$approved"
 node "$cli" install --file "$artifact" --sha256 "$approved" --dry-run
 ```
 
-Before proceeding, back up each affected workspace and user configuration, verify the backups, stop active work and close local services. Examine compatibility and disk space. Ensure there are no pending migrations. The installer does not enumerate other sessions, drain workers, migrate user data or restart services. The switch affects future launches. Set `plan_id` to the exact `planId` just reviewed.
+Before proceeding, back up each affected workspace and user configuration, verify the backups, stop active work and close local services. Examine compatibility and disk space. Ensure there are no pending migrations. The installer does not drain workers, migrate user data or restart services. Update and rollback run the [preflight](#check-active-work-and-backups) below. Install and uninstall do not. The switch affects future launches. Set `plan_id` to the exact `planId` just reviewed.
 
 ```sh
 node "$cli" install --file "$artifact" --sha256 "$approved" --execute --confirm "$plan_id"
@@ -61,13 +61,43 @@ Choose one action. For that action only, replace `--dry-run` with `--execute --c
 
 Uninstall removes only the exact managed launcher. Installed trees, receipts, project files, runbooks, harnesses, backups, preferences, secrets and other tools remain. It never removes source checkouts or independent package manager installations.
 
+## Check active work and backups
+
+Update and rollback look for unfinished work before the plan is accepted and again after you type the confirmation. Name every project that uses this installation. Repeat `--project` for each one, up to 32.
+
+```sh
+node "$cli" update --file "$artifact" --sha256 "$approved" --project ~/work/one --project ~/work/two --dry-run
+node "$cli" rollback --project ~/work/one --dry-run
+```
+
+A running supervisor of any project on the host blocks the change. In a named project, so does an active command, a mission in RUNNING or VERIFYING, an open agent run, an agent cost that was never declared, an open command receipt of a mission, a receipt with an unknown status, a claimed or stalled queue, a quarantined import or a journal that cannot be read. The result is BLOCKED, lists each reason with its next step and changes nothing. The installer only reads. Drain the supervisor with `squadron maestro drain --offline --execute` in its project, or pause the mission, and plan again.
+
+A supervisor in another network namespace, such as a container, is not visible to this check. Stop it yourself. `preflight.orphanedQueues` lists work left in the queue of a replaced journal. It does not block the change, because no supervisor runs it.
+
+Projects that you do not name are not checked. The plan and the confirmation say so. Repeat the same `--project` options with `--execute`, because the plan ID does not include them. Work that starts after the last check is not seen, so keep the projects idle until the change ends.
+
+A snapshot opens only in a build with the same package file, protocol, catalogs and schemas. A new version number is enough to change that. The plan compares both releases and reports `preflight.backups`:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | UNCHANGED, CHANGED, or UNCONFIRMED when the pinned files match and the code differs. Only a target with the same code as the running installer can be confirmed |
+| `stopOpening` | Written by the current release. The target refuses them |
+| `openInTarget` | The target has the code of the running installer and accepts the content, recorded build and policy |
+| `otherBuild` | Refused by the target and not written by the current release |
+| `encrypted` | The build is not readable without the key. Treat them as `stopOpening` if the current release wrote them |
+| `unconfirmed` | Damaged, renamed, unreadable or not comparable. The target may refuse them |
+
+Older backups stay usable with the release that wrote them. It is kept under `distribution/releases/SHA256`. Run its `dist/cli/index.js` with Node to verify or restore. After the change, create and verify a new backup in each project. No backup is converted or deleted. Backups in `openInTarget` passed the content checks of restore. The other groups are sorted by recorded identifiers only, and no backup is compared with its creation receipt. Try a restore into an empty target before you depend on one.
+
+The switch never copies or restores a journal, a queue, a consent or a cost. What was recorded in the newer release remains after a rollback.
+
 ## Storage and recovery
 
 The installer validates SHA-256 before parsing the gzip stream. Input is limited to 12 MiB compressed, 48 MiB expanded and 4,096 regular USTAR files beneath `package/`. It accepts a flat npm dependency tree with exact direct pins. Links, traversal, install hooks, unsupported paths, incompatible journal contracts and unexpected dependency versions block installation. This validates structure and compatibility metadata. It cannot detect malicious behavior in an otherwise valid application.
 
 The private owner-only `distribution/` directory under the Squadron data root stores the local SQLite journal, YAML receipts in `runbook/installation/distribution.yaml`, a content-addressed `releases/` tree and `bin/squadron`. History is limited to 1,024 local journal events. Keep backups of this directory while idle. Protect it with filesystem permissions. No disk encryption, hostile same-user isolation, per-launch integrity verification or automatic release pruning is provided.
 
-If interrupted, inspect from the reviewed checkout. Wait for the 60-second writer lease to expire. Repeat the original dry run with the identical package, digest and Node runtime. Review the pending operation and consent again. The pending record allows matching staged files and an already-switched launcher to be reconciled. An altered tree, launcher or conflicting partial file requires manual inspection. Preserve evidence and restore a compatible verified snapshot into a fresh private location if necessary. Never overwrite the active store to force a retry.
+If interrupted, inspect from the reviewed checkout. When `pending` is null and `active` is the release you wanted, the change is complete. Do not plan the rollback again, because a new rollback plan returns to the other release. The original plan ID is refused in that case. Wait for the 60-second writer lease to expire. Repeat the original dry run with the identical package, digest and Node runtime. Review the pending operation and consent again. The pending record allows matching staged files and an already-switched launcher to be reconciled. An altered tree, launcher or conflicting partial file requires manual inspection. Preserve evidence and restore a compatible verified snapshot into a fresh private location if necessary. Never overwrite the active store to force a retry.
 
 ## Implementation references
 

@@ -147,7 +147,10 @@ function validScheduleArgs(raw: string, flags: Record<string, unknown>) {
   );
 }
 
-const options: Record<string, { type: "boolean" | "string" }> = {};
+const options: Record<
+  string,
+  { type: "boolean" | "string"; multiple?: boolean }
+> = { project: { type: "string", multiple: true } };
 for (const k of [
   "help",
   "encrypt",
@@ -255,7 +258,10 @@ export function parseInvocation(argv: string[]) {
       "Invalid arguments. Use --help or -- before a question beginning with a dash.",
     );
   }
-  const { values: v, positionals, tokens } = parsed;
+  const { values, positionals, tokens } = parsed;
+  // The only repeatable option. Every other value stays a single one.
+  const { project: projects, ...single } = values;
+  const v = single as Record<string, string | boolean | undefined>;
   const asking = positionals[0] === "ask";
   const agentRun = /^agents (run|allow|settle|clean|review|limit|usage)$/.test(
     positionals.join(" "),
@@ -279,6 +285,14 @@ export function parseInvocation(argv: string[]) {
     );
   const duplicateOption =
     tokens.filter((t) => t.kind === "option").length !== Object.keys(v).length;
+
+  if (
+    projects !== undefined &&
+    (!["update", "rollback"].includes(raw) ||
+      !Array.isArray(projects) ||
+      projects.some((p) => !String(p).trim()))
+  )
+    return rejectArguments("Use --project DIR only with update or rollback.");
 
   if (raw === "route explain" && duplicateOption)
     return rejectArguments("Specify each routing option once.");
@@ -617,7 +631,12 @@ export function parseInvocation(argv: string[]) {
     command,
     raw,
     flags: v,
-    options: { ...v, dry: !!v["dry-run"], execute: !!v.execute },
+    options: {
+      ...v,
+      project: projects,
+      dry: !!v["dry-run"],
+      execute: !!v.execute,
+    },
     option: (name: string, fallback = "") => String(v[name] ?? fallback),
     positionals,
     prefix,
