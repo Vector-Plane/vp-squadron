@@ -23,7 +23,7 @@ import { agentRefusal } from "./capacity.js";
 import { waiting } from "./decision.js";
 import { dispatch, type DispatchHost } from "./dispatch.js";
 import { NativeExecutor } from "./native.js";
-import { AdvanceSignal, PauseSignal } from "./pause.js";
+import { advanceSignal, PauseSignal, type AdvanceSignal } from "./pause.js";
 import { summarize, type Wait } from "./refill.js";
 import { reviewLoops } from "./review-loop.js";
 import { MissionSession, starts } from "./session.js";
@@ -81,9 +81,7 @@ export class Maestro implements MissionRecords {
     check(id(name).length <= 32, "Mission ID exceeds 32 characters");
     this.base = "missions/" + name + "/";
     this.flag = safe(db.root, ".squadron/pause-" + name);
-    this.advance = new AdvanceSignal(
-      safe(db.root, ".squadron/advance-" + name),
-    );
+    this.advance = advanceSignal(db.root, name);
   }
   get(key: string) {
     const v = this.db.records.get(this.base + key + ".yaml");

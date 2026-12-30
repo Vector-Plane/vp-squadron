@@ -19,7 +19,7 @@ import { optIn } from "../adapters/runner/opt-in.js";
 import { readProposal } from "../adapters/runner/proposals.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
-import type { Invocation } from "./arguments.js";
+import { waitMinutes, type Invocation } from "./arguments.js";
 import { diagnostic } from "./output.js";
 
 export function routeGroup(command: string) {
@@ -425,13 +425,27 @@ export async function projectCommand({
         const early = command === "mission advance" && execute ? notice() : {};
         if (early.context)
           console.error(JSON.stringify({ mission, context: early.context }));
+        const minutes = waitMinutes(v.wait);
+        const patience = minutes
+          ? {
+              minutes,
+              // The result stays the only text on the standard output.
+              waiting: (tasks: string[]) =>
+                console.error(
+                  JSON.stringify({ waiting: "YOUR_ANSWER", mission, tasks }),
+                ),
+            }
+          : undefined;
         const result =
           command === "mission advance" && execute
-            ? await autonomy.advance({
-                START_TASK: () => runMission(false),
-                RESUME: () => runMission(true),
-                ...delivery.steps,
-              })
+            ? await autonomy.advance(
+                {
+                  START_TASK: () => runMission(false),
+                  RESUME: () => runMission(true),
+                  ...delivery.steps,
+                },
+                patience,
+              )
             : autonomyCommand(autonomy, {
                 mode: v.mode as string | undefined,
                 execute: !!execute,

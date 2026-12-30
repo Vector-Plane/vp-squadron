@@ -10,7 +10,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission pause", ["execute", "cancel-agents"]],
   ["mission decide", ["task", "answer", "digest", "execute"]],
   ["mission autonomy", ["mode", "execute", "confirm"]],
-  ["mission advance", ["file", "execute"]],
+  ["mission advance", ["file", "wait", "execute"]],
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
   ["mission summary", []],
@@ -28,6 +28,12 @@ export function assuranceReader(command: string) {
   );
 }
 
+// Null for a value outside 1 to 240 minutes.
+export function waitMinutes(value: unknown) {
+  const minutes = /^[1-9]\d{0,2}$/.test(String(value)) ? Number(value) : 0;
+  return minutes >= 1 && minutes <= 240 ? minutes : null;
+}
+
 function validMissionArgs(
   raw: string,
   flags: Record<string, string | boolean | undefined>,
@@ -38,7 +44,9 @@ function validMissionArgs(
     ((assuranceReader(raw) || /^mission (context|handoff)$/.test(raw)) &&
       !flags.mission) ||
     (raw === "mission advance" &&
-      (!flags.mission || (flags.file !== undefined && !flags.execute))) ||
+      (!flags.mission ||
+        ((flags.file ?? flags.wait) !== undefined && !flags.execute) ||
+        (flags.wait !== undefined && !waitMinutes(flags.wait)))) ||
     (raw === "mission autonomy" &&
       (!flags.mission ||
         (!flags.mode && !!flags.execute) ||
@@ -166,6 +174,7 @@ const reserved: Record<string, string[]> = {
   window: ["schedule plan", "agents limit"],
   calls: ["agents limit"],
   external: ["approval revoke"],
+  wait: ["mission advance"],
 };
 const scheduleOptions: Record<string, string[]> = {
   "schedule list": [],
@@ -275,6 +284,7 @@ for (const k of [
   "useful",
   "successor",
   "calls",
+  "wait",
   "answer",
   "decision",
   "reach",

@@ -6,7 +6,7 @@ import {
   rmSync,
 } from "node:fs";
 import { started } from "../adapters/runner/sandbox.js";
-import { check } from "../policies/files.js";
+import { check, safe } from "../policies/files.js";
 
 // What identifies a process. Another one can get the same number later.
 const identity = (pid: number) => pid + " " + (started(pid) ?? "-");
@@ -52,6 +52,14 @@ export class AdvanceSignal {
   live() {
     return this.advancing().length > 0;
   }
+  // This process waits for answers of the operator and goes on after them.
+  wait() {
+    this.add("waiting " + identity(process.pid));
+  }
+  waiting() {
+    const lines = this.lines();
+    return this.advancing().some((name) => lines.includes("waiting " + name));
+  }
   // Names the lease that a step of this process is about to take.
   claim(owner: string) {
     const own = identity(process.pid);
@@ -84,6 +92,9 @@ export class AdvanceSignal {
     return this.lines().filter((line) => line === "assisted " + consent).length;
   }
 }
+
+export const advanceSignal = (root: string, mission: string) =>
+  new AdvanceSignal(safe(root, ".squadron/advance-" + mission));
 
 // The pause file of one mission, as seen by one execution.
 export class PauseSignal {

@@ -13,6 +13,7 @@ import type { autonomyPosition } from "./autonomy.js";
 import type { contextUse } from "./context-use.js";
 import { answerTo, pending } from "./decision.js";
 import { missionStatus } from "./mission-status.js";
+import { advanceSignal } from "./pause.js";
 
 const maxBytes = 16384;
 const maxText = 280;
@@ -155,6 +156,10 @@ function content(
       mode: current,
       delivery,
       time: clock(db, mission, state),
+      // Its terminal can wait for the answer to the open tasks.
+      openAdvance: advanceSignal(db.root, mission).live()
+        ? "Another mission advance is refused while this one is open. Use mission pause to end it"
+        : null,
       // Without an alert the status still tells whether every size is known.
       contextStatus: context.status,
     },

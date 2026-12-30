@@ -70,7 +70,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Checkpoint history | 🟡 Context management | 🟡 Session handoff bundles |
 | 🟡 Mission recovery | ✅ Context limit alerts | ⬜ Cross-node handoff |
 | ✅ Source drift checks on resume | 🟡 Intent change proposals | 🟡 Interrupted claim reconciliation |
-| ⬜ Continuous operation profiles | ✅ Preventive context handoff | ⬜ Automatic mission continuation |
+| ⬜ Continuous operation profiles | ✅ Preventive context handoff | ✅ Automatic mission continuation |
 | ✅ Crash-safe mission checkpoints | ✅ Pause requires a live run | |
 
 </details>

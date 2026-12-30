@@ -14,6 +14,7 @@ import type { Data, Entry } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
 import type { Graph } from "../graph/index.js";
 import { digest } from "../policies/files.js";
+import { advanceSignal } from "./pause.js";
 import { reviewLoops } from "./review-loop.js";
 
 type Records = ReadonlyMap<string, Entry>;
@@ -240,6 +241,9 @@ export function decideTask(
     ...view,
     // A change of the project makes every later resume refuse.
     next:
+      (advanceSignal(db.root, mission).waiting()
+        ? "The open mission advance reads this answer by itself. If it has ended, use "
+        : "") +
       "mission resume --mission " +
       mission +
       ". Change the project or apply a diff only after the mission finishes",

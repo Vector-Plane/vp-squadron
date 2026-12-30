@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { readiness, requestOf } from "../assurance/history.js";
 import { budget, lock } from "../assurance/planning.js";
 import { importedThrough, openRuns, suspension } from "../domain/continuity.js";
@@ -208,6 +209,17 @@ function stepRefusal(step: Step, result: unknown): StepRefusal | null {
   if (status !== "BLOCKED") return null;
   return { step, reason, ...(paths && { paths }), ...(detail && { detail }) };
 }
+// How often one command may continue after an answer.
+const maxContinuations = 10;
+const pollMs = 1000;
+// The settings outside the journal are read again this often while it waits.
+const reviewMs = 15000;
+export interface Patience {
+  minutes: number;
+  // Called when a wait begins, with the tasks that need an answer.
+  waiting(tasks: string[]): void;
+}
+const answerable: ReadonlySet<unknown> = new Set(["REVIEW_DIFF", "DECIDE"]);
 const halted = (stop: Stop): Next => ({ step: null, by: null, stop });
 // What the operator does with a delivery that is ready.
 const deliveryNext = (view: DeliveryView | null) =>
@@ -588,6 +600,16 @@ export class MissionAutonomy {
       found.push("LOCK_CHANGED");
     return found;
   }
+  // The mode, the next step and what stops it, read now.
+  position() {
+    const state = this.observe();
+    return {
+      current: this.effective(),
+      next: this.next(state),
+      refused: state.refused,
+      delivery: deliveryNext(state.view),
+    };
+  }
   // Tells whether a step changed the work, whatever it reported.
   private progress() {
     const graph = this.spec("dag") as Graph;
@@ -598,16 +620,114 @@ export class MissionAutonomy {
     const delivery = this.sources.delivery?.() ?? null;
     return JSON.stringify([tasks, delivery]);
   }
+  // The mode still holds, under the consent that the wait began with. A later
+  // CONTINUOUS belongs to a later command.
+  private continuing(consent: string | undefined) {
+    return (
+      this.effective().mode === "CONTINUOUS" &&
+      (consent === undefined || this.latest()?.spec.digest === consent)
+    );
+  }
+  // Tasks without an answer. Null when one of them had a failed or refused
+  // call, because the operator reviews that before anything else continues.
+  private unanswered(): string[] | null {
+    const { db, mission } = this;
+    const open = (this.spec("dag") as Graph).tasks.flatMap(({ id }) => {
+      const waits = pending(db.records, mission, id);
+      return waits && !answerTo(db.records, waits)
+        ? [{ id, kind: waits.subject.kind }]
+        : [];
+    });
+    return open.some(({ kind }) => kind === "RETRY")
+      ? null
+      : open.map(({ id }) => id);
+  }
+  // Returns null when a step became possible, or why the wait ended. It holds
+  // no lease, so the operator can answer, pause or run the mission elsewhere.
+  private async answered(
+    over: () => boolean,
+    patience: Patience,
+    consent: string | undefined,
+  ) {
+    let told = false;
+    for (;;) {
+      const next = this.next(this.observe());
+      if (!this.continuing(consent)) return "MODE_ENDED";
+      if (over()) return "TIME";
+      if (next.step) return null;
+      if (!answerable.has(next.stop)) return next.stop;
+      const tasks = this.unanswered();
+      if (!tasks) return "CALL_FAILED";
+      if (!told) patience.waiting(tasks);
+      told = true;
+      const { seq } = this.db;
+      const review = performance.now() + reviewMs;
+      do {
+        await delay(pollMs);
+        this.db.follow();
+      } while (
+        this.db.seq === seq &&
+        !this.advancing.own() &&
+        !over() &&
+        performance.now() < review
+      );
+      // The files of a commit appear just after it.
+      if (this.db.seq !== seq) await delay(pollMs);
+    }
+  }
+  // With patience, a review or a question does not end the command. The answer
+  // of the operator lets it go on, within the same mode, limits and stops.
+  async advance(steps: Steps, patience?: Patience) {
+    check(
+      !patience || this.effective().mode === "CONTINUOUS",
+      "Use --wait only with CONTINUOUS. See mission autonomy",
+    );
+    const consent = patience && this.latest()?.spec.digest;
+    this.advancing.begin();
+    let result = await this.take(steps, true, consent);
+    if (!patience) return result;
+    this.advancing.wait();
+    const ms = patience.minutes * 60_000;
+    // Either clock can end it, so a changed one never extends it.
+    const mono = performance.now() + ms,
+      wall = Date.now() + ms;
+    const over = () => performance.now() >= mono || Date.now() >= wall;
+    let continued = 0;
+    let ended: string | null = null;
+    while (!ended) {
+      if (!answerable.has(result.next.stop))
+        ended = result.next.stop ?? "MODE_ENDED";
+      else if (continued === maxContinuations) ended = "CONTINUATIONS";
+      else {
+        ended = await this.answered(over, patience, consent);
+        // The last step was read before the wait.
+        if (ended) result = { ...result, ...this.position() };
+      }
+      if (ended) break;
+      const { taken } = result;
+      result = await this.take(steps, false, consent);
+      result.taken.unshift(...taken);
+      if (result.taken.length && result.status === "STOPPED")
+        result.status = "ADVANCED";
+      continued++;
+      // The mode or a limit changed just before the step.
+      if (result.next.step) ended = "MODE_ENDED";
+    }
+    return { ...result, continuation: { continued, ended } };
+  }
   // The command of the operator covers the first step in both modes. Each other
   // step needs a mode, a state and limits read after the previous one.
-  async advance(steps: Steps) {
-    this.advancing.begin();
+  private async take(
+    steps: Steps,
+    commanded: boolean,
+    consent: string | undefined,
+  ) {
     const taken: Step[] = [];
     let refusals: unknown;
     let state = this.observe();
     let next = this.next(state);
     let refusal: StepRefusal | null = null;
-    while (next.step) {
+    while (next.step && (commanded || this.continuing(consent))) {
       const take = steps[next.step];
       if (!take && next.step === "PREPARE_DELIVERY") {
         next = halted("MESSAGE_NEEDED");
@@ -649,7 +769,7 @@ export class MissionAutonomy {
         const conflict = refusal.reason === "CONFLICT";
         next = halted(conflict ? "RESOLVE_CONFLICT" : "DELIVERY_REFUSED");
       }
-      if (next.by !== "SQUADRON") break;
+      if (next.by !== "SQUADRON" || !this.continuing(consent)) break;
       if (this.progress() === before) next = halted("NO_PROGRESS");
     }
     const event = this.latest();
@@ -669,17 +789,11 @@ export class MissionAutonomy {
   }
 }
 
-// The mode, the next step and what stops it. Read-only.
-export function autonomyPosition(autonomy: MissionAutonomy) {
-  const state = autonomy.observe();
-  return {
-    status: "OBSERVED",
-    current: autonomy.effective(),
-    next: autonomy.next(state),
-    refused: state.refused,
-    delivery: deliveryNext(state.view),
-  };
-}
+// Read-only.
+export const autonomyPosition = (autonomy: MissionAutonomy) => ({
+  status: "OBSERVED",
+  ...autonomy.position(),
+});
 
 // Read-only without a requested mode.
 export function autonomyCommand(
