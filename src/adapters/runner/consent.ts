@@ -1,79 +1,224 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { Ajv } from "ajv";
 import { privateDirectory } from "../../config/local.js";
 import { atomic, check, digest } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
+import {
+  bases,
+  maxMicroUsd,
+  newer,
+  windows,
+  type Entries,
+  type Entry,
+  type Quota,
+} from "./usage.js";
 
+// Holds for every project of this operator until agents limit changes it.
+const defaultLimitMicroUsd = 5_000_000;
 const maxBytes = 4 * 1024 * 1024;
+
 const hex = { type: "string", pattern: "^[0-9a-f]{64}$" };
-const wellFormed = new Ajv({ strict: true }).compile<Held>({
+const text = { type: ["string", "null"], maxLength: 200 };
+const micro = { type: "integer", minimum: 0, maximum: maxMicroUsd };
+const count = { type: ["integer", "null"], minimum: 0 };
+const object = (properties: Record<string, object>) => ({
   type: "object",
   additionalProperties: false,
-  required: [
-    "version",
-    "root",
-    "journal",
-    "optInDigest",
-    "point",
-    "next",
-    "runs",
-  ],
-  properties: {
+  required: Object.keys(properties),
+  properties,
+});
+const point = object({
+  sequence: { type: "integer", minimum: 1 },
+  digest: hex,
+});
+const next = { type: ["string", "null"] };
+const runs = {
+  type: "object",
+  additionalProperties: object({
+    run: text,
+    agent: text,
+    mission: text,
+    task: text,
+    origin: text,
+    revision: { type: "integer", minimum: 0 },
+    basis: { enum: [...bases] },
+    microUsd: micro,
+    reservedMicroUsd: micro,
+    capped: { type: "boolean" },
+    owner: {
+      type: ["object", "null"],
+      additionalProperties: false,
+      required: ["pid", "start"],
+      properties: {
+        pid: { type: "integer", minimum: 1 },
+        start: { type: "string" },
+      },
+    },
+    at: text,
+    tokenCount: count,
+    elapsedMs: count,
+    failure: text,
+  }),
+};
+const ajv = new Ajv({ strict: true, allowUnionTypes: true });
+// Written by the first builds: one number for each run.
+const wellFormedFirst = ajv.compile<
+  Omit<Held, "version" | "runs"> & { runs: Record<string, number> }
+>(
+  object({
     version: { const: 1 },
     root: { type: "string" },
     journal: hex,
     optInDigest: hex,
-    point: {
-      type: "object",
-      additionalProperties: false,
-      required: ["sequence", "digest"],
-      properties: { sequence: { type: "integer", minimum: 1 }, digest: hex },
-    },
-    next: { type: ["string", "null"] },
+    point,
+    next,
     runs: {
       type: "object",
       additionalProperties: { type: "integer", minimum: 0 },
     },
-  },
-});
+  }),
+);
+const wellFormed = ajv.compile<Held>(
+  object({
+    version: { const: 2 },
+    root: { type: "string" },
+    journal: hex,
+    optInDigest: { ...hex, type: ["string", "null"] },
+    point,
+    next,
+    runs,
+  }),
+);
+const wellFormedLimit = ajv.compile<Limit>(
+  object({
+    version: { const: 1 },
+    limitMicroUsd: { type: ["integer", "null"], minimum: 0 },
+    runs,
+    quotas: {
+      type: "array",
+      items: object({
+        agent: { enum: ["claude", "codex"] },
+        window: { enum: Object.keys(windows) },
+        calls: { type: "integer", minimum: 1 },
+      }),
+    },
+  }),
+);
+
 interface Held {
-  version: 1;
+  version: 2;
   root: string;
   journal: string;
-  optInDigest: string;
+  // null: only spending is known here. The operator gave no consent.
+  optInDigest: string | null;
   // The journal must still contain this event.
   point: { sequence: number; digest: string };
   // Mark of a journal change that was about to be written. Without it in the
   // journal, the change was interrupted or undone, and the record is in doubt.
   next: string | null;
-  // Last recorded cost of each run, including runs the journal has lost.
-  // A lower correction replaces a higher value.
-  runs: Record<string, number>;
+  // Every known run of the project, including runs the journal has lost.
+  runs: Record<string, Entry>;
+}
+interface Limit {
+  version: 1;
+  limitMicroUsd: number | null;
+  // Costs that no project holds, declared by the operator.
+  runs: Record<string, Entry>;
+  quotas: Quota[];
 }
 export interface Movement {
   key: string;
   mark: string;
-  microUsd: number;
+  entry: Entry;
+}
+export const genesis = (db: Journal): string => db.events[0].spec.digest;
+// Runs of the very first builds have no key of their own.
+export const unnamed = (journal: string, run: string) =>
+  "run:" + journal + ":" + run;
+
+function upgrade(held: Parameters<typeof wellFormedFirst>[0]): Held {
+  check(wellFormedFirst(held), "Unreadable agent consent record");
+  const entries = Object.entries(held.runs).map(([key, value]) => {
+    const microUsd = Math.min(value, maxMicroUsd);
+    const entry: Entry = {
+      run: key.startsWith("run:") ? key.slice(4) : null,
+      agent: null,
+      mission: null,
+      task: null,
+      origin: null,
+      revision: 0,
+      basis: "UNRECORDED",
+      microUsd,
+      reservedMicroUsd: microUsd,
+      capped: true,
+      owner: null,
+      at: null,
+      tokenCount: null,
+      elapsedMs: null,
+      failure: null,
+    };
+    return [entry.run ? unnamed(held.journal, entry.run) : key, entry] as const;
+  });
+  return { ...held, version: 2, runs: Object.fromEntries(entries) };
 }
 
-// Operator consent and known spending, outside the project. An older copy of
+// Everything the operator record knows, over all projects.
+class Book {
+  readonly entries: Entries = new Map();
+  constructor(
+    private readonly held: Held[],
+    readonly limit: Limit,
+  ) {
+    for (const { runs } of [...held, limit])
+      for (const [key, entry] of Object.entries(runs))
+        this.entries.set(key, newer(this.entries.get(key), entry));
+  }
+  get limitMicroUsd() {
+    return this.limit.limitMicroUsd ?? defaultLimitMicroUsd;
+  }
+  // The spending of one project: what is recorded for its path, for copies of
+  // its journal, and for runs that this journal once reserved.
+  project(root: string, journal: string): Entries {
+    const keys = this.held
+      .filter((h) => h.root === root || h.journal === journal)
+      .flatMap((h) => Object.keys(h.runs));
+    for (const [key, { origin }] of this.entries)
+      if (origin === journal) keys.push(key);
+    return new Map(keys.map((key) => [key, this.entries.get(key)!]));
+  }
+}
+
+// The listening server, or null while another process holds the address.
+const occupy = (address: string) =>
+  new Promise<Server | null>((resolve, reject) => {
+    const server = createServer((socket) => socket.destroy());
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(null) : reject(error),
+    );
+    server.listen(address, () => resolve(server));
+  });
+
+// Operator consent, spending and limit, outside the project. An older copy of
 // the journal can replace the project state but not this record.
 export class Consent {
   readonly #folder: string;
   readonly #file: string;
+  readonly #limit: string;
   constructor(
     private readonly config: string,
     private readonly root: string,
   ) {
     this.#folder = join(config, "agent-consent");
     this.#file = join(this.#folder, digest(root) + ".json");
+    this.#limit = join(config, "agent-limit.json");
   }
-  #read(path: string): Held | null {
+  // It could hold spending, so doubt about one file stops every project.
+  #json<T>(path: string, accept: (value: unknown) => T | null): T | null {
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat) return null;
-    privateDirectory(this.#folder);
-    // It could hold spending of this project, so doubt stops every project.
     const refusal = "Unreadable agent consent record. Review " + path;
     check(
       stat.isFile() &&
@@ -82,17 +227,34 @@ export class Consent {
         stat.size <= maxBytes,
       refusal,
     );
-    let held: unknown = null;
+    let value: T | null = null;
     try {
-      held = JSON.parse(readFileSync(path, "utf8"));
+      value = accept(JSON.parse(readFileSync(path, "utf8")));
     } catch {
       // Refused by the next check.
     }
-    check(wellFormed(held), refusal);
-    return held;
+    check(value !== null, refusal);
+    return value;
+  }
+  #read(path: string): Held | null {
+    if (lstatSync(path, { throwIfNoEntry: false }))
+      privateDirectory(this.#folder);
+    return this.#json(path, (value) =>
+      wellFormed(value) ? value : upgrade(value),
+    );
+  }
+  #store(path: string, value: object) {
+    const data = JSON.stringify(value) + "\n";
+    check(
+      Buffer.byteLength(data) <= maxBytes,
+      "Agent spending record is full. Review " + path,
+    );
+    privateDirectory(this.config, true);
+    if (path !== this.#limit) privateDirectory(this.#folder, true);
+    atomic(path, data);
   }
   #write(held: Held) {
-    atomic(this.#file, JSON.stringify(held) + "\n");
+    this.#store(this.#file, held);
   }
   #contained(db: Journal, held: Held) {
     const { sequence, digest: head } = held.point;
@@ -115,51 +277,90 @@ export class Consent {
       return "OPERATOR_CONSENT_MISSING";
     return this.#contained(db, held) ? null : "JOURNAL_HISTORY_CHANGED";
   }
-  // Copies of one journal at other paths share what is known about its runs.
-  known(db: Journal) {
-    const runs = new Map<string, number>();
-    if (!existsSync(this.#folder)) return runs;
-    for (const name of readdirSync(this.#folder)) {
-      if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
-      const held = this.#read(join(this.#folder, name));
-      if (!held) continue;
-      if (held.root === this.root || held.journal === db.events[0].spec.digest)
-        for (const [key, cost] of Object.entries(held.runs))
-          runs.set(key, Math.max(cost, runs.get(key) ?? 0));
-    }
-    return runs;
+  book() {
+    const names = lstatSync(this.#folder, { throwIfNoEntry: false })
+      ? readdirSync(this.#folder).filter((n) => /^[0-9a-f]{64}\.json$/.test(n))
+      : [];
+    const limit = this.#json(this.#limit, (value) =>
+      wellFormedLimit(value) ? value : null,
+    );
+    return new Book(
+      names
+        .map((name) => this.#read(join(this.#folder, name)))
+        .filter((held) => held !== null),
+      limit ?? { version: 1, limitMicroUsd: null, runs: {}, quotas: [] },
+    );
   }
-  // Call under the writer lease. Known runs are kept.
-  grant(db: Journal, optInDigest: string, runs: Map<string, number>) {
-    privateDirectory(this.config, true);
-    privateDirectory(this.#folder, true);
-    this.#write({
-      version: 1,
+  // One writer at a time over all projects. The kernel releases the address
+  // with the process, so a crash leaves no stale lock. Take the writer lease of
+  // the journal first, and renew it here while waiting.
+  async exclusive<T>(work: () => T, renew: () => void = () => {}): Promise<T> {
+    check(process.platform === "linux", "Agent spending needs Linux");
+    const address = "\0squadron-agent-spending-" + digest(this.config);
+    const until = performance.now() + 20000;
+    let guard: Server | null;
+    while (!(guard = await occupy(address))) {
+      check(
+        performance.now() < until,
+        "Agent spending record busy. Another agent command holds it",
+      );
+      renew();
+      await wait(10 + Math.random() * 40);
+    }
+    try {
+      renew();
+      return work();
+    } finally {
+      await new Promise((done) => guard.close(done));
+    }
+  }
+  // Call the following under exclusive(). Known runs are always kept.
+  grant(db: Journal, optInDigest: string, entries: Entries) {
+    this.#write({ ...this.#fresh(db, entries), optInDigest });
+  }
+  #fresh(db: Journal, entries: Entries): Held {
+    return {
+      version: 2,
       root: this.root,
-      journal: db.events[0].spec.digest,
-      optInDigest,
+      journal: genesis(db),
+      optInDigest: null,
       point: { sequence: db.seq, digest: db.events.at(-1)!.spec.digest },
       next: null,
-      runs: Object.fromEntries(runs),
+      runs: Object.fromEntries(entries),
+    };
+  }
+  // The intent is stored first, so an interruption before the commit leaves a
+  // mark that the journal does not contain.
+  around(db: Journal, entries: Entries, move: Movement, commit: () => void) {
+    const held = this.#read(this.#file) ?? this.#fresh(db, entries);
+    const kept = this.#contained(db, held);
+    const save = (entry: Entry, next: string | null) => {
+      const { point } = this.#fresh(db, entries);
+      this.#write({
+        ...held,
+        ...(kept ? { point, next } : {}),
+        runs: {
+          ...held.runs,
+          ...Object.fromEntries(entries),
+          [move.key]: entry,
+        },
+      });
+    };
+    // Only a confirmed reservation can have started a program.
+    const first = !entries.has(move.key);
+    save(first ? { ...move.entry, basis: "INTENT" } : move.entry, move.mark);
+    commit();
+    save(move.entry, null);
+  }
+  // For a run that the journal does not hold.
+  amend(db: Journal, entries: Entries, key: string, entry: Entry) {
+    const held = this.#read(this.#file) ?? this.#fresh(db, entries);
+    this.#write({
+      ...held,
+      runs: { ...held.runs, ...Object.fromEntries(entries), [key]: entry },
     });
   }
-  // Call under the writer lease. The intent is stored first, so an interruption
-  // before the commit leaves a mark that the journal does not contain.
-  around(db: Journal, move: Movement, commit: () => void) {
-    const held = this.#read(this.#file);
-    if (!held) return commit();
-    const kept = this.#contained(db, held);
-    const head = () => ({
-      sequence: db.seq,
-      digest: db.events.at(-1)!.spec.digest as string,
-    });
-    const runs = { ...held.runs, [move.key]: move.microUsd };
-    this.#write(
-      kept
-        ? { ...held, runs, point: head(), next: move.mark }
-        : { ...held, runs },
-    );
-    commit();
-    if (kept) this.#write({ ...held, runs, point: head(), next: null });
+  setLimit(change: Partial<Omit<Limit, "version">>) {
+    this.#store(this.#limit, { ...this.book().limit, ...change });
   }
 }

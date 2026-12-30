@@ -58,6 +58,15 @@ const optInSchema = new Ajv({ strict: true }).compile({
       additionalProperties: false,
       properties: { claude: model, codex: model },
     },
+    // Text from the journal that may go to the provider. Off unless stated.
+    context: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        decisions: { type: "boolean" },
+        lessons: { type: "boolean" },
+      },
+    },
   },
 });
 export interface OptIn {
@@ -70,6 +79,7 @@ export interface OptIn {
   agents: Partial<
     Record<AgentProgram["id"], { model: string; allowUncapped?: boolean }>
   >;
+  context: { decisions: boolean; lessons: boolean };
   digest: string;
 }
 export const micro = (value: number) => Math.round(value * 1e6);
@@ -117,6 +127,7 @@ export function optIn(root: string): OptIn | string {
       OptIn,
       "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
     >),
+    context: { decisions: false, lessons: false, ...v.context },
     totalMicroUsd: micro(v.totalUsd),
     perCallMicroUsd: micro(v.perCallUsd),
     digest: digest(readFileSync(file)),

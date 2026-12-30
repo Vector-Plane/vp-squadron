@@ -5,6 +5,7 @@ import { check, digest, safe } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import { sensitive } from "../ask.js";
 import type { Consent } from "./consent.js";
+import { exceeded } from "./usage.js";
 import type { RunLedger } from "./ledger.js";
 import { inScope, micro, optIn, type OptIn } from "./opt-in.js";
 import { effectiveContainment, type AgentProgram } from "./programs.js";
@@ -80,6 +81,8 @@ export class Authorization {
         : String(options.path).split(",");
     const wallMs = Math.min(limits.maxWallMs, bounds.maxWallMs);
     const spent = ledger.spending();
+    const over = this.#over(spent, ceiling);
+    const uncapped = program.containment.spend === "NONE";
     const unapproved = consent.problem(db, limits.digest);
     const launch = locate(program.id, root);
     const host = inspectHost();
@@ -94,20 +97,16 @@ export class Authorization {
       [text === null, "PROMPT_UNSUPPORTED_OR_SENSITIVE"],
       [ceiling <= 0 || ceiling > limits.perCallMicroUsd, "CALL_CEILING"],
       [paths.some((p) => !inScope(p, limits)), "PATH_NOT_IN_OPT_IN"],
-      [
-        program.containment.spend === "NONE" && !choice.allowUncapped,
-        "CALL_CEILING_UNENFORCEABLE",
-      ],
+      [uncapped && !choice.allowUncapped, "CALL_CEILING_UNENFORCEABLE"],
       ...limits.require.map((name) => [
         !["ENFORCED", "CHECKED_AFTER_EXIT"].includes(containment[name]),
         "CONTAINMENT_UNENFORCEABLE:" + name,
       ]),
       [spent.unresolved.length > 0, "UNRESOLVED_COST"],
-      [
-        spent.committedMicroUsd + ceiling > limits.totalMicroUsd,
-        "TOTAL_CEILING",
-      ],
-      [ledger.find(run) || existsSync(directory), "RUN_ID_USED"],
+      [spent.uncappedOpen, "UNCAPPED_RUN_OPEN"],
+      [uncapped && spent.inFlight > 0, "UNCAPPED_RUN_NEEDS_EXCLUSIVITY"],
+      ...over.map((reason) => [true, reason]),
+      [ledger.matching(run).length || existsSync(directory), "RUN_ID_USED"],
     ]
       .filter(([bad]) => bad)
       .map(([, reason]) => reason);
@@ -119,6 +118,8 @@ export class Authorization {
       totalMicroUsd: limits.totalMicroUsd,
       committedMicroUsd: spent.committedMicroUsd,
       notInJournalMicroUsd: spent.notInJournalMicroUsd,
+      operatorLimitMicroUsd: spent.operatorLimitMicroUsd,
+      operatorCommittedMicroUsd: spent.operatorCommittedMicroUsd,
       unresolvedRuns: spent.unresolved,
       wallMs,
       paths,
@@ -127,11 +128,29 @@ export class Authorization {
     };
     return { blockers, launch, text, plan };
   }
-  // Everything that can change is checked again under the writer lease.
-  // Returns the audited decision.
-  confirm(root: string, run: string, agent: string, ceiling: number) {
+  // The call ceiling has its own check in plan(), which also refuses zero.
+  #over(spent: ReturnType<RunLedger["spending"]>, ceiling: number) {
+    return exceeded(
+      [
+        {
+          level: "PROJECT",
+          limitMicroUsd: this.limits.totalMicroUsd,
+          committedMicroUsd: spent.committedMicroUsd,
+        },
+        {
+          level: "OPERATOR",
+          limitMicroUsd: spent.operatorLimitMicroUsd,
+          committedMicroUsd: spent.operatorCommittedMicroUsd,
+        },
+      ],
+      ceiling,
+    );
+  }
+  // Everything that can change is checked again under the writer lease and the
+  // operator lock. Returns the audited decision.
+  confirm(root: string, run: string, program: AgentProgram, ceiling: number) {
     const { db, limits, consent, ledger } = this;
-    const decision = authorize(db, agent, limits);
+    const decision = authorize(db, program.id, limits);
     const now = ledger.spending();
     const again = optIn(root);
     check(
@@ -139,13 +158,23 @@ export class Authorization {
         typeof again !== "string" &&
         again.digest === limits.digest &&
         !consent.problem(db, again.digest) &&
-        !ledger.find(run),
+        !ledger.matching(run).length,
       "Agent authorization changed. Review again",
     );
     check(!now.unresolved.length, "Another agent run has no settled cost");
     check(
-      now.committedMicroUsd + ceiling <= limits.totalMicroUsd,
+      !now.uncappedOpen &&
+        (program.containment.spend !== "NONE" || !now.inFlight),
+      "A program without a cost ceiling must run alone",
+    );
+    const over = this.#over(now, ceiling);
+    check(
+      !over.includes("TOTAL_CEILING"),
       "Another agent run used the total ceiling",
+    );
+    check(
+      !over.length,
+      "Another project used the operator ceiling. Review agents limit",
     );
     return { decision: decision.id, before: audit(db, decision) };
   }

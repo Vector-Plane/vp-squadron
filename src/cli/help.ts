@@ -60,6 +60,12 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents settle --id NAME --budget USD [--confirm NAME] [--execute]
     Declare or correct the cost of an interrupted or unmeasured run. Never
     repeats the call. --confirm is needed above the reserved amount.
+    With --agent claude|codex: a cost that no project here holds.
+  agents limit [--budget USD [--confirm USD] --execute]
+    Spending limit over all projects, US$ 5 at first. --confirm raises it.
+  agents limit --agent claude|codex --window 5h|7d --calls N [--execute]
+    State the calls that the provider allows. Used only to show a percentage.
+  agents usage [--mission ID]          cost, tokens and local call counts
   agents clean --id NAME [--execute]
     Remove the worktree that an interrupted run left behind.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]

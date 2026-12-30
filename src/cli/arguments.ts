@@ -193,6 +193,8 @@ for (const k of [
   "text",
   "useful",
   "successor",
+  "window",
+  "calls",
 ])
   options[k] = { type: "string" };
 
@@ -216,7 +218,7 @@ export function parseInvocation(argv: string[]) {
   }
   const { values: v, positionals, tokens } = parsed;
   const asking = positionals[0] === "ask";
-  const agentRun = /^agents (run|allow|settle|clean)$/.test(
+  const agentRun = /^agents (run|allow|settle|clean|limit|usage)$/.test(
     positionals.join(" "),
   );
   if (
@@ -245,14 +247,22 @@ export function parseInvocation(argv: string[]) {
     const extra: Record<string, string[]> = {
       run: ["agent", "file", "path", "budget", "id", "offline", "dry-run"],
       allow: ["digest"],
-      settle: ["id", "budget", "confirm"],
+      settle: ["id", "budget", "confirm", "agent"],
       clean: ["id"],
+      limit: ["budget", "confirm", "agent", "window", "calls"],
+      usage: ["mission"],
     };
     const required: Record<string, string[]> = {
       run: ["agent", "file"],
       allow: v.execute ? ["digest"] : [],
       settle: ["id", "budget"],
       clean: ["id"],
+      limit: ["agent", "window", "calls"].some((k) => v[k] !== undefined)
+        ? ["agent", "window", "calls"]
+        : v.execute
+          ? ["budget"]
+          : [],
+      usage: [],
     };
     const action = positionals[1];
     allowed.push(...extra[action]);
@@ -261,10 +271,14 @@ export function parseInvocation(argv: string[]) {
       positionals.length !== 2 ||
       required[action].some((k) => v[k] === undefined) ||
       Object.keys(v).some((k) => !allowed.includes(k)) ||
-      Object.values(v).some((x) => typeof x === "string" && !x.trim())
+      Object.values(v).some((x) => typeof x === "string" && !x.trim()) ||
+      (action === "usage" && v.execute) ||
+      (action === "limit" && v.calls !== undefined && v.budget !== undefined)
     )
       return rejectArguments("Use the documented agent run arguments once.");
   }
+  if ((v.window ?? v.calls) !== undefined && raw !== "agents limit")
+    return rejectArguments("Use --window and --calls with agents limit.");
 
   if (
     (/^intent (approve|reject|history)\b/.test(raw) &&

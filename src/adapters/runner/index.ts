@@ -8,10 +8,18 @@ import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent } from "./consent.js";
 import { execute, prepare } from "./execution.js";
-import { active, RunLedger } from "./ledger.js";
+import { active, labels, RunLedger } from "./ledger.js";
+import {
+  blocked,
+  declareOutside,
+  limitSpending,
+  openCosts,
+  usageReport,
+} from "./operator.js";
 import { optIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { scopeActive, started } from "./sandbox.js";
+import { isSettled } from "./usage.js";
 import { Worktree } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
@@ -19,12 +27,6 @@ type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
 const runDirectory = (data: string, root: string, run: string) =>
   join(data, "agent-runs", digest(root).slice(0, 16), run);
 
-const blocked = (reason: string, details: Data = {}) => ({
-  version: 1,
-  status: "BLOCKED",
-  reason,
-  ...details,
-});
 // A crash can stop inside the journal commit, which only a writer can roll back
 // (SQLITE_READONLY_ROLLBACK), or between the commit and its YAML projection.
 const cutShort = (error: unknown) =>
@@ -72,7 +74,8 @@ export async function runAgent(root: string, options: Data, home: Homes) {
   const consent = new Consent(home.config, root);
   const run = id(String(options.id ?? "run-" + randomUUID().slice(0, 8)));
   return withJournal(root, options.execute === true, projected, async (db) => {
-    const ledger = new RunLedger(db, consent);
+    const ledger = new RunLedger(db, root, consent);
+    const work = labels(options);
     const admission = new Authorization(db, limits, consent, ledger);
     const directory = runDirectory(home.data, root, run);
     const request = { root, run, directory, program, choice, options };
@@ -101,13 +104,14 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       const { decision, before } = admission.confirm(
         root,
         run,
-        program.id,
+        program,
         ceiling,
       );
       return {
-        before,
+        with: [before],
         spec: {
           ...plan,
+          ...work,
           optInDigest: limits.digest,
           programVersion: ready.version,
           programDigest,
@@ -160,11 +164,19 @@ export async function allowProject(root: string, options: Data, home: Homes) {
   const execute = options.execute === true;
   const consent = new Consent(home.config, root);
   return withJournal(root, execute, projected, async (db) => {
-    const ledger = new RunLedger(db, consent);
+    const ledger = new RunLedger(db, root, consent);
     // Shown before consent. Consent never removes known spending.
     const spending = () => {
-      const { runs, unresolved, ...spent } = ledger.spending();
-      return { ...spent, knownRuns: runs.size, unresolvedRuns: unresolved };
+      const spent = ledger.spending();
+      return {
+        committedMicroUsd: spent.committedMicroUsd,
+        notInJournalMicroUsd: spent.notInJournalMicroUsd,
+        operatorLimitMicroUsd: spent.operatorLimitMicroUsd,
+        operatorCommittedMicroUsd: spent.operatorCommittedMicroUsd,
+        knownRuns: spent.entries.size,
+        unresolvedRuns: spent.unresolved,
+        openCosts: openCosts(spent.entries, spent.recorded),
+      };
     };
     const plan = {
       optInDigest: limits.digest,
@@ -172,6 +184,7 @@ export async function allowProject(root: string, options: Data, home: Homes) {
       perCallMicroUsd: limits.perCallMicroUsd,
       paths: limits.paths,
       agents: limits.agents,
+      context: limits.context,
       data: "SYNTHETIC",
     };
     if (!execute)
@@ -190,67 +203,109 @@ export async function allowProject(root: string, options: Data, home: Homes) {
 }
 
 // The operator reads the real cost at the provider. This never repeats a call.
-// A declared cost can be corrected by a later event. A measured one cannot.
+// A declared cost can be corrected later. A measured one cannot.
 export async function settleRun(root: string, options: Data, home: Homes) {
   const run = id(String(options.id ?? ""));
   const cost = amount(String(options.budget ?? ""));
   if (cost === null) return blocked("DECLARE_COST_IN_USD");
   const execute = options.execute === true;
   const consent = new Consent(home.config, root);
+  if (options.agent !== undefined)
+    return declareOutside(consent, run, cost, options);
   return withJournal(
     root,
     execute,
     (db) => db.project(execute),
     async (db) => {
-      const ledger = new RunLedger(db, consent);
-      const problem = () => {
-        const spec = ledger.find(run);
-        if (!consent.historyKept(db)) return "JOURNAL_HISTORY_CHANGED";
-        if (!spec) return "UNKNOWN_RUN";
-        if (!["UNKNOWN", "DECLARED"].includes(spec.costBasis))
-          return "COST_ALREADY_SETTLED";
-        if (active(spec)) return "RUN_STILL_ACTIVE";
-        return cost > spec.reservedMicroUsd && options.confirm !== run
-          ? "CONFIRM_COST_ABOVE_RESERVATION"
-          : null;
+      const ledger = new RunLedger(db, root, consent);
+      const examine = () => {
+        const found = ledger.matching(run);
+        const [first] = found;
+        const reason = () => {
+          if (!consent.historyKept(db)) return "JOURNAL_HISTORY_CHANGED";
+          if (!first) return "UNKNOWN_RUN";
+          if (found.length > 1) return "AMBIGUOUS_RUN";
+          const { basis, reservedMicroUsd } = first.entry;
+          if (["MEASURED", "NOT_STARTED"].includes(basis))
+            return "COST_ALREADY_SETTLED";
+          if (active(first.entry)) return "RUN_STILL_ACTIVE";
+          // An earlier build did not keep whether this cost was measured.
+          if (basis === "UNRECORDED" && options.confirm !== run)
+            return "CONFIRM_UNRECORDED_COST";
+          return cost > reservedMicroUsd && options.confirm !== run
+            ? "CONFIRM_COST_ABOVE_RESERVATION"
+            : null;
+        };
+        return { found, first, reason: reason() };
       };
-      const reason = problem();
-      const spec = ledger.find(run);
-      if (reason || !spec)
+      const { found, first, reason } = examine();
+      if (reason || !first)
         return blocked(reason!, {
           run,
           costMicroUsd: cost,
-          reservedMicroUsd: spec?.reservedMicroUsd ?? null,
+          reservedMicroUsd: first?.entry.reservedMicroUsd ?? null,
+          ...(found.length > 1 ? { keys: found.map(({ key }) => key) } : {}),
         });
+      const { key, entry, lost } = first;
+      const recheck = () => {
+        const now = examine();
+        check(
+          !now.reason &&
+            now.first?.key === key &&
+            now.first.lost === lost &&
+            now.first.entry.revision === entry.revision,
+          "Agent run changed. Review again",
+        );
+      };
+      const spec = lost ? undefined : ledger.find(entry.run!);
       // An interrupted run has no observed result. Its cost alone is declared.
-      const interrupted = spec.status === "RESERVED";
-      const correction = spec.costBasis === "DECLARED";
+      const interrupted =
+        !spec || ["RESERVED", "DISPATCHED"].includes(spec.status);
+      const correction = entry.basis === "DECLARED";
       const view = {
         run,
         costMicroUsd: cost,
-        previousMicroUsd: spec.costMicroUsd,
+        previousMicroUsd: isSettled(entry) ? entry.microUsd : null,
         correction,
+        // PRIVATE_RECORD: the journal has lost this run.
+        recordedIn: lost ? "PRIVATE_RECORD" : "JOURNAL",
         resultStatus: interrupted ? "INCONCLUSIVE" : spec.status,
-        ...(Worktree.leftover(runDirectory(home.data, root, run))
-          ? { next: "agents clean --id " + run }
+        ...(entry.run &&
+        Worktree.leftover(runDirectory(home.data, root, entry.run))
+          ? { next: "agents clean --id " + entry.run }
           : {}),
       };
       if (!execute) return { version: 1, status: "PREVIEW", ...view };
-      const action = correction
-        ? "AGENT_RUN_COST_CORRECTED"
-        : "AGENT_RUN_COST_DECLARED";
-      await ledger.update(run, action, () => {
-        check(!problem(), "Agent run changed. Review again");
-        return {
-          ...(interrupted
-            ? { status: "INCONCLUSIVE", reason: "RUNNER_INTERRUPTED" }
-            : {}),
-          costBasis: "DECLARED",
-          costMicroUsd: cost,
-        };
-      });
+      if (lost) await ledger.declareLost(key, cost, recheck);
+      else
+        await ledger.update(
+          entry.run!,
+          correction ? "AGENT_RUN_COST_CORRECTED" : "AGENT_RUN_COST_DECLARED",
+          () => {
+            recheck();
+            return {
+              ...(interrupted
+                ? { status: "INCONCLUSIVE", reason: "RUNNER_INTERRUPTED" }
+                : {}),
+              costBasis: "DECLARED",
+              costMicroUsd: cost,
+            };
+          },
+        );
       return { version: 1, status: "RECORDED", costBasis: "DECLARED", ...view };
     },
+  );
+}
+
+export const limitAgents = (root: string, options: Data, home: Homes) =>
+  limitSpending(new Consent(home.config, root), options);
+
+export async function agentUsage(root: string, options: Data, home: Homes) {
+  const mission =
+    options.mission === undefined ? null : id(String(options.mission));
+  const consent = new Consent(home.config, root);
+  return withJournal(root, false, projected, async (db) =>
+    usageReport(db, root, consent, mission),
   );
 }
 
@@ -263,11 +318,14 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
     false,
     () => {},
     async (db) => {
-      const ledger = new RunLedger(db, new Consent(home.config, root));
-      const spec = ledger.find(run);
-      if (!spec) return blocked("UNKNOWN_RUN");
+      const ledger = new RunLedger(db, root, new Consent(home.config, root));
+      const found = ledger.matching(run);
+      if (!found.length) return blocked("UNKNOWN_RUN");
       const directory = runDirectory(home.data, root, run);
-      if (active(spec) || scopeActive(join(directory, "workspace")))
+      if (
+        found.some(({ entry }) => active(entry)) ||
+        scopeActive(join(directory, "workspace"))
+      )
         return blocked("RUN_STILL_ACTIVE");
       privateDirectory(directory);
       const leftover = Worktree.leftover(directory);

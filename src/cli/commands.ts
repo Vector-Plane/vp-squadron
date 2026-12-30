@@ -205,7 +205,9 @@ export async function main() {
     return decisionCommand(root, invocation);
   }
   if (readerCommand || exchangeRead) return readCommand(root, invocation);
-  const agentAction = /^agents (run|allow|settle|clean)$/.exec(command)?.[1];
+  const agentAction = /^agents (run|allow|settle|clean|limit|usage)$/.exec(
+    command,
+  )?.[1];
   if (agentAction) {
     const runner = await import("../adapters/runner/index.js");
     const actions: Record<
@@ -216,6 +218,8 @@ export async function main() {
       allow: runner.allowProject,
       settle: runner.settleRun,
       clean: runner.cleanRun,
+      limit: runner.limitAgents,
+      usage: runner.agentUsage,
     };
     return actions[agentAction](root, o, homes());
   }

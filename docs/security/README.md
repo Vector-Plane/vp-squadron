@@ -37,8 +37,17 @@ New journal records are checked against the format list in `src/policies/disclos
 
 ## Agent run spending record
 
-Squadron does not guarantee the spending total of agent runs once the journal has changed. Compare it with the provider account. These gaps are known and open:
+The private configuration directory holds one record for each project, with its runs, their cost and whether that cost is final. `agent-limit.json` holds the operator limit and the costs declared outside every project. Each change of a run gets a higher revision, and the highest revision counts everywhere. So these cases keep the known spending:
 
-- A run with an unknown cost blocks later runs only while the journal contains it. If the journal loses that run and you record consent again, later runs are allowed. The lost run counts at its reservation and cannot be settled, even when the provider charged more.
-- A copy of the project at another path can keep an old value. Correcting a cost in one place does not correct the other, and the higher value counts for both.
-- Running `init` again, or replacing the journal, can reset the known spending. At the same path the total is kept, but the record moves to the new journal. The previous journal then starts from its own costs alone at another path. Every such case needs new operator consent, so review the total that `agents allow` shows.
+- A run of unknown cost that the journal lost stays open. `agents allow` lists it, it blocks the next run after new consent, and `agents settle` closes it in the private record.
+- A correction made in one copy of a project is the value in every copy.
+- Each run keeps the journal that reserved it. After `init` runs again, the earlier journal still counts its runs at another path.
+
+Compare the total with the provider account. These limits remain:
+
+- Deleting the private directory, or using another one, leaves only the costs in the journal, and the operator limit starts again at US$ 5. Deleting the record of one project removes its costs from the total of the others until you run `agents allow` there again.
+- Records of the first builds hold only a number. A run that the journal had already lost by then is listed as `UNRECORDED`. It counts but does not block, and settling it needs `--confirm`. This applies to every open run in such a record until you open its project with this build, including a Codex run, so it does not hold back other projects.
+- An earlier build refuses to start once this build has written a project record. It says `Unreadable agent consent record`. Do not delete that file, because it holds the known spending. Use the newer build. It ignores a limit that was set before that.
+- Projects reserve one at a time through a kernel address. Containers with separate network namespaces that share one private directory are not serialized.
+- A program can charge more than its reservation. The full cost counts, and only the next reservation is refused.
+- Any process of the same user can edit these files or raise the limit. They are not a boundary against it.

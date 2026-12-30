@@ -1,3 +1,4 @@
+import type { ModelUsage } from "./usage.js";
 import { check } from "../../policies/files.js";
 import type { Destination } from "./egress.js";
 import type { Host } from "./sandbox.js";
@@ -29,10 +30,17 @@ export interface Report {
   succeeded: boolean;
   // null means that the program gave no measurement. It never means zero.
   costMicroUsd: number | null;
+  // All input, including both cache categories.
   inputTokens: number | null;
-  outputTokens: number | null;
+  usage: Omit<ModelUsage, "model">;
   models: string[];
+  // Empty when the program does not divide its counts by model.
+  modelUsage: ModelUsage[];
+  // null after a success. Only a status that the program itself reports counts,
+  // never the text of the agent.
+  failure: Failure | null;
 }
+export type Failure = "QUOTA" | "UNAVAILABLE" | "AUTH" | "WORK" | "UNKNOWN";
 export interface AgentProgram {
   id: "claude" | "codex";
   // The most this adapter can offer. effectiveContainment gives what holds here.
@@ -67,6 +75,11 @@ const object = (value: unknown): Record<string, any> | null =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, any>)
     : null;
+// Codex counts the cached part inside the input.
+const fresh = (all: number | null, read: number | null, write: number) =>
+  all === null || read === null || all < read + write
+    ? null
+    : all - read - write;
 const usd = (micro: number) => (micro / 1e6).toFixed(6);
 
 const enforced = {
@@ -136,7 +149,15 @@ const claude: AgentProgram = {
     );
     return {
       content: JSON.stringify({
-        claudeAiOauth: { ...login, refreshToken: null },
+        // Only the known fields. Anything else in the login stays behind.
+        claudeAiOauth: {
+          accessToken: login.accessToken,
+          refreshToken: null,
+          expiresAt: login.expiresAt,
+          scopes: login.scopes,
+          subscriptionType: login.subscriptionType,
+          rateLimitTier: login.rateLimitTier,
+        },
       }),
       secrets: [login.accessToken],
     };
@@ -167,7 +188,8 @@ const claude: AgentProgram = {
     if (result?.type !== "result") return null;
     const cost = result.total_cost_usd;
     const usage = object(result.usage);
-    const used = Object.keys(object(result.modelUsage) ?? {});
+    const byModel = Object.entries(object(result.modelUsage) ?? {});
+    const named = (name: string) => /^claude-[a-z0-9.-]{1,60}$/.test(name);
     // A failed login also arrives with subtype "success".
     const succeeded = result.subtype === "success" && result.is_error === false;
     const inputTokens = total(
@@ -178,7 +200,7 @@ const claude: AgentProgram = {
     const outputTokens = count(usage?.output_tokens);
     // Zero is believable only when nothing reached a model.
     const free =
-      !succeeded && inputTokens === 0 && outputTokens === 0 && !used.length;
+      !succeeded && inputTokens === 0 && outputTokens === 0 && !byModel.length;
     return {
       succeeded,
       costMicroUsd:
@@ -188,13 +210,39 @@ const claude: AgentProgram = {
           ? Math.ceil(cost * 1e6)
           : null,
       inputTokens,
-      outputTokens,
-      models: used
-        .filter((name) => /^claude-[a-z0-9.-]{1,60}$/.test(name))
+      usage: {
+        freshInputTokens: count(usage?.input_tokens),
+        cacheWriteTokens: count(usage?.cache_creation_input_tokens),
+        cacheReadTokens: count(usage?.cache_read_input_tokens),
+        outputTokens,
+      },
+      models: byModel
+        .map(([name]) => name)
+        .filter(named)
         .slice(0, 8),
+      modelUsage: byModel.slice(0, 32).map(([name, value]) => {
+        const row = object(value);
+        return {
+          // An unexpected name is text from outside. Its counts still matter.
+          model: named(name) ? name : "UNRECOGNIZED",
+          freshInputTokens: count(row?.inputTokens),
+          cacheWriteTokens: count(row?.cacheCreationInputTokens),
+          cacheReadTokens: count(row?.cacheReadInputTokens),
+          outputTokens: count(row?.outputTokens),
+        };
+      }),
+      failure: succeeded ? null : claudeFailure(result),
     };
   },
 };
+
+function claudeFailure(result: Record<string, any>): Failure {
+  const status = result.api_error_status;
+  if (status === 429) return "QUOTA";
+  if (status === 401 || status === 403) return "AUTH";
+  if ([500, 502, 503, 504, 529].includes(status)) return "UNAVAILABLE";
+  return /^error_max_/.test(String(result.subtype)) ? "WORK" : "UNKNOWN";
+}
 
 const codex: AgentProgram = {
   id: "codex",
@@ -302,12 +350,33 @@ const codex: AgentProgram = {
     );
     if (!last) return null;
     const usage = object(last.usage);
+    const succeeded = last.type === "turn.completed";
+    const inputTokens = count(usage?.input_tokens);
+    const cacheReadTokens = count(usage?.cached_input_tokens);
+    const cacheWriteTokens = count(usage?.cache_write_input_tokens);
     return {
-      succeeded: last.type === "turn.completed",
+      succeeded,
       costMicroUsd: null,
-      inputTokens: count(usage?.input_tokens),
-      outputTokens: count(usage?.output_tokens),
+      inputTokens,
+      usage: {
+        freshInputTokens: fresh(
+          inputTokens,
+          cacheReadTokens,
+          cacheWriteTokens ?? 0,
+        ),
+        cacheWriteTokens,
+        cacheReadTokens,
+        outputTokens: count(usage?.output_tokens),
+      },
       models: [],
+      modelUsage: [],
+      failure: succeeded
+        ? null
+        : /^You.ve hit your usage limit/.test(
+              String(object(last.error)?.message),
+            )
+          ? "QUOTA"
+          : "UNKNOWN",
     };
   },
 };
