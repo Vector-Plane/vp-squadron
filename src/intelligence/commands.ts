@@ -4,6 +4,7 @@ import { blueprints } from "../foundry/index.js";
 import { check, atomic, id, safe } from "../policies/files.js";
 import { yaml, type Data } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
+import type { Technology } from "../stack/index.js";
 import {
   paths,
   select,
@@ -50,6 +51,32 @@ export function rate(db: Journal, key: string, useful: boolean, dry: boolean) {
       ),
     ]);
   return { status: "RECORDED", ...result };
+}
+
+type Seen = Pick<
+  Technology,
+  "id" | "name" | "component" | "declared" | "resolved" | "observed"
+>;
+// The delta holds IDs. An operator needs the name and both versions.
+function namedChanges(
+  before: Seen[],
+  now: Seen[],
+  delta: { added: string[]; changed: string[]; removed: string[] },
+) {
+  const old = new Map(before.map((t) => [t.id, t]));
+  const current = new Map(now.map((t) => [t.id, t]));
+  const release = (t?: Seen) =>
+    t ? (t.resolved ?? t.observed ?? t.declared ?? "UNKNOWN") : null;
+  return [...delta.added, ...delta.changed, ...delta.removed].map((id) => {
+    const seen = (current.get(id) ?? old.get(id))!;
+    return {
+      technologyId: id,
+      technology: seen.name,
+      component: seen.component,
+      from: release(old.get(id)),
+      to: release(current.get(id)),
+    };
+  });
 }
 
 export async function intelligence(
@@ -131,6 +158,15 @@ export async function intelligence(
       result = {
         fingerprint: stack.fingerprint,
         delta: stack.delta,
+        changes: namedChanges(
+          c.previous?.items ?? [],
+          stack.items,
+          stack.delta,
+        ).filter(
+          (t) =>
+            (!o.component || o.component === t.component) &&
+            (!o.technology || o.technology === t.technology),
+        ),
         findings: filter(projected(paths.drift)!.findings),
       };
       break;

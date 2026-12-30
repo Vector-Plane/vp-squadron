@@ -83,7 +83,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Project discovery | ✅ Setup wizard | ✅ Blueprint catalog |
 | ✅ Technology detection | ✅ Deployment profiles | ✅ Node.js scaffolding |
-| ✅ Workspace graph | ✅ Configuration rollback | 🟡 Flutter web scaffolding |
+| ✅ Workspace graph | ✅ Configuration rollback | ✅ Flutter web scaffolding |
 
 ### Skills & Specialists
 
@@ -106,7 +106,7 @@ You can use any of these tools independently. No native integration is required.
 
 | References | Documentation | Learning |
 | --- | --- | --- |
-| ✅ Knowledge search | ✅ Offline documentation | 🟡 Technology drift detection |
+| ✅ Knowledge search | ✅ Offline documentation | ✅ Technology drift detection |
 | ✅ Version matching | ✅ Documentation portal | ⬜ Reviewed learning promotion |
 | ✅ Source registry | ✅ Public documentation export | ⬜ Outcome-based routing |
 | ✅ Operator lessons | ✅ Documentation query feedback | ⬜ Lessons for agents |
