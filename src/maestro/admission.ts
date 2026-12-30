@@ -1,6 +1,7 @@
 import { route } from "../agents/index.js";
 import { budget, lock } from "../assurance/planning.js";
 import { continuityView, unresolvedCommands } from "../domain/continuity.js";
+import { isAgentTask, type AgentSupport } from "../domain/execution.js";
 import type { Change, Lease, MissionJournal } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
@@ -31,6 +32,7 @@ export interface Execution {
   readonly funds: ReturnType<typeof budget>;
   readonly pause: PauseSignal;
   readonly resume: boolean;
+  readonly agents?: AgentSupport;
 }
 
 export interface Admitted extends Execution {
@@ -102,6 +104,25 @@ function checkRequests(
   );
 }
 
+// Every refusal here keeps the mission as it is.
+function checkAgents(
+  { records: { name }, agents }: Execution,
+  { tasks }: Graph,
+) {
+  if (!tasks.some(isAgentTask)) return;
+  check(
+    agents,
+    "This command cannot run agent tasks. Use mission run or mission resume",
+  );
+  const active = agents.book.active(name);
+  check(
+    !active.length,
+    "Another process still runs agent call " +
+      active[0] +
+      ". Wait for it to end. Nothing ran",
+  );
+}
+
 function pinCheck(
   { db, records: { name } }: Execution,
   graph: Graph,
@@ -150,6 +171,7 @@ export function admit(
     loop = records.get("loop") as Loop;
   const decision = permit(execution, mission);
   checkRequests(execution, receipt);
+  checkAgents(execution, graph);
   check(
     funds.remaining() > 0,
     "Mission wall budget exhausted. Review scope and replan.",

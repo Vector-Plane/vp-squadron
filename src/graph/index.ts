@@ -11,10 +11,14 @@ export interface Task {
   technology?: string;
   topic?: string;
   version?: string;
+  // Asked before the task starts. The operator picks one key.
+  decide?: { question: string; options: Record<string, string> };
 }
 export interface Graph {
   tasks: Task[];
   parallel: number;
+  // The most that all agent calls of the mission may cost together.
+  budgetUsd?: number;
 }
 // Keep the simulated contention report and the scheduler on the same
 // resource boundary. A path and its descendants share the same writer.

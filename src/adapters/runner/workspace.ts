@@ -5,7 +5,6 @@ import {
   existsSync,
   fstatSync,
   lstatSync,
-  mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
@@ -15,10 +14,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as turn } from "node:timers/promises";
+import { storable } from "../../domain/record.js";
 import { check, digest } from "../../policies/files.js";
 import { gitAvailable } from "../../skills/git.js";
 
 const maxFiles = 20000;
+const maxChanges = 1000;
 const maxTreeBytes = 256 * 1024 * 1024;
 
 function git(cwd: string, args: string[], env: Record<string, string> = {}) {
@@ -49,7 +51,8 @@ function git(cwd: string, args: string[], env: Record<string, string> = {}) {
         ...env,
       },
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 60000,
+      // Blocks this process, which has to renew its journal lease.
+      timeout: 10000,
       maxBuffer: 16 * 1024 * 1024,
     },
   );
@@ -64,7 +67,7 @@ function tool(name: "chmod" | "rm", args: string[], path: string) {
   spawnSync("/usr/bin/" + name, [...args, "--", path], {
     stdio: "ignore",
     env: { PATH: "/usr/bin:/bin", LANG: "C" },
-    timeout: 60000,
+    timeout: 10000,
   });
 }
 // A link given as the argument itself would be followed.
@@ -132,7 +135,6 @@ export interface Review {
 export class Worktree {
   readonly path: string;
   readonly mask: string;
-  readonly #admin: string;
   readonly #before: Map<string, Item>;
   private constructor(
     readonly project: string,
@@ -147,11 +149,8 @@ export class Worktree {
       ...["--", this.path, this.base],
     ]);
     const pointer = readFileSync(join(this.path, ".git"), "utf8").trim();
-    this.#admin = pointer.replace(/^gitdir: /, "");
-    check(
-      this.#admin !== pointer && existsSync(this.#admin),
-      "Unexpected worktree layout",
-    );
+    const admin = pointer.replace(/^gitdir: /, "");
+    check(admin !== pointer && existsSync(admin), "Unexpected worktree layout");
     this.#before = files(this.path);
   }
   // Checks the repository without writing to it and returns the base revision.
@@ -167,7 +166,9 @@ export class Worktree {
       ),
       "Git filters are not supported for agent runs",
     );
-    return line(git(project, ["rev-parse", "--verify", "HEAD^{commit}"]));
+    const head = line(git(project, ["rev-parse", "--verify", "HEAD^{commit}"]));
+    check(/^[0-9a-f]{40}$/.test(head), "Only SHA-1 repositories are supported");
+    return head;
   }
   static create(project: string, directory: string, base: string) {
     try {
@@ -178,7 +179,7 @@ export class Worktree {
     }
   }
   // Call only after every agent process has ended.
-  review(allowed: string[], secrets: string[]): Review {
+  async review(allowed: string[], secrets: string[]): Promise<Review> {
     const violations = new Set<string>();
     const inspect = (data: Buffer | string) => {
       if (secrets.some((secret) => data.includes(secret)))
@@ -207,6 +208,11 @@ export class Worktree {
       )
         violations.add("PATH_OUTSIDE_SCOPE");
     }
+    // The review names every path, so the journal has to accept all of them.
+    const names = changes.map((c) => c.path);
+    if (names.some((n) => /[\p{C}\ufffd]/u.test(n)) || !storable(names))
+      violations.add("UNSUPPORTED_FILE_NAME");
+    if (names.length > maxChanges) violations.add("TOO_MANY_CHANGES");
     changes.sort((a, b) => (a.path < b.path ? -1 : 1));
     if (violations.has("CREDENTIAL_IN_FILES"))
       return {
@@ -223,9 +229,17 @@ export class Worktree {
         diff: null,
       };
 
-    // A private index and object store leave the project repository unchanged.
-    const objects = join(this.directory, "objects");
-    mkdirSync(objects, { recursive: true, mode: 0o700 });
+    const { named, diff } = await this.#compare();
+    // Attributes can hide a change from Git. Its answer must match the bytes.
+    if (named.sort().join("\0") !== names.sort().join("\0"))
+      violations.add("DIFF_INCOMPLETE");
+    return { files: changes, violations: [...violations], scanned, diff };
+  }
+  // A private repository keeps the project unchanged, and the settings of the
+  // project cannot change the bytes of the diff. A delivery compares them.
+  async #compare() {
+    const repository = join(this.directory, "repository");
+    git(this.directory, ["init", "--quiet", "--template=", "--", repository]);
     const common = line(
       git(this.project, [
         ...["rev-parse", "--path-format=absolute"],
@@ -233,14 +247,17 @@ export class Worktree {
       ]),
     );
     const env = {
-      GIT_DIR: this.#admin,
+      GIT_DIR: join(repository, ".git"),
       GIT_WORK_TREE: this.path,
-      GIT_INDEX_FILE: join(this.directory, "index"),
-      GIT_OBJECT_DIRECTORY: objects,
+      GIT_NO_REPLACE_OBJECTS: "1",
       GIT_ALTERNATE_OBJECT_DIRECTORIES: common,
     };
+    // Each step can block for a while. The turns let the lease be renewed.
+    await turn();
     git(this.path, ["read-tree", this.base], env);
+    await turn();
     git(this.path, ["add", "--all", "--force", "--", "."], env);
+    await turn();
     // Plumbing ignores the display settings of the project configuration.
     const compare = ["diff-index", "--cached", "--no-renames", "--no-ext-diff"];
     const named = git(
@@ -250,27 +267,20 @@ export class Worktree {
     )
       .toString("utf8")
       .split("\0")
-      .filter(Boolean)
-      .sort();
-    // Attributes can hide a change from Git. Its answer must match the bytes.
-    if (
-      named.join("\0") !==
-      changes
-        .map((c) => c.path)
-        .sort()
-        .join("\0")
-    )
-      violations.add("DIFF_INCOMPLETE");
+      .filter(Boolean);
+    await turn();
+    // Delivery repeats this comparison. Keep the options of both the same.
     const diff = git(
       this.path,
       [
         ...compare,
         ...["--patch", "--no-textconv", "--binary", "--full-index"],
         ...["--no-color", "--src-prefix=a/", "--dst-prefix=b/", this.base],
+        "--",
       ],
       env,
     );
-    return { files: changes, violations: [...violations], scanned, diff };
+    return { named, diff };
   }
   static leftover(directory: string) {
     const path = join(directory, "workspace");
@@ -291,7 +301,7 @@ export class Worktree {
     } catch {
       // Not registered. The result states whether the directory is present.
     }
-    for (const name of ["index", "index.lock", "mask", "objects"])
+    for (const name of ["mask", "repository"])
       rmSync(join(directory, name), { recursive: true, force: true });
     // Keep a directory that still holds the diff or a leftover worktree.
     if (existsSync(directory) && !readdirSync(directory).length)

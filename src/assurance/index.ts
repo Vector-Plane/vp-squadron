@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { traceCommand, inspectIntent, decideIntent } from "./intent.js";
 import { simulate, budget } from "./planning.js";
 import { trust } from "./trust.js";
+import type { AgentTasks } from "../domain/execution.js";
 import { load, type Data } from "../domain/record.js";
 import { pkg, id, check, digest } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
@@ -57,6 +58,7 @@ export function assurance(
   cmd: string,
   o: Data,
   input: () => Data,
+  agents?: Pick<AgentTasks, "plan">,
 ) {
   const mission = id(o.mission ?? "demo");
   const records = [...db.records.values()];
@@ -102,6 +104,7 @@ export function assurance(
         g,
         g.loop ?? load(pkg + "config/squadron.defaults.yaml").loop,
         mission,
+        agents,
       );
     } catch (err) {
       return {

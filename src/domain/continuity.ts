@@ -1,6 +1,7 @@
 import type { Data, Entry } from "./record.js";
 import type { MissionJournal } from "./journal.js";
 import { schedule, type Graph } from "../graph/index.js";
+import { openRun } from "./execution.js";
 
 type Records = ReadonlyMap<string, Entry>;
 type View = Pick<MissionJournal, "records" | "events">;
@@ -68,6 +69,19 @@ const sessionPhases = new Map([
   ["VERIFYING", "ACTIVE"],
 ]);
 
+const runs = "operations/agent-runs/";
+function runsOf(records: Records, mission: string) {
+  const own: Data[] = [];
+  for (const [path, { spec }] of records)
+    if (path.startsWith(runs) && spec.mission === mission) own.push(spec);
+  return own;
+}
+// Agent calls of one mission whose result or cost is not known yet.
+export const openRuns = (records: Records, mission: string): string[] =>
+  runsOf(records, mission)
+    .filter(openRun)
+    .map((spec) => String(spec.run));
+
 // The journal has already checked predecessor, sequence, digest and parent.
 // Compare against the prefix immediately before publication, never the moving tip.
 export function checkpointIntegrity(records: Records, cp: Data): Integrity {
@@ -104,6 +118,7 @@ export function checkpointIntegrity(records: Records, cp: Data): Integrity {
     cp.lease.fence < 1 ||
     !Array.isArray(cp.ambiguous) ||
     cp.ambiguous.length !== 0 ||
+    !equal(cp.openRuns ?? [], openRuns(records, cp.mission)) ||
     !(
       plan.state === phases.get(cp.reason) ||
       (cp.reason === "WAVE" && plan.state === "VERIFYING")
@@ -471,7 +486,8 @@ export function continuityView(db: View) {
       });
     } else if (
       path.startsWith("missions/") ||
-      path.startsWith("operations/budgets/")
+      path.startsWith("operations/budgets/") ||
+      path.startsWith(runs)
     )
       cut.set(path, record);
   }
@@ -518,7 +534,11 @@ export function continuityView(db: View) {
       resumeRefusal: resumeRefusal(db.records, mission, status),
       nextAction,
       independentAcceptance: "UNKNOWN",
-      externalEffects: "UNKNOWN",
+      externalEffects: !runsOf(db.records, mission).length
+        ? "NONE"
+        : openRuns(db.records, mission).length
+          ? "OPEN"
+          : "SETTLED",
       automaticDispatch: false,
     } as const;
   };

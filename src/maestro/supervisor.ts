@@ -7,6 +7,8 @@ import {
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homes } from "../config/local.js";
+import type { AgentSupport } from "../domain/execution.js";
+import type { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
 import { atomic, check, digest, safe } from "../policies/files.js";
 import { diagnose } from "./schedule.js";
@@ -107,7 +109,14 @@ function client(
   });
 }
 
-async function serve(root: string, state: string, locator: string) {
+type Agents = (db: Journal) => AgentSupport;
+
+async function serve(
+  root: string,
+  state: string,
+  locator: string,
+  agents?: Agents,
+) {
   // A kernel-owned exclusive address disappears on crash. It accepts no
   // commands. A separate per-launch private filesystem socket carries RPC.
   const guard = createServer((socket) => socket.destroy());
@@ -141,7 +150,7 @@ async function serve(root: string, state: string, locator: string) {
   server.maxConnections = 16;
   const drain = () => queue.stop();
   try {
-    queue = new MissionQueue(root, state, resolve);
+    queue = new MissionQueue(root, state, resolve, agents);
     await listen(server, path);
     atomic(locator, key);
     process.once("SIGINT", drain);
@@ -163,6 +172,7 @@ export async function supervise(
   mission: string,
   due = "",
   latest = "",
+  agents?: Agents,
 ) {
   try {
     check(
@@ -172,7 +182,7 @@ export async function supervise(
     const custody = journalCustody(root);
     const state = homes().state;
     const locator = safe(state, "endpoint-" + digest(root));
-    if (verb === "serve") return await serve(root, state, locator);
+    if (verb === "serve") return await serve(root, state, locator, agents);
     check(
       !(due || latest) || (verb === "submit" && due && latest),
       "Invalid schedule",

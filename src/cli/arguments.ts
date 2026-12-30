@@ -7,7 +7,8 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission simulate", ["file", "dry-run", "plan"]],
   ["mission run", ["execute"]],
   ["mission resume", ["execute"]],
-  ["mission pause", ["execute"]],
+  ["mission pause", ["execute", "cancel-agents"]],
+  ["mission decide", ["task", "answer", "digest", "execute"]],
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
   ["mission passport", []],
@@ -143,6 +144,7 @@ for (const k of [
   "offline",
   "online",
   "force",
+  "cancel-agents",
 ])
   options[k] = { type: "boolean" };
 for (const k of [
@@ -195,6 +197,8 @@ for (const k of [
   "successor",
   "window",
   "calls",
+  "answer",
+  "decision",
 ])
   options[k] = { type: "string" };
 
@@ -218,7 +222,7 @@ export function parseInvocation(argv: string[]) {
   }
   const { values: v, positionals, tokens } = parsed;
   const asking = positionals[0] === "ask";
-  const agentRun = /^agents (run|allow|settle|clean|limit|usage)$/.test(
+  const agentRun = /^agents (run|allow|settle|clean|review|limit|usage)$/.test(
     positionals.join(" "),
   );
   if (
@@ -249,6 +253,7 @@ export function parseInvocation(argv: string[]) {
       allow: ["digest"],
       settle: ["id", "budget", "confirm", "agent"],
       clean: ["id"],
+      review: ["id", "decision", "digest"],
       limit: ["budget", "confirm", "agent", "window", "calls"],
       usage: ["mission"],
     };
@@ -257,6 +262,7 @@ export function parseInvocation(argv: string[]) {
       allow: v.execute ? ["digest"] : [],
       settle: ["id", "budget"],
       clean: ["id"],
+      review: v.execute ? ["id", "decision", "digest"] : ["id"],
       limit: ["agent", "window", "calls"].some((k) => v[k] !== undefined)
         ? ["agent", "window", "calls"]
         : v.execute

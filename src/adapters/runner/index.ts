@@ -13,18 +13,19 @@ import {
   blocked,
   declareOutside,
   limitSpending,
+  nextStep,
   openCosts,
   usageReport,
 } from "./operator.js";
 import { optIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
-import { scopeActive, started } from "./sandbox.js";
+import { scopeState, started } from "./sandbox.js";
 import { isSettled } from "./usage.js";
 import { Worktree } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
 // Run IDs are unique only inside one project.
-const runDirectory = (data: string, root: string, run: string) =>
+export const runDirectory = (data: string, root: string, run: string) =>
   join(data, "agent-runs", digest(root).slice(0, 16), run);
 
 // A crash can stop inside the journal commit, which only a writer can roll back
@@ -187,11 +188,13 @@ export async function allowProject(root: string, options: Data, home: Homes) {
       context: limits.context,
       data: "SYNTHETIC",
     };
+    const problem = consent.problem(db, limits.digest);
     if (!execute)
       return {
         version: 1,
         status: "PREVIEW",
-        consent: consent.problem(db, limits.digest) ?? "CURRENT",
+        consent: problem ?? "CURRENT",
+        ...(problem && nextStep[problem] ? { next: nextStep[problem] } : {}),
         ...plan,
         ...spending(),
       };
@@ -322,11 +325,10 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
       const found = ledger.matching(run);
       if (!found.length) return blocked("UNKNOWN_RUN");
       const directory = runDirectory(home.data, root, run);
-      if (
-        found.some(({ entry }) => active(entry)) ||
-        scopeActive(join(directory, "workspace"))
-      )
+      const scope = scopeState(join(directory, "workspace"));
+      if (found.some(({ entry }) => active(entry)) || scope === "ACTIVE")
         return blocked("RUN_STILL_ACTIVE");
+      if (scope === "UNKNOWN") return blocked("RUN_STATE_UNKNOWN");
       privateDirectory(directory);
       const leftover = Worktree.leftover(directory);
       if (options.execute !== true)

@@ -44,7 +44,7 @@ Routing filters grade, role, domain, exclusions, permissions, availability, resi
 
 ## Experimental agent runs
 
-`squadron agents run` starts one installed agent program, Claude Code or Codex, on a synthetic project and returns a diff for review. It is separate from the Maestro, which still runs only local tasks. It needs Linux, `/usr/bin/bwrap` and Git, and refuses to run without them.
+`squadron agents run` starts one installed agent program, Claude Code or Codex, on a synthetic project and returns a diff for review. A mission can make the same call, as described in [agent tasks](#agent-tasks-in-a-mission). It needs Linux, `/usr/bin/bwrap` and Git, and refuses to run without them.
 
 ```sh
 squadron agents allow
@@ -114,3 +114,43 @@ If a command answers `RUNBOOK_NEEDS_RECONCILE`, Squadron stopped inside a journa
 Squadron also keeps the last journal position and the last known cost of each run in the private configuration directory. Each reservation, result and settlement updates them. A journal that no longer contains that position, for example after an older copy, `runbook restore` or `handoff import`, gives `JOURNAL_HISTORY_CHANGED`. The same happens when Squadron stops just before it writes a run change. Review the known spending with `agents allow` and record consent again. That keeps the known cost, including runs that the journal lost (`notInJournalMicroUsd`). A lost run without a final cost still blocks until you settle it. Copies of one journal at other paths count the same known runs, at their latest value. A damaged file there stops agent runs in every project until you review it. Deleting this private directory, or moving to another machine, leaves only the costs in the journal. Read the [known gaps](../security/README.md#agent-run-spending-record) before you rely on this total.
 
 A deadline, a crash, excessive output or an interrupted Squadron gives `INCONCLUSIVE`. No run is repeated automatically, and a run ID is used once per project. An interrupted Squadron can leave the worktree on disk until `agents clean`. The journal keeps digests, counts and metadata. It never keeps the prompt or the output. The diff is written under `agent-runs/` in the private Squadron data directory. `REVIEW_REQUIRED` means that a change is ready for review. Nothing is applied, committed or merged.
+
+A login found in the output or files of a run gives `LOGIN_LEAKED` for every agent of the project, in missions and outside them. Replace the login at its provider first. Then review `agents allow` and record consent again. Squadron cannot check that the login was replaced.
+
+### Agent tasks in a mission
+
+A `handoff` task with an `agent` section runs one isolated call. The opt-in, consent, ceilings and boundaries above apply unchanged.
+
+```yaml
+budgetUsd: 2
+tasks:
+  - id: fix
+    action: handoff
+    depends: []
+    writes: [src]
+    acceptance: The change is reviewed
+    agent:
+      providers: [claude]
+      prompt: task.md
+      paths: [src]
+      budgetUsd: 0.25
+      totalUsd: 0.75
+      wallMs: 90000
+```
+
+```sh
+squadron mission decide --mission demo --task fix
+squadron mission decide --mission demo --task fix --answer accept --digest SHA256 --execute
+squadron agents review --id RUN --decision accept --digest DIFF --execute
+squadron mission resume --mission demo
+```
+
+The plan pins the task, the prompt and the opt-in. A later change to any of them stops the mission before a call. `totalUsd` covers every attempt of the task and `budgetUsd` at the top covers the mission. `wallMs` is at most 120000. An agent task cannot depend on another agent task, because no diff is applied between them. Calls of one mission run one at a time, each in one slot, while other tasks use the remaining slots. `mission status` explains an empty slot with `PROVIDER_LIMIT`.
+
+A finished call holds its task until you answer. Independent tasks continue, and dependents and later writers of the same files wait. When nothing else can run, the mission is `SUSPENDED` and its clock stops. `mission decide` without `--execute` shows the diff file, its digest, the changed paths and the possible answers. An answer counts only for that exact digest. `accept` completes the task, `reject` blocks it and `retry` allows one more attempt. The answer is yours and is not an independent approval. Nothing is applied. Apply the diff yourself after the mission, because a changed project stops the resume.
+
+Any task can also ask before it starts, with `decide: {question: TEXT, options: {KEY: MEANING}}`. The answer releases the task and is recorded. It is not added to a prompt.
+
+If Squadron stops during a call, the cost is `UNKNOWN` and the task waits for `agents settle`. The call is not repeated without an explicit `retry`. If the journal proves that no call started, the resume tries again. `mission pause` waits for the call. `mission pause --cancel-agents` ends it, and its cost can stay unknown.
+
+With more than one provider in the list, the next one is tried only after a known cost, no changed file and a reported quota, outage or login failure. Every other result waits for you. A missing program or login before the call also leads to the next one. Claude Code reports those reasons. Codex gives no price, so its result waits for `agents settle`.

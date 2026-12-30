@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
 
 // The pause file of one mission, as seen by one execution.
 export class PauseSignal {
@@ -26,6 +26,11 @@ export class PauseSignal {
   // Once admitted, every file on disk addresses this execution.
   present() {
     return existsSync(this.flag);
+  }
+  // The operator accepts that a cancelled call can leave an unknown cost. An
+  // earlier build reads the same file as an ordinary pause.
+  cancelled() {
+    return this.present() && readFileSync(this.flag, "utf8") === "cancel";
   }
   clear() {
     unlinkSync(this.flag);

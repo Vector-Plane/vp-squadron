@@ -38,6 +38,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Dependency graphs | 🟡 Parallel task dispatch | 🟡 Independent review gates |
 | 🟡 Mission simulation | 🟡 Automatic capacity refill | ⬜ Review loop detection |
 | ⬜ Free Flow mode | ⬜ Autonomy controls | ⬜ Mission drift alerts |
+| 🟡 Agent tasks in missions | 🟡 Operator answers for held tasks | |
 
 ### Kernel & Architecture
 
@@ -95,7 +96,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | 🟡 Host diagnostics | ✅ Specialist model recommendations | 🟡 ASK preview |
 | 🟡 Agent capabilities | 🟡 Model routing | 🟡 Prompt optimization preview |
-| ⬜ Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
+| 🟡 Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
 | 🟡 Contained agent runs | 🟡 Agent spending consent | |
 
 ### Knowledge & Continuous Learning

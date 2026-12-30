@@ -97,7 +97,7 @@ function missionProjection(db: Journal, records: Entry[]) {
           attempt.session === task.session &&
           attempt.task === t.id &&
           task.session === r.spec.session &&
-          task.state === "IN_PROGRESS" &&
+          ["IN_PROGRESS", "REMEDIATING"].includes(task.state) &&
           n(attempt.started) !== null &&
           n(task.started) !== null;
         const until = active
@@ -108,7 +108,7 @@ function missionProjection(db: Journal, records: Entry[]) {
                 budget.recoveryReserveMs +
                 (n(budget.pausedMs) ?? 0),
               task.started +
-                loop.deadlineMs +
+                (n(task.deadlineMs) ?? loop.deadlineMs) +
                 (n(budget.pausedMs) ?? 0) -
                 (n(task.pausedBeforeMs) ?? 0),
               t.action === "wait"

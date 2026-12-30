@@ -68,9 +68,14 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents usage [--mission ID]          cost, tokens and local call counts
   agents clean --id NAME [--execute]
     Remove the worktree that an interrupted run left behind.
+  agents review --id RUN [--decision accept|reject|retry --digest DIFF --execute]
+    Answer the exact diff of a mission run. Nothing is applied.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
+  mission pause --cancel-agents        end a running agent call. Its cost can stay unknown
+  mission decide --mission ID --task TASK [--answer KEY --digest SHA256 --execute]
+    Show or answer what a held task waits for. Then use mission resume.
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
   decision status --mission ID         counts only, latest 100 local requests

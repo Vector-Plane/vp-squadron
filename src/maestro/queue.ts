@@ -24,6 +24,7 @@ import { audit, enforce } from "../governance/index.js";
 import { orphanedQueues } from "../recovery/watch.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
+import type { AgentSupport } from "../domain/execution.js";
 import type { Change, Lease, LeaseAdmission } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 
@@ -68,8 +69,9 @@ function admission(
   action: Job["action"],
   custody: string,
   own?: Entry,
+  agents?: AgentSupport,
 ) {
-  const motor = new Maestro(db, mission);
+  const motor = new Maestro(db, mission, agents);
   const scope = { mission };
   enforce(db, "mission.inspect", mission, scope);
   const policy = enforce(
@@ -152,6 +154,7 @@ export class MissionQueue {
     private root: string,
     state: string,
     private closed: () => void,
+    private readonly agents?: (db: Journal) => AgentSupport,
   ) {
     admitWriter(root);
     this.custody = journalCustody(root);
@@ -795,6 +798,7 @@ export class MissionQueue {
         j.action,
         this.custody,
         db.records.get(path),
+        this.agents?.(db),
       );
       check(
         j.binding === scheduleBinding(admitted.binding, j.window),

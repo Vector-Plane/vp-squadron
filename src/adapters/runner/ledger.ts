@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { agents } from "../../agents/index.js";
+import { leakedLogin } from "../../domain/execution.js";
 import type { Data } from "../../domain/record.js";
 import { check } from "../../policies/files.js";
 import type { Change, Journal } from "../../storage/journal.js";
@@ -208,7 +209,10 @@ export class RunLedger {
         genesis(this.db),
         entries.get(key)?.at ?? null,
       );
-      this.consent.around(this.db, entries, { key, mark, entry }, () =>
+      // Only the result itself revokes. A later cost change does not.
+      const revoke =
+        leakedLogin(spec) && !leakedLogin(this.find(spec.run) ?? {});
+      this.consent.around(this.db, entries, { key, mark, entry, revoke }, () =>
         this.db.commit([...built.with, change], lease),
       );
     }, held);

@@ -129,12 +129,16 @@ export function inspectHost(): Host {
   return observed;
 }
 
-// Whether a process of the run in this workspace can still exist.
-export function scopeActive(workspace: string) {
-  if (!trusted(systemctl)) return false;
+// Whether a process of the run in this workspace can still exist. A machine
+// without a user manager never had a scope. A manager that gives no answer
+// proves nothing.
+export function scopeState(workspace: string): "ACTIVE" | "ENDED" | "UNKNOWN" {
+  const manager = hostEnvironment().XDG_RUNTIME_DIR + "/systemd/private";
+  if (!trusted(systemctl) || !existsSync(manager)) return "ENDED";
   const show = ["--user", "show", "--property=ActiveState", "--value"];
   const state = output([systemctl, ...show, scopeName(workspace)])?.trim();
-  return !!state && !["inactive", "failed"].includes(state);
+  if (!state) return "UNKNOWN";
+  return ["inactive", "failed"].includes(state) ? "ENDED" : "ACTIVE";
 }
 
 export interface Launch {

@@ -22,12 +22,7 @@ export class NativeExecutor implements TaskExecutor {
   }
   async execute(t: Task) {
     const { session, run } = this;
-    check(
-      t.depends.every(
-        (d) => run.records.get("tasks/" + d).state === "COMPLETED",
-      ),
-      "Dependency violation",
-    );
+    session.requireDependencies(t);
     const state = () => session.task(t).state;
     if (state() === "PENDING") session.write(session.step(t, "READY"));
     if (state() === "IN_PROGRESS") session.write(session.step(t, "RETRYING"));

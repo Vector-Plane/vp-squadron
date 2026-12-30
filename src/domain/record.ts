@@ -104,6 +104,17 @@ export function admit(path: string, record: Entry, held: Iterable<Entry>) {
   for (const where of found.values())
     throw Error(`Sensitive value rejected in ${shown(path, refused)} ${where}`);
 }
+// Whether a new record may hold this value. Use it for text from an agent.
+export function storable(value: unknown) {
+  try {
+    scan(value);
+  } catch {
+    return false;
+  }
+  let known = false;
+  strings(value, (text) => (known ||= knownFormat.test(text)));
+  return !known;
+}
 export function load(path: string): any {
   check(statSync(path).size <= 16000000, "Oversized YAML");
   const doc = parseDocument(readFileSync(path, "utf8"), {

@@ -145,6 +145,9 @@ function evaluate(
     violations: review?.violations ?? [],
     // INCOMPLETE: something in the worktree was not read.
     credentialScan: review?.scanned ? "COMPLETE" : "INCOMPLETE",
+    // Every path of the reviewed diff, for the operator and for a delivery.
+    changedPaths:
+      status === "REVIEW_REQUIRED" ? (files ?? []).map((f) => f.path) : null,
     filesChanged: files?.length ?? null,
     filesDigest: files && digest(JSON.stringify(files)),
     diffDigest: diff && digest(diff),
@@ -236,7 +239,7 @@ export async function execute(
   let review: Review | null = null;
   if (finished)
     try {
-      review = tree.review(call.paths, login.secrets);
+      review = await tree.review(call.paths, login.secrets);
     } catch {
       // Reported as an unreadable worktree and an incomplete scan.
     }
@@ -248,7 +251,8 @@ export async function execute(
     leaked,
   );
   const artifact = join(directory, "changes.diff");
-  if (diff) writeFileSync(artifact, diff, { flag: "wx", mode: 0o600 });
+  if (diff)
+    writeFileSync(artifact, diff, { flag: "wx", mode: 0o600, flush: true });
   const cleaned = finished && Worktree.discard(root, directory);
   return {
     result: {

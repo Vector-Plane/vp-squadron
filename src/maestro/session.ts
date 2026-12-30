@@ -1,9 +1,11 @@
 import { discover } from "../discovery/index.js";
+import { openRuns } from "../domain/continuity.js";
 import type { Change, MissionJournal } from "../domain/journal.js";
 import type { Data } from "../domain/record.js";
 import { transition, type Task } from "../graph/index.js";
 import { check } from "../policies/files.js";
 import type { Admitted } from "./admission.js";
+import { answerTo, pending, waiting } from "./decision.js";
 import { missingWaveCheckpoints, type Outcome } from "./dispatch.js";
 import { SlotClock, type Vacancy } from "./refill.js";
 
@@ -15,6 +17,8 @@ export class MissionSession {
   private id: string;
   private readonly db: MissionJournal;
   readonly slots: SlotClock;
+  // Answers to the questions of the plan, recorded when their task advances.
+  private readonly answers = new Map<string, Data>();
   constructor(readonly admitted: Admitted) {
     this.db = admitted.db;
     this.id = admitted.lease.owner;
@@ -33,17 +37,50 @@ export class MissionSession {
   write(...changes: Change[]) {
     this.db.commit(changes, this.admitted.lease);
   }
+  requireDependencies(t: Task) {
+    check(
+      t.depends.every(
+        (d) => this.admitted.records.get("tasks/" + d).state === "COMPLETED",
+      ),
+      "Dependency violation",
+    );
+  }
+  // Starts refused in this session, for its caller. The records keep the hold.
+  readonly refusals: { task: string; reason: string }[] = [];
+  // Whether the task may start. A question without an answer holds only it.
+  answered(t: Task) {
+    if (!t.decide) return true;
+    if (this.task(t).state === "PENDING")
+      this.write(
+        this.step(t, "READY", { hold: "DECIDE", reason: "OPERATOR_QUESTION" }),
+      );
+    if (this.task(t).state !== "READY") return true;
+    const waits = pending(this.db.records, this.admitted.records.name, t.id);
+    const given = waits && answerTo(this.db.records, waits);
+    if (!given) return false;
+    const { subject: decision, answer } = given;
+    if (answer === "reject") {
+      const reason = "Rejected by the operator";
+      this.write(this.step(t, "BLOCKED", { decision, answer, reason }));
+      return false;
+    }
+    this.answers.set(t.id, { decision, answer });
+    return true;
+  }
+  // A task that advances drops its hold unless the step names one.
   step(t: Task, state: string, extra: Data = {}) {
     // The first start in this execution records how long its slot waited.
     const wait = starts.has(state) ? this.slots.take(t.id) : undefined;
+    const { hold, ...task } = this.task(t);
     return this.admitted.records.change(
       "tasks/" + t.id,
       "Task",
       {
-        ...this.task(t),
-        state: transition(this.task(t).state, state, "task"),
+        ...task,
+        state: transition(task.state, state, "task"),
         session: this.id,
         ...(wait && { wait }),
+        ...(hold && task.state === "READY" ? this.answers.get(t.id) : {}),
         ...extra,
       },
       "TASK_" + state,
@@ -114,6 +151,7 @@ export class MissionSession {
   // would leave a window where a crash strands the mission.
   checkpoint(reason: string, changes: Change[] = [], waveIndex?: number) {
     const { records: own, graph, mission, lease, loop, pins } = this.admitted;
+    const unanswered = waiting(this.db.records, own.name, graph);
     const prior = this.db.events.findLast((e) =>
       e.spec.path.startsWith(own.base + "checkpoints/"),
     );
@@ -124,6 +162,7 @@ export class MissionSession {
       const completed = attempts
         .filter((t) => t.state === "COMPLETED")
         .map((t) => t.task);
+      const open = openRuns(records, own.name);
       return own.change(
         "checkpoints/" + sequence,
         "Checkpoint",
@@ -147,6 +186,8 @@ export class MissionSession {
             .filter((t) => !completed.includes(t.id))
             .map((t) => t.id),
           ambiguous: [],
+          ...(open.length ? { openRuns: open } : {}),
+          ...(unanswered.length ? { waiting: unanswered } : {}),
           budget: loop,
           lockDigest: pins.digest,
           resourceUsage: records.get(

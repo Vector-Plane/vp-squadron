@@ -1,10 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { budget, simulate } from "../assurance/planning.js";
-import {
-  isAgentTask,
-  type AgentLimits,
-  type TaskExecutor,
-} from "../domain/execution.js";
+import { isAgentTask, type AgentSupport } from "../domain/execution.js";
 import type {
   Change,
   Lease,
@@ -17,7 +13,9 @@ import { schedule, type Graph, type Task } from "../graph/index.js";
 import { collect, commit, projections } from "../intelligence/registry.js";
 import { atomic, check, id, safe } from "../policies/files.js";
 import { admit, type MissionRecords } from "./admission.js";
+import { AgentExecutor } from "./agent-task.js";
 import { agentRefusal } from "./capacity.js";
+import { waiting } from "./decision.js";
 import { dispatch, type DispatchHost } from "./dispatch.js";
 import { NativeExecutor } from "./native.js";
 import { PauseSignal } from "./pause.js";
@@ -61,11 +59,6 @@ export const limits = {
   cleanup: "release lease; no external mutations",
 };
 export type Loop = typeof limits;
-// Binds the executor of agent tasks to one session. Its author gives it the
-// AgentTasks and the RunBook.
-export type AgentExecution = (
-  session: MissionSession,
-) => TaskExecutor & { readonly limits?: AgentLimits };
 
 export class Maestro implements MissionRecords {
   readonly base: string;
@@ -73,7 +66,7 @@ export class Maestro implements MissionRecords {
   constructor(
     private readonly db: MissionJournal,
     readonly name: string,
-    private readonly agents?: AgentExecution,
+    private readonly agents?: AgentSupport,
   ) {
     check(id(name).length <= 32, "Mission ID exceeds 32 characters");
     this.base = "missions/" + name + "/";
@@ -115,7 +108,13 @@ export class Maestro implements MissionRecords {
         loop.costBudget <= 10,
       "Loop exceeds local limits",
     );
-    const simulation = simulate(this.db, graph, loop, this.name);
+    const simulation = simulate(
+      this.db,
+      graph,
+      loop,
+      this.name,
+      this.agents?.tasks,
+    );
     if (simulation.status === "BLOCKED") {
       commit(this.db, [
         audit(this.db, decision),
@@ -145,7 +144,7 @@ export class Maestro implements MissionRecords {
           state: "PENDING",
           attempt: 0,
           owner: "native-local",
-          role: "observer",
+          role: isAgentTask(t) ? "implementer" : "observer",
           effort: "LOW",
           risk: "read-only",
           acceptance: t.acceptance,
@@ -178,7 +177,8 @@ export class Maestro implements MissionRecords {
   }
   status() {
     const mission = this.get("mission"),
-      dag = this.get("dag");
+      dag = this.get("dag"),
+      held = waiting(this.db.records, this.name, dag as Graph);
     return {
       ...mission,
       state: mission.state,
@@ -188,9 +188,12 @@ export class Maestro implements MissionRecords {
       vacancy:
         this.db.records.get("operations/budgets/" + this.name + ".yaml")?.spec
           .vacancy ?? null,
+      ...(held.length ? { waiting: held } : {}),
     };
   }
-  pause() {
+  // Cancelling ends a running agent call, and its cost can stay unknown. An
+  // ordinary pause waits for it.
+  pause(cancelAgents = false) {
     check(this.get("mission").state === "RUNNING", "Mission is not running");
     enforce(this.db, "mission.pause", this.name, { mission: this.name });
     // Only the live executor of this mission can record the request.
@@ -203,17 +206,23 @@ export class Maestro implements MissionRecords {
       writer.owner === this.get("mission").session,
       "Another writer is active. If this mission is starting, retry the pause in a moment",
     );
-    atomic(this.flag, "pause");
-    return { status: "PAUSE_REQUESTED" };
+    atomic(this.flag, cancelAgents ? "cancel" : "pause");
+    return {
+      status: "PAUSE_REQUESTED",
+      ...(cancelAgents ? { agentCalls: "CANCELLING" } : {}),
+    };
   }
   private host(session: MissionSession): DispatchHost {
     const native = new NativeExecutor(session);
-    const agents = this.agents?.(session);
+    const agents = this.agents && new AgentExecutor(session, this.agents);
     return {
       slots: session.slots,
       record: (t) => session.task(t),
-      // Without an agent executor the native one refuses the handoff.
-      execute: (t) => (agents && isAgentTask(t) ? agents : native).execute(t),
+      execute: async (t) => {
+        if (!session.answered(t)) return;
+        // Without an agent the native executor refuses the handoff.
+        await (agents && isAgentTask(t) ? agents : native).execute(t);
+      },
       interrupted: () => session.admitted.pause.present(),
       checkpoint: (wave) => session.checkpoint("WAVE", [], wave),
       refusal: (t, active, barred) =>
@@ -234,7 +243,7 @@ export class Maestro implements MissionRecords {
     const lease = db.lease(randomUUID(), 30000, admission);
     try {
       const admitted = admit(
-        { db, records: this, lease, funds, pause, resume },
+        { db, records: this, lease, funds, pause, resume, agents: this.agents },
         onLease,
         controlReceipt,
       );
@@ -245,7 +254,11 @@ export class Maestro implements MissionRecords {
       }
       session.open();
       session.close(await dispatch(admitted.graph, this.host(session)));
-      return this.status();
+      const { refusals } = session;
+      return {
+        ...this.status(),
+        ...(refusals.length ? { refusals } : {}),
+      };
     } finally {
       db.release(lease);
     }

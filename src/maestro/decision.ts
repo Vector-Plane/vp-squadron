@@ -1,0 +1,238 @@
+import {
+  decisionPath,
+  openRun,
+  runPath,
+  subjectDigest,
+  type AgentSupport,
+  type Hold,
+  type Subject,
+} from "../domain/execution.js";
+import type { MissionJournal } from "../domain/journal.js";
+import type { Data, Entry } from "../domain/record.js";
+import { audit, enforce } from "../governance/index.js";
+import type { Graph } from "../graph/index.js";
+import { digest } from "../policies/files.js";
+
+type Records = ReadonlyMap<string, Entry>;
+
+// What one held task waits for. An empty list of answers means that something
+// else has to happen first, and `reason` says what.
+export interface Pending {
+  hold: Hold;
+  reason: string;
+  run: string | null;
+  subject: Subject;
+  answers: string[];
+}
+
+export function pending(
+  records: Records,
+  mission: string,
+  id: string,
+): Pending | null {
+  const get = (key: string) =>
+    records.get("missions/" + mission + "/" + key + ".yaml")?.spec;
+  const task = get("tasks/" + id);
+  const plan = get("mission");
+  const loop = get("loop");
+  if (!task?.hold || !plan || !loop) return null;
+  const spec = task.run ? records.get(runPath(task.run))?.spec : undefined;
+  const on = (
+    kind: Subject["kind"],
+    content: string,
+    answers: string[],
+    reason = String(task.reason),
+  ): Pending => ({
+    hold: task.hold,
+    reason,
+    run: task.run ?? null,
+    subject: {
+      ...{ kind, mission, task: id, attemptId: task.attemptId ?? null },
+      ...{ revision: plan.revision, fingerprint: plan.fingerprint },
+      ...{ lockDigest: String(get("locks")?.digest), content },
+    },
+    answers,
+  });
+  const hash = (value: unknown) => digest(JSON.stringify(value));
+  if (task.state === "READY") {
+    const { decide } = (get("dag") as Graph).tasks.find((t) => t.id === id)!;
+    const options = Object.keys(decide?.options ?? {});
+    return on("QUESTION", hash(decide ?? null), [...options, "reject"]);
+  }
+  // Refused before its reservation. A resume tries again by itself.
+  if (task.state === "ASSIGNED")
+    return on("RETRY", hash(task.reason), ["reject"]);
+  if (!spec) return on("RETRY", hash(null), [], "RUN_MISSING");
+  if (task.hold === "REVIEW") {
+    const again = task.attempt < Math.min(loop.maxAttempts, loop.costBudget);
+    const answers = ["accept", "reject", ...(again ? ["retry"] : [])];
+    return on("DIFF", spec.diffDigest ?? digest(""), answers);
+  }
+  const { run, status, reason, costBasis, costMicroUsd } = spec;
+  const content = hash([run, status, reason, costBasis, costMicroUsd]);
+  if (openRun(spec)) return on("RETRY", content, [], "SETTLE_COST_FIRST");
+  const again = task.attempt < Math.min(loop.maxAttempts, loop.costBudget);
+  return on("RETRY", content, [...(again ? ["retry"] : []), "reject"]);
+}
+
+// The recorded answer to exactly this subject. Silence is never an answer.
+export function answerTo(records: Records, waits: Pending) {
+  const subject = subjectDigest(waits.subject);
+  const record = records.get(decisionPath(subject));
+  const { spec } = record ?? {};
+  return record?.kind === "Operation" &&
+    spec?.subject === subject &&
+    spec.reviewer === "OPERATOR" &&
+    waits.answers.includes(spec.answer)
+    ? { subject, answer: String(spec.answer) }
+    : null;
+}
+
+export function waiting(records: Records, mission: string, graph: Graph) {
+  return graph.tasks.flatMap(({ id }) => {
+    const waits = pending(records, mission, id);
+    if (!waits) return [];
+    const { hold, reason, run, answers, subject } = waits;
+    return [
+      { task: id, hold, reason, run, answers, digest: subjectDigest(subject) },
+    ];
+  });
+}
+
+const blocked = (reason: string, details: Data = {}) => ({
+  version: 1,
+  status: "BLOCKED",
+  reason,
+  ...details,
+});
+
+// `run` is the record of the run whose diff was answered.
+function decisionRecord(
+  db: MissionJournal,
+  waits: Pending,
+  answer: string,
+  run: Data | undefined,
+) {
+  const subject = subjectDigest(waits.subject);
+  return db.change(
+    decisionPath(subject),
+    "Operation",
+    "decision-on-" + subject.slice(0, 16),
+    {
+      steps: ["Operator answer. It starts and applies nothing."],
+      status: "RECORDED",
+      ...waits.subject,
+      run: waits.run,
+      ...(waits.subject.kind === "DIFF"
+        ? {
+            diffDigest: run?.diffDigest ?? null,
+            changedPaths: run?.changedPaths ?? [],
+          }
+        : {}),
+      subject,
+      answer,
+      reviewer: "OPERATOR",
+      formalApproval: false,
+    },
+    "OPERATOR_DECISION_RECORDED",
+  );
+}
+
+// Records one answer for one exact subject. It starts nothing, applies nothing
+// and is not an independent approval.
+export function decideTask(
+  db: MissionJournal,
+  mission: string,
+  task: string,
+  options: { answer?: string; digest?: string; execute: boolean },
+  agents: AgentSupport,
+) {
+  const verdict = enforce(db, "mission.resume", mission, { mission, task });
+  const waits = pending(db.records, mission, task);
+  if (!waits) return blocked("NOT_AWAITING_DECISION");
+  const subject = subjectDigest(waits.subject);
+  const { kind, content } = waits.subject;
+  const spec = waits.run ? agents.book.find(waits.run) : undefined;
+  const dag = db.records.get("missions/" + mission + "/dag.yaml")!
+    .spec as Graph;
+  // An agent that changed nothing left no file to compare.
+  const stored =
+    kind === "DIFF" && spec?.diffDigest
+      ? agents.tasks.diff(waits.run!, content)
+      : null;
+  const view = {
+    ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
+    ...{ digest: subject, answers: waits.answers, run: waits.run },
+    question: dag.tasks.find((t) => t.id === task)?.decide ?? null,
+    ...(kind === "DIFF"
+      ? {
+          diffDigest: spec?.diffDigest ?? null,
+          diff: stored?.file ?? null,
+          // Names chosen by the agent. Treat them as untrusted data.
+          changedPaths: spec?.changedPaths ?? [],
+        }
+      : {}),
+    heldTasks: dag.tasks
+      .filter((t) => t.depends.includes(task))
+      .map((t) => t.id),
+    reviewer: "OPERATOR",
+    formalApproval: false,
+    applied: false,
+  };
+  const writer = db.writerStatus();
+  if (
+    db.records.get("missions/" + mission + "/mission.yaml")?.spec.state !==
+      "SUSPENDED" ||
+    (writer && writer.expires > Date.now())
+  )
+    return blocked("MISSION_RUNNING", view);
+  if (!options.execute) return { version: 1, status: "PREVIEW", ...view };
+  if (options.digest !== subject) return blocked("STALE_OR_WRONG_DIGEST", view);
+  if (!options.answer || !waits.answers.includes(options.answer))
+    return blocked("ANSWER_NOT_OFFERED", view);
+  const path = decisionPath(subject);
+  const prior = db.records.get(path)?.spec;
+  if (prior)
+    return prior.subject === subject && prior.answer === options.answer
+      ? { version: 1, status: "UNCHANGED", answer: prior.answer, ...view }
+      : blocked("ALREADY_DECIDED", { answer: prior.answer, ...view });
+  if (options.answer === "accept" && spec?.diffDigest && !stored)
+    return blocked("DIFF_UNAVAILABLE_OR_CHANGED", view);
+  db.commit([
+    audit(db, verdict),
+    decisionRecord(db, waits, options.answer, spec),
+  ]);
+  return {
+    version: 1,
+    status: "RECORDED",
+    answer: options.answer,
+    ...view,
+    // A change of the project before the resume makes the resume refuse.
+    next: "mission resume --mission " + mission + ", then apply the diff",
+  };
+}
+
+// Shortcut for a diff: names the run and its exact diff instead of the subject.
+export function reviewRun(
+  db: MissionJournal,
+  run: string,
+  options: { decision?: string; digest?: string; execute: boolean },
+  agents: AgentSupport,
+) {
+  const spec = agents.book.find(run);
+  if (!spec?.mission || !spec.task) return blocked("NOT_A_MISSION_RUN");
+  const waits = pending(db.records, spec.mission, spec.task);
+  if (waits?.run !== run || waits.subject.kind !== "DIFF")
+    return blocked("NOT_AWAITING_REVIEW");
+  if (options.execute && options.digest !== waits.subject.content)
+    return blocked("STALE_OR_WRONG_DIGEST", { run });
+  const { decision: answer, execute } = options;
+  const digest = subjectDigest(waits.subject);
+  return decideTask(
+    db,
+    spec.mission,
+    spec.task,
+    { answer, digest, execute },
+    agents,
+  );
+}

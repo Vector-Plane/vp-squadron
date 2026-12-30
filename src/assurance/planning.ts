@@ -1,3 +1,12 @@
+import { existsSync, readFileSync } from "node:fs";
+import {
+  agentMarginMs,
+  agentOptIn,
+  isAgentTask,
+  maxAgentWallMs,
+  type AgentTask,
+  type AgentTasks,
+} from "../domain/execution.js";
 import { entry, type Data } from "../domain/record.js";
 import {
   type Graph,
@@ -5,12 +14,119 @@ import {
   type Task,
   writesConflict,
 } from "../graph/index.js";
-import { check, digest } from "../policies/files.js";
+import { check, digest, safe } from "../policies/files.js";
 import { policy, decide } from "../governance/index.js";
 import type { ProjectView, ChangeBuilder } from "../domain/journal.js";
 import { route } from "../agents/index.js";
 import { inventory, skillPin } from "../skills/registry.js";
 import { pluginPin } from "../plugins/registry.js";
+
+const strings = (v: unknown): v is string[] =>
+  Array.isArray(v) &&
+  v.length > 0 &&
+  v.length <= 32 &&
+  v.every((x) => typeof x === "string" && x.length > 0) &&
+  new Set(v).size === v.length;
+const money = (v: unknown) =>
+  typeof v === "number" && v > 0 && v <= 1000 && Number.isFinite(v);
+
+// The record schema accepts any extra field of a task, so these are checked
+// here before a plan can depend on them.
+function malformed({ decide }: Task) {
+  if (decide === undefined) return null;
+  const text = (v: unknown, limit: number) =>
+    typeof v === "string" &&
+    v.trim().length > 0 &&
+    v.length <= limit &&
+    !/[\p{C}\u2028\u2029]/u.test(v);
+  const options = Object.entries(decide?.options ?? {});
+  return text(decide?.question, 280) &&
+    options.length >= 2 &&
+    options.length <= 4 &&
+    options.every(
+      ([key, label]) =>
+        /^[a-z][a-z0-9-]{0,31}$/.test(key) &&
+        !["accept", "reject", "retry"].includes(key) &&
+        text(label, 80),
+    )
+    ? null
+    : "INVALID_QUESTION";
+}
+function malformedAgent({ agent }: AgentTask) {
+  const { providers, prompt, paths, budgetUsd, totalUsd, wallMs } = agent;
+  return strings(providers) &&
+    strings(paths) &&
+    typeof prompt === "string" &&
+    money(budgetUsd) &&
+    (totalUsd === undefined || money(totalUsd)) &&
+    Number.isInteger(wallMs) &&
+    wallMs >= 1000 &&
+    wallMs <= maxAgentWallMs
+    ? null
+    : "INVALID_AGENT_TASK";
+}
+
+// What the operator reviewed for this task: its limits, its prompt and the
+// project opt-in. It belongs to the entry of the task, because an earlier build
+// recomputes the lock from a closed list of top fields.
+function pinned(root: string, t: Task) {
+  const bytes = (name: string) => {
+    try {
+      const file = safe(root, name);
+      return existsSync(file) ? digest(readFileSync(file)) : null;
+    } catch {
+      return null;
+    }
+  };
+  return digest(
+    JSON.stringify([
+      t.decide ?? null,
+      ...(isAgentTask(t)
+        ? [t.agent, bytes(String(t.agent.prompt)), bytes(agentOptIn)]
+        : []),
+    ]),
+  );
+}
+
+// An agent works on the committed revision, never on the unapplied result of
+// another agent.
+function buildsOnAgent(g: Graph, t: Task, seen = new Set<string>()): boolean {
+  return t.depends.some((id) => {
+    const before = g.tasks.find((x) => x.id === id);
+    if (!before || seen.has(id)) return false;
+    seen.add(id);
+    return isAgentTask(before) || buildsOnAgent(g, before, seen);
+  });
+}
+
+function agentBlockers(
+  g: Graph,
+  maxWallMs: number,
+  agents?: Pick<AgentTasks, "plan">,
+) {
+  const blockers: string[] = [];
+  if (g.budgetUsd !== undefined && !money(g.budgetUsd))
+    blockers.push("INVALID_MISSION_BUDGET");
+  for (const t of g.tasks) {
+    const add = (reason: string) => blockers.push(reason + " for " + t.id);
+    const question = malformed(t);
+    if (question) add(question);
+    if (!isAgentTask(t)) continue;
+    const invalid = malformedAgent(t);
+    if (invalid) {
+      add(invalid);
+      continue;
+    }
+    if (!agents) add("AGENT_TASKS_UNAVAILABLE");
+    if (buildsOnAgent(g, t)) add("AGENT_TASK_BUILDS_ON_AGENT_TASK");
+    if (t.agent.wallMs + agentMarginMs >= maxWallMs)
+      add("Minimum workload exceeds budget");
+    // A mission starts with the first provider. The others are alternatives.
+    for (const reason of agents?.plan(t, t.agent.providers[0]).blockers ?? [])
+      add(reason);
+  }
+  return blockers;
+}
 
 export function lock(db: ProjectView, g: Graph, name: string) {
   const ok = (a: string) =>
@@ -34,6 +150,7 @@ export function lock(db: ProjectView, g: Graph, name: string) {
       digest: x.digest,
       status: x.status,
       locks: x.locks ?? [],
+      ...(t.decide || isAgentTask(t) ? { pinned: pinned(db.root, t) } : {}),
     };
   });
   const plugins = ok("plugin.read")
@@ -61,7 +178,13 @@ export function lock(db: ProjectView, g: Graph, name: string) {
   };
 }
 
-export function simulate(db: ProjectView, g: Graph, loop: Data, name: string) {
+export function simulate(
+  db: ProjectView,
+  g: Graph,
+  loop: Data,
+  name: string,
+  agents?: Pick<AgentTasks, "plan">,
+) {
   entry("DAG", "candidate", g);
   entry("Loop", "bounds", loop);
   const p = policy(db),
@@ -105,8 +228,17 @@ export function simulate(db: ProjectView, g: Graph, loop: Data, name: string) {
   );
   const routing = route({ role: "discovery", effort: "LOW" });
   if (!routing.selected) blockers.push("No eligible inventory executor");
-  if (decisions.some((d) => d.decision !== "ALLOW"))
+  // A handoff is manual by default. An agent task has its own authorization,
+  // which its blockers state. An explicit denial still applies to it.
+  if (
+    decisions.some(
+      ({ decision }, i) =>
+        decision !== "ALLOW" &&
+        !(decision === "BLOCKED" && isAgentTask(g.tasks[i])),
+    )
+  )
     blockers.push("Missing capability or denied task");
+  blockers.push(...agentBlockers(g, p.maxWallMs - p.reserveMs, agents));
   const contention: string[][] = [];
   for (const [i, t] of g.tasks.entries())
     for (const other of g.tasks.slice(i + 1)) {

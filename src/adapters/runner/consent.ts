@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { Ajv } from "ajv";
 import { privateDirectory } from "../../config/local.js";
+import { leakedLogin } from "../../domain/execution.js";
 import { atomic, check, digest } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import {
@@ -112,7 +113,8 @@ interface Held {
   version: 2;
   root: string;
   journal: string;
-  // null: only spending is known here. The operator gave no consent.
+  // null: only spending is known here. The operator gave no consent, or a run
+  // exposed the login and ended it.
   optInDigest: string | null;
   // The journal must still contain this event.
   point: { sequence: number; digest: string };
@@ -133,6 +135,8 @@ export interface Movement {
   key: string;
   mark: string;
   entry: Entry;
+  // The run exposed the login, so the operator has to consent again.
+  revoke: boolean;
 }
 export const genesis = (db: Journal): string => db.events[0].spec.digest;
 // Runs of the very first builds have no key of their own.
@@ -273,6 +277,11 @@ export class Consent {
   }
   problem(db: Journal, optInDigest: string) {
     const held = this.#read(this.#file);
+    if (
+      held?.optInDigest === null &&
+      [...db.records.values()].some(({ spec }) => leakedLogin(spec))
+    )
+      return "LOGIN_LEAKED";
     if (!held || held.optInDigest !== optInDigest || held.root !== this.root)
       return "OPERATOR_CONSENT_MISSING";
     return this.#contained(db, held) ? null : "JOURNAL_HISTORY_CHANGED";
@@ -334,6 +343,7 @@ export class Consent {
   around(db: Journal, entries: Entries, move: Movement, commit: () => void) {
     const held = this.#read(this.#file) ?? this.#fresh(db, entries);
     const kept = this.#contained(db, held);
+    if (move.revoke) held.optInDigest = null;
     const save = (entry: Entry, next: string | null) => {
       const { point } = this.#fresh(db, entries);
       this.#write({

@@ -1,5 +1,7 @@
 import type { Task } from "../graph/index.js";
-import type { Data } from "./record.js";
+import { digest } from "../policies/files.js";
+import type { Change, Lease, ProjectView } from "./journal.js";
+import type { Data, Entry } from "./record.js";
 
 // Runs one task from its recorded state. The task record is the only result, so
 // a crash and a normal return are read in the same way.
@@ -27,13 +29,22 @@ export interface AgentSpec {
   providers: string[];
   prompt: string;
   paths: string[];
+  // The most that one call may cost.
   budgetUsd: number;
+  // The most that every attempt of this task may cost together.
+  totalUsd?: number;
   wallMs: number;
 }
 export type AgentTask = Task & { action: "handoff"; agent: AgentSpec };
 // A handoff without an agent stays manual.
 export const isAgentTask = (task: Task): task is AgentTask =>
   task.action === "handoff" && !!(task as Partial<AgentTask>).agent;
+// The operator's own limits for this project, read by the plan and the runner.
+export const agentOptIn = ".squadron/policies/agent-runner.yaml";
+// A pause waits for a running call, so this also bounds that wait.
+export const maxAgentWallMs = 120000;
+// Creating the checkout and reviewing it take time outside the call itself.
+export const agentMarginMs = 30000;
 
 // Why a task that is ready cannot use a free slot.
 export type SlotReason =
@@ -60,3 +71,145 @@ export interface AgentLimits {
     task: AgentTask,
   ): "COST_CEILING" | "UNRESOLVED_COST" | "LOW_DISK" | null;
 }
+
+// One leg of one attempt. The run ID derives from the attempt and the leg, so
+// the same leg cannot produce two runs.
+export interface RunRequest {
+  run: string;
+  mission: string;
+  task: AgentTask;
+  attemptId: string;
+  leg: number;
+  provider: string;
+  baseRevision: string;
+  // The run or decision subject that led to this one.
+  causedBy: string | null;
+  // Every earlier attempt and leg counts. null: the plan states no such limit.
+  ceilings: { taskMicroUsd: number | null; missionMicroUsd: number | null };
+}
+// What the reservation records. Never the prompt or the login.
+export interface RunIntent {
+  request: RunRequest;
+  ceilingMicroUsd: number;
+  pins: Data;
+}
+// The adapter may keep the login and other private material in its own subtype.
+export interface PreparedRun {
+  refusal: null;
+  intent: RunIntent;
+}
+// Refused before any reservation, so it has no cost.
+export interface RunRefusal {
+  refusal: string;
+}
+
+export type CostBasis = "MEASURED" | "DECLARED" | "NOT_STARTED" | "UNKNOWN";
+export interface RunResult {
+  status: "REVIEW_REQUIRED" | "REJECTED" | "FAILED" | "INCONCLUSIVE";
+  reason: string;
+  costBasis: CostBasis;
+  costMicroUsd: number | null;
+  diffDigest: string | null;
+  // Other observations of the adapter, recorded with the run.
+  observed: Data;
+}
+
+export interface AgentTasks {
+  plan(
+    task: AgentTask,
+    provider: string,
+  ): { blockers: string[]; ceilingMicroUsd: number };
+  prepare(
+    run: RunRequest,
+    signal: AbortSignal,
+  ): Promise<PreparedRun | RunRefusal>;
+  // Providers of the opt-in, while the operator consent is current.
+  consented(): string[];
+  // Does not touch the journal.
+  execute(run: PreparedRun, signal: AbortSignal): Promise<RunResult>;
+  // The exact reviewed bytes, or null when they are missing or different.
+  diff(run: string, diffDigest: string): { file: string; bytes: Buffer } | null;
+}
+
+// Every call is one commit under the lease of the caller, and the private
+// operator record follows it. That record has its own lock, so a call waits and
+// `others` is built only when nothing can change before the commit.
+export interface RunBook {
+  find(run: string): Data | undefined;
+  // Open runs of the mission whose process still lives outside this one.
+  active(mission: string): string[];
+  reserve(run: RunIntent, others: () => Change[], lease: Lease): Promise<void>;
+  // Committed immediately before the process is created. Without it, a run whose
+  // owner died is proven not started.
+  dispatched(run: string, lease: Lease): Promise<void>;
+  settle(
+    run: string,
+    result: RunResult,
+    others: () => Change[],
+    lease: Lease,
+  ): Promise<void>;
+}
+
+// Everything Maestro needs to run agent tasks. Without it a plan refuses them.
+export interface AgentSupport {
+  tasks: AgentTasks;
+  book: RunBook;
+  // Absent: one call at a time. The ledger refuses a second call anyway while
+  // the cost of the first is open.
+  limits?: AgentLimits;
+  // Asked before every reservation. Absent: no such condition in this build.
+  readiness?(
+    db: ProjectView & { readonly events: readonly Entry[] },
+    mission: string,
+  ): { status: "APPROVED" | "BLOCKED"; reason: string | null };
+}
+
+export const runPath = (run: string) =>
+  "operations/agent-runs/" + run + ".yaml";
+// An unknown status or cost counts as open.
+export const openRun = ({ status, costBasis }: Data) =>
+  !["REVIEW_REQUIRED", "REJECTED", "FAILED", "INCONCLUSIVE"].includes(status) ||
+  !["MEASURED", "DECLARED", "NOT_STARTED"].includes(costBasis);
+
+// Everything an answer applies to. A different revision, plan, attempt or
+// content is a different subject and refuses an earlier answer.
+export interface Subject {
+  kind: "DIFF" | "QUESTION" | "RETRY";
+  mission: string;
+  task: string;
+  attemptId: string | null;
+  revision: string;
+  fingerprint: string;
+  lockDigest: string;
+  // Digest of the diff, of the question with its options or of the run result.
+  content: string;
+}
+// The only record of an operator answer. Runs and tasks refer to it by subject.
+export interface Decision {
+  subject: string;
+  // accept, reject, retry or the key of one option. Never free text.
+  answer: string;
+  reviewer: "OPERATOR";
+  formalApproval: false;
+}
+// The field order is fixed here, not by the caller.
+export const subjectDigest = (s: Subject) =>
+  digest(
+    JSON.stringify([
+      s.kind,
+      s.mission,
+      s.task,
+      s.attemptId,
+      s.revision,
+      s.fingerprint,
+      s.lockDigest,
+      s.content,
+    ]),
+  );
+export const decisionPath = (subject: string) =>
+  "operations/decisions/" + subject.slice(0, 16) + ".yaml";
+
+// The program wrote the login it was given into its output or its files.
+export const leakedLogin = ({ reason, violations }: Data) =>
+  /^CREDENTIAL_IN_/.test(String(reason)) ||
+  (Array.isArray(violations) && violations.includes("CREDENTIAL_IN_FILES"));

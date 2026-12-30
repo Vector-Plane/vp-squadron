@@ -17,7 +17,8 @@ import {
   type Entry,
 } from "./usage.js";
 
-const nextStep: Record<string, string> = {
+export const nextStep: Record<string, string> = {
+  LOGIN_LEAKED: "Replace the login at its provider. Then agents allow",
   UNRESOLVED_COST: "Review agents usage, then agents settle",
   UNCAPPED_RUN_OPEN:
     "A run without a cost ceiling is open in this or another project. Wait for it or settle it",

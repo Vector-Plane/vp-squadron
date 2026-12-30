@@ -24,6 +24,7 @@ import * as fs from "node:fs";
 import { dirname, basename } from "node:path";
 import { check, id, pkg, safe, target } from "../policies/files.js";
 import { load, loadBundle, valid } from "../domain/record.js";
+import { agentSupport } from "../adapters/runner/mission.js";
 import { agents } from "../agents/index.js";
 import { init, reconcile } from "../runbook/index.js";
 import { importCustody, refusal } from "../storage/quarantine.js";
@@ -187,6 +188,7 @@ export async function main() {
       String(v.mission ?? ""),
       String(v["due-at"] ?? ""),
       String(v["latest-start"] ?? ""),
+      (db) => agentSupport(db, homes()),
     );
   }
   if (command === "recovery release")

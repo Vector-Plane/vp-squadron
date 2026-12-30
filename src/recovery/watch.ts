@@ -683,7 +683,7 @@ function missionsOf(journal: Journal) {
 }
 
 // The same limits as activeUntil in control-api/state, without its wait timer.
-// Recorded pauses extend both the task deadline and the mission budget.
+// An agent task states its own limit. Recorded pauses extend both the task deadline and the mission budget.
 function deadlineOf(journal: Journal, name: string, session: string) {
   const base = "missions/" + name + "/";
   const budget = journal.records.get(
@@ -708,13 +708,14 @@ function deadlineOf(journal: Journal, name: string, session: string) {
   for (const [path, { spec }] of journal.records) {
     if (
       !path.startsWith(base + "tasks/") ||
-      spec.state !== "IN_PROGRESS" ||
+      !["IN_PROGRESS", "REMEDIATING"].includes(spec.state) ||
       spec.session !== session
     )
       continue;
     const before = spec.pausedBeforeMs ?? 0;
-    if (!whole(spec.started) || !whole(before)) return null;
-    until = Math.min(until, spec.started + loop.deadlineMs + paused - before);
+    const limit = spec.deadlineMs ?? loop.deadlineMs;
+    if (![spec.started, before, limit].every(whole)) return null;
+    until = Math.min(until, spec.started + limit + paused - before);
   }
   return instant(until) ? until : null;
 }

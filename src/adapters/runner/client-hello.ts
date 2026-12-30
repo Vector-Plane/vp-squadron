@@ -8,6 +8,8 @@ export type HelloRefusal =
   | "TLS_NAME"
   | "TLS_HIDDEN_NAME";
 export const maxHelloBytes = 16384;
+// Each new piece is read from the start again, so tiny records cost time.
+const maxHelloRecords = 32;
 
 const handshake = 22;
 const clientHello = 1;
@@ -77,7 +79,8 @@ export function checkHello(
       return at ? "TLS_MALFORMED" : "NOT_TLS";
     if (data.length < at + 5) return at + 5;
     const length = data.readUInt16BE(at + 3);
-    if (data[at + 1] !== 3 || !length) return "TLS_MALFORMED";
+    if (data[at + 1] !== 3 || !length || parts.length === maxHelloRecords)
+      return "TLS_MALFORMED";
     const end = at + 5 + length;
     if (data.length < end) return end;
     parts.push(data.subarray(at + 5, end));

@@ -2,11 +2,11 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { Ajv } from "ajv";
+import { agentOptIn as optInFile } from "../../domain/execution.js";
 import { load, type Data } from "../../domain/record.js";
 import { digest, safe } from "../../policies/files.js";
 import { boundaries, type AgentProgram } from "./programs.js";
 
-const optInFile = ".squadron/policies/agent-runner.yaml";
 const scopePath = "^[A-Za-z0-9_][\\w.-]*(?:/[A-Za-z0-9_][\\w.-]*)*$";
 const model = {
   type: "object",

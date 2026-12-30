@@ -21,6 +21,9 @@ import { lessonCommand } from "../knowledge/lessons.js";
 import { recognize, recall, find } from "../knowledge/index.js";
 import { acknowledgeCommand } from "../maestro/acknowledge.js";
 import { Maestro } from "../maestro/index.js";
+import { decideTask, reviewRun } from "../maestro/decision.js";
+import { agentSupport } from "../adapters/runner/mission.js";
+import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
@@ -84,6 +87,8 @@ const diagnostics = new Set([
   "host list",
 ]);
 
+type DecisionOptions = Parameters<typeof decideTask>[3];
+type ReviewOptions = Parameters<typeof reviewRun>[2];
 interface ProjectCommand {
   root: string;
   mission: string;
@@ -121,8 +126,11 @@ export async function projectCommand({
     v.text !== undefined ||
     (command.startsWith("lesson ") && !execute) ||
     (command === "mission plan" && args.dry) ||
-    (command === "mission acknowledge" && !execute) ||
     (/^intent (approve|reject)$/.test(command) && !execute) ||
+    (["mission acknowledge", "mission decide", "agents review"].includes(
+      command,
+    ) &&
+      !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && importCustody(root) !== null);
   const db = new Journal(root, false, readOnly);
@@ -150,7 +158,8 @@ export async function projectCommand({
       db.project(true);
       return db.index();
     }
-    if (command === "mission pause") return new Maestro(db, mission).pause();
+    if (command === "mission pause")
+      return new Maestro(db, mission).pause(!!v["cancel-agents"]);
     if (!["mission run", "mission resume"].includes(command)) db.project();
     // Before the reference check, so a missing link shows as a gap.
     if (command === "intent history") {
@@ -160,6 +169,7 @@ export async function projectCommand({
       if (view.status !== "OBSERVED") process.exitCode = 2;
       return;
     }
+    const agents = agentSupport(db, homes());
     const summary = trace(records);
     const by = (kind: string) => records.filter((r) => r.kind === kind);
     if (assuranceRoute || (command === "mission plan" && args.dry))
@@ -168,6 +178,7 @@ export async function projectCommand({
         command === "mission plan" ? "mission simulate" : command,
         args,
         input,
+        agents.tasks,
       );
     if (command.startsWith("lesson "))
       return lessonCommand(db, command, args, input);
@@ -268,8 +279,23 @@ export async function projectCommand({
         const graph = v.file
           ? input()
           : load(safe(pkg, "config/squadron.defaults.yaml"));
-        return new Maestro(db, mission).plan(graph, graph?.loop);
+        return new Maestro(db, mission, agents).plan(graph, graph?.loop);
       }
+      case "mission decide":
+        return decideTask(
+          db,
+          mission,
+          id(opt("task")),
+          { answer: v.answer, digest: v.digest, execute } as DecisionOptions,
+          agents,
+        );
+      case "agents review":
+        return reviewRun(
+          db,
+          id(opt("id")),
+          { decision: v.decision, digest: v.digest, execute } as ReviewOptions,
+          agents,
+        );
       case "mission run":
       case "mission resume": {
         const resume = command === "mission resume";
@@ -279,7 +305,7 @@ export async function projectCommand({
         // An explicit resume takes over an execution that ended without a
         // result. Nothing settles while a writer lease is live.
         settleCommands(db, { mission, takeover: () => resume });
-        return await new Maestro(db, mission).run(resume);
+        return await new Maestro(db, mission, agents).run(resume);
       }
       case "mission acknowledge":
         return acknowledgeCommand(db, mission, {
