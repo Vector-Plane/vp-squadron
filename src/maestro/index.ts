@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { budget, simulate } from "../assurance/planning.js";
-import { isAgentTask, type TaskExecutor } from "../domain/execution.js";
+import {
+  isAgentTask,
+  type AgentLimits,
+  type TaskExecutor,
+} from "../domain/execution.js";
 import type {
   Change,
   Lease,
@@ -13,10 +17,12 @@ import { schedule, type Graph, type Task } from "../graph/index.js";
 import { collect, commit, projections } from "../intelligence/registry.js";
 import { atomic, check, id, safe } from "../policies/files.js";
 import { admit, type MissionRecords } from "./admission.js";
-import { dispatch } from "./dispatch.js";
+import { agentRefusal } from "./capacity.js";
+import { dispatch, type DispatchHost } from "./dispatch.js";
 import { NativeExecutor } from "./native.js";
 import { PauseSignal } from "./pause.js";
-import { MissionSession } from "./session.js";
+import { summarize, type Wait } from "./refill.js";
+import { MissionSession, starts } from "./session.js";
 
 export const demo: Graph = {
   parallel: 3,
@@ -57,7 +63,9 @@ export const limits = {
 export type Loop = typeof limits;
 // Binds the executor of agent tasks to one session. Its author gives it the
 // AgentTasks and the RunBook.
-export type AgentExecution = (session: MissionSession) => TaskExecutor;
+export type AgentExecution = (
+  session: MissionSession,
+) => TaskExecutor & { readonly limits?: AgentLimits };
 
 export class Maestro implements MissionRecords {
   readonly base: string;
@@ -154,6 +162,20 @@ export class Maestro implements MissionRecords {
     ]);
     return partition;
   }
+  // A retry copies the wait of its task, so count one start per session.
+  private waits() {
+    const found = new Map<string, Wait>();
+    for (const { spec } of this.db.events) {
+      const { wait, task } = spec.record.spec;
+      if (
+        wait &&
+        starts.has(spec.record.spec.state) &&
+        spec.path.startsWith(this.base + "tasks/")
+      )
+        found.set(task + "/" + wait.session, wait);
+    }
+    return [...found.values()];
+  }
   status() {
     const mission = this.get("mission"),
       dag = this.get("dag");
@@ -162,6 +184,10 @@ export class Maestro implements MissionRecords {
       state: mission.state,
       mission: this.name,
       tasks: (dag.tasks as Task[]).map((t) => this.get("tasks/" + t.id)),
+      refill: summarize(this.waits()),
+      vacancy:
+        this.db.records.get("operations/budgets/" + this.name + ".yaml")?.spec
+          .vacancy ?? null,
     };
   }
   pause() {
@@ -180,11 +206,20 @@ export class Maestro implements MissionRecords {
     atomic(this.flag, "pause");
     return { status: "PAUSE_REQUESTED" };
   }
-  private executors(session: MissionSession) {
+  private host(session: MissionSession): DispatchHost {
     const native = new NativeExecutor(session);
     const agents = this.agents?.(session);
-    // Without an agent executor the native one refuses the handoff.
-    return (t: Task) => (agents && isAgentTask(t) ? agents : native).execute(t);
+    return {
+      slots: session.slots,
+      record: (t) => session.task(t),
+      // Without an agent executor the native one refuses the handoff.
+      execute: (t) => (agents && isAgentTask(t) ? agents : native).execute(t),
+      interrupted: () => session.admitted.pause.present(),
+      checkpoint: (wave) => session.checkpoint("WAVE", [], wave),
+      refusal: (t, active) =>
+        agents ? agentRefusal(t, active, agents.limits) : null,
+      explain: (vacancy) => session.explain(vacancy),
+    };
   }
   async run(
     resume = false,
@@ -209,14 +244,7 @@ export class Maestro implements MissionRecords {
         return this.status();
       }
       session.open();
-      const complete = await dispatch(
-        admitted.graph,
-        (t) => session.task(t).state,
-        this.executors(session),
-        () => pause.present(),
-        (wave) => session.checkpoint("WAVE", [], wave),
-      );
-      session.close(complete);
+      session.close(await dispatch(admitted.graph, this.host(session)));
       return this.status();
     } finally {
       db.release(lease);

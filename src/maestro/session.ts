@@ -4,15 +4,25 @@ import type { Data } from "../domain/record.js";
 import { transition, type Task } from "../graph/index.js";
 import { check } from "../policies/files.js";
 import type { Admitted } from "./admission.js";
-import { missingWaveCheckpoints } from "./dispatch.js";
+import { missingWaveCheckpoints, type Outcome } from "./dispatch.js";
+import { SlotClock, type Vacancy } from "./refill.js";
+
+// The states that begin work on a task. The second one repeats a reviewed run.
+export const starts = new Set(["IN_PROGRESS", "REMEDIATING"]);
 
 // Records what one admitted execution does to its mission, session and tasks.
 export class MissionSession {
   private id: string;
   private readonly db: MissionJournal;
+  readonly slots: SlotClock;
   constructor(readonly admitted: Admitted) {
     this.db = admitted.db;
     this.id = admitted.lease.owner;
+    this.slots = new SlotClock(
+      this.id,
+      admitted.mission.state === "RUNNING",
+      admitted.funds.current().vacancy ?? null,
+    );
   }
   get owner() {
     return this.id;
@@ -24,6 +34,8 @@ export class MissionSession {
     this.db.commit(changes, this.admitted.lease);
   }
   step(t: Task, state: string, extra: Data = {}) {
+    // The first start in this execution records how long its slot waited.
+    const wait = starts.has(state) ? this.slots.take(t.id) : undefined;
     return this.admitted.records.change(
       "tasks/" + t.id,
       "Task",
@@ -31,9 +43,27 @@ export class MissionSession {
         ...this.task(t),
         state: transition(this.task(t).state, state, "task"),
         session: this.id,
+        ...(wait && { wait }),
         ...extra,
       },
       "TASK_" + state,
+    );
+  }
+  // A task cannot repeat its state, so the budget record carries the reason of
+  // an empty slot. Readers of earlier builds ignore the field.
+  explain(vacancy: Vacancy | null) {
+    const { records, funds } = this.admitted;
+    const usage = { ...funds.current() };
+    if (vacancy) usage.vacancy = vacancy;
+    else delete usage.vacancy;
+    this.write(
+      this.db.change(
+        "operations/budgets/" + records.name + ".yaml",
+        "Budget",
+        "budget-" + records.name,
+        usage,
+        "BUDGET_VACANCY",
+      ),
     );
   }
   heartbeat() {
@@ -192,17 +222,22 @@ export class MissionSession {
       this.conclude(this.id, "COMPLETED"),
     ]);
   }
-  close(complete: boolean) {
+  private suspend() {
+    this.checkpoint("PAUSED", [
+      this.move("SUSPENDED"),
+      this.track("PAUSED"),
+      this.admitted.funds.update("SUSPENDED"),
+    ]);
+  }
+  close(outcome: Outcome) {
     const { mission, funds, pause, recheck } = this.admitted;
     if (pause.present()) {
-      this.checkpoint("PAUSED", [
-        this.move("SUSPENDED"),
-        this.track("PAUSED"),
-        funds.update("SUSPENDED"),
-      ]);
+      this.suspend();
       return pause.clear();
     }
-    if (!complete) return this.fail("ESCALATED");
+    // Suspended, because only that state stops the clock of the mission budget.
+    if (outcome === "WAITING") return this.suspend();
+    if (outcome === "STOPPED") return this.fail("ESCALATED");
     recheck();
     this.write(this.move("VERIFYING"));
     const final = discover(this.db.root);

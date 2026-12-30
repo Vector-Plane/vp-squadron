@@ -1,4 +1,6 @@
 import { setImmediate as yieldToHost } from "node:timers/promises";
+import { taskEnd, type SlotReason } from "../domain/execution.js";
+import type { Data } from "../domain/record.js";
 import {
   type Graph,
   type Task,
@@ -6,71 +8,165 @@ import {
   schedule,
 } from "../graph/index.js";
 import { check } from "../policies/files.js";
+import {
+  instant,
+  type Instant,
+  type SlotClock,
+  type Vacancy,
+} from "./refill.js";
+
+// What dispatch needs from the execution it serves.
+export interface DispatchHost {
+  record(task: Task): Data;
+  execute(task: Task): Promise<void>;
+  interrupted(): boolean;
+  checkpoint(waveIndex: number): void;
+  // Why a task may not use a free slot now. Conflicts are handled here.
+  refusal(task: Task, active: readonly Task[]): SlotReason | null;
+  explain(vacancy: Vacancy | null): void;
+  readonly slots: SlotClock;
+}
+// WAITING: everything that could run did. The rest needs the operator or a limit
+// to change.
+export type Outcome = "COMPLETE" | "WAITING" | "STOPPED";
 
 // Planned waves determine checkpoint membership and writer precedence.
-// A free slot can pull eligible work from any wave in that order.
+// A free slot can pull eligible work from any wave in that order. No task
+// arrives later, so the first one in the order is always the oldest.
 export async function dispatch(
   graph: Graph,
-  state: (task: Task) => string,
-  execute: (task: Task) => Promise<void>,
-  interrupted: () => boolean,
-  checkpoint: (waveIndex: number) => void,
-) {
+  host: DispatchHost,
+): Promise<Outcome> {
   const { waves, order } = dispatchPlan(graph);
+  const { slots } = host;
   const completed = new Set(
-    graph.tasks.filter((t) => state(t) === "COMPLETED").map((t) => t.id),
+    graph.tasks
+      .filter((t) => host.record(t).state === "COMPLETED")
+      .map((t) => t.id),
   );
-  const active = new Map<string, Promise<void>>();
+  // A held task leaves its slot. It is not completed, so its dependents and
+  // later writers of the same resources keep waiting for it.
+  const held = new Set<string>();
+  const active = new Map<string, { task: Task; done: Promise<void> }>();
   const errors: unknown[] = [];
-  let blocked = false;
+  let failed = false;
+
+  const running = () => [...active.values()].map(({ task }) => task);
+  const ready = () =>
+    order.filter(
+      ({ task }) =>
+        !completed.has(task.id) &&
+        !active.has(task.id) &&
+        !held.has(task.id) &&
+        task.depends.every((id) => completed.has(id)),
+    );
+  const barrier = ({ task, after }: (typeof order)[number]) =>
+    after.every((id) => completed.has(id))
+      ? host.refusal(task, running())
+      : "WRITE_CONFLICT";
+
+  function survey(at = instant()) {
+    const stopped = failed || errors.length > 0;
+    const pausing = host.interrupted();
+    slots.observe(
+      stopped && !pausing
+        ? []
+        : ready().map((item) => ({
+            id: item.task.id,
+            reason: pausing ? "PAUSING" : barrier(item),
+          })),
+      graph.parallel - active.size,
+      at,
+    );
+  }
+  function explain(final = false) {
+    const vacancy = slots.explanation(instant(), final);
+    if (vacancy === undefined) return;
+    host.explain(vacancy);
+    slots.explained(vacancy);
+  }
 
   async function run(t: Task, wave: number) {
+    let ended: Instant | undefined;
     try {
-      await execute(t);
-      if (state(t) !== "COMPLETED") {
-        blocked = true;
-        return;
+      await host.execute(t);
+      ended = instant();
+      const { end } = taskEnd(host.record(t));
+      if (end === "HELD") held.add(t.id);
+      else if (end === "FAILED") {
+        // A pause leaves its task IN_PROGRESS, which is not a failure.
+        if (!host.interrupted()) failed = true;
+      } else {
+        completed.add(t.id);
+        if (waves[wave].every((id) => completed.has(id))) host.checkpoint(wave);
       }
-      completed.add(t.id);
-      if (waves[wave].every((id) => completed.has(id))) checkpoint(wave);
     } catch (error) {
       errors.push(error);
     } finally {
       active.delete(t.id);
+      survey(ended);
+    }
+  }
+
+  function fill() {
+    for (const item of ready()) {
+      if (active.size >= graph.parallel || host.interrupted()) break;
+      if (barrier(item)) continue;
+      const { task, wave } = item;
+      slots.starting(task.id);
+      active.set(task.id, { task, done: run(task, wave) });
+      // Synchronous observers can hit a hard gate before their promise settles.
+      if (host.record(task).state === "BLOCKED") break;
+    }
+  }
+
+  // A limit can change without any task ending, so look again while a slot is
+  // empty. The timer exists only beside active work and never outlives it.
+  async function next() {
+    let timer: NodeJS.Timeout | undefined;
+    const waits = [...active.values()].map(({ done }) => done);
+    if (slots.vacant)
+      waits.push(
+        new Promise((wake) => {
+          timer = setTimeout(wake, 1000).unref();
+        }),
+      );
+    try {
+      await Promise.race(waits);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
   try {
-    while (
-      completed.size < order.length &&
-      !errors.length &&
-      !blocked &&
-      !interrupted()
-    ) {
-      for (const { task, wave, after } of order) {
-        if (active.size >= graph.parallel || interrupted()) break;
-        if (
-          completed.has(task.id) ||
-          active.has(task.id) ||
-          !after.every((id) => completed.has(id))
-        )
-          continue;
-        active.set(task.id, run(task, wave));
-        // Synchronous observers can hit a hard gate before their promise settles.
-        if (state(task) === "BLOCKED") break;
-      }
-      if (interrupted()) break;
-      check(active.size, "No eligible task in validated plan");
-      await Promise.race(active.values());
+    survey();
+    for (;;) {
+      if (!failed && !errors.length && !host.interrupted()) fill();
+      survey();
+      if (!errors.length && active.size) explain();
+      if (!active.size) break;
+      await next();
       // Give timers and pause requests a turn between synchronous observers.
       if (completed.size < order.length) await yieldToHost();
     }
   } finally {
     // Keep the lease through all outstanding work, even on checkpoint failure.
-    await Promise.allSettled(active.values());
+    await Promise.allSettled([...active.values()].map(({ done }) => done));
   }
   if (errors.length) throw errors[0];
-  return completed.size === order.length;
+  const stopped = failed || host.interrupted();
+  const waiting = !stopped && completed.size < order.length;
+  check(
+    !waiting || held.size || slots.vacant,
+    "No eligible task in validated plan",
+  );
+  // The mission stops here, so its reason cannot wait to be old enough.
+  explain(waiting);
+  return completed.size === order.length
+    ? "COMPLETE"
+    : waiting
+      ? "WAITING"
+      : "STOPPED";
 }
 
 // A crash can fall between the last task commit and its wave checkpoint.
