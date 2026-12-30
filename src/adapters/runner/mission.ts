@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readiness, requestPath } from "../../assurance/history.js";
 import type { homes } from "../../config/local.js";
 import {
   reachOf,
@@ -361,10 +362,20 @@ class JournalBook implements RunBook {
   }
 }
 
-// Joins agent runs to missions. Two lines wait for other parts of the product:
-// a per-provider capacity belongs to dispatch, and `readiness` of the request
-// history can be returned here as a third field.
+// A mission without a request keeps running as before. Once a request exists,
+// its agent tasks wait for the decision of the operator.
+const approval: NonNullable<AgentSupport["readiness"]> = (db, mission) =>
+  db.records.has(requestPath(mission))
+    ? readiness(db, mission)
+    : { status: "APPROVED", reason: null };
+
+// Joins agent runs to missions. One line waits for another part of the product:
+// a per-provider capacity belongs to dispatch.
 export function agentSupport(db: Journal, home: Homes): AgentSupport {
   const runs = new ProjectRuns(db, home);
-  return { tasks: new RunnerTasks(runs), book: new JournalBook(runs) };
+  return {
+    tasks: new RunnerTasks(runs),
+    book: new JournalBook(runs),
+    readiness: approval,
+  };
 }

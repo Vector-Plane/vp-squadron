@@ -304,7 +304,7 @@ function agentAlerts({ agents, refusals }: Observed): Alert[] {
         (changed.length
           ? "A prompt, agent setting or the agent opt-in changed after the plan. Restore it, or plan a new mission ID"
           : held
-            ? "These tasks would wait while the others go on. Settle an open cost with agents settle, replace an exposed login, and review agents allow and agents usage"
+            ? "These tasks would wait while the others go on. Decide the request shown by intent history, settle an open cost with agents settle, replace an exposed login, and review agents allow and agents usage"
             : "The conditions of the agent tasks could not be read. Review agents usage, then check again"),
     },
   ];

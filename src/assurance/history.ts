@@ -1,4 +1,10 @@
 import { importedThrough } from "../domain/continuity.js";
+import {
+  deliveryAt,
+  grantPath,
+  revertsOf,
+  type DeliveryStatus,
+} from "../domain/delivery.js";
 import type { ProjectView } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 import { enforce } from "../governance/index.js";
@@ -243,6 +249,19 @@ function requestGaps(db: Ledger, mission: string) {
 function linkGaps(records: Records, { path, record }: Data) {
   const { kind, metadata, spec } = record as Entry;
   const gaps: string[] = [];
+  const made = deliveryAt(path, record as Entry);
+  if (made) {
+    const { id, delivery: d } = made;
+    if (requestOf(records, d.mission)?.fingerprint !== d.intent)
+      gaps.push("DELIVERY_NOT_BOUND");
+    const grant = records.get(grantPath(id))?.spec;
+    if (
+      d.status === "COMMITTED" &&
+      (grant?.status !== "OBSERVED" || grant.commit !== d.commit)
+    )
+      gaps.push("AUTHORIZATION_MISSING");
+    return gaps;
+  }
   if (kind !== "Change") return gaps;
   if (metadata.version > 1) gaps.push("RECORD_REWRITTEN");
   if (path.startsWith("requirements/changes/")) {
@@ -266,9 +285,45 @@ function linkGaps(records: Records, { path, record }: Data) {
   return gaps;
 }
 
+// The states an operator reads. A check that started says nothing yet, and any
+// other value is untrusted text.
+const told: Partial<Record<DeliveryStatus, string>> = {
+  PREPARED: "DELIVERY_PREPARED",
+  CHECKS_FAILED: "DELIVERY_CHECKS_FAILED",
+  READY: "DELIVERY_READY",
+  COMMITTING: "COMMIT_AUTHORIZED",
+  COMMITTED: "COMMITTED",
+  NEEDS_DECISION: "DELIVERY_NEEDS_DECISION",
+  STALE: "DELIVERY_STALE",
+  DISCARDED: "DELIVERY_DISCARDED",
+};
+function deliveryStep(
+  records: Records,
+  { id, delivery: d }: NonNullable<ReturnType<typeof deliveryAt>>,
+) {
+  if (d.status === "CHECKING") return false;
+  return {
+    type: Object.hasOwn(told, d.status) ? told[d.status]! : "UNKNOWN_DELIVERY",
+    mission: d.mission,
+    delivery: id,
+    reverts: d.reverts ?? null,
+    requestDigest: d.intent,
+    runs: d.runs,
+    base: d.base,
+    commit: d.commit,
+    confirm: d.confirm,
+    revertedBy: d.status === "COMMITTED" ? revertsOf(records, id) : [],
+  };
+}
+
 // Identifies the records of this history and what each one adds to it.
 function step(records: Records, missions: string[], { path, record }: Data) {
   const { kind, metadata, spec } = record as Entry;
+  const made = deliveryAt(path, record as Entry);
+  if (made)
+    return (
+      missions.includes(made.delivery.mission) && deliveryStep(records, made)
+    );
   if (kind === "Intent")
     return (
       missions.includes(spec.mission) && {
@@ -389,7 +444,7 @@ export function intentHistory(db: HistoryJournal, mission: string) {
     limits: [
       "TEXT_GRANTS_NO_PERMISSION",
       "OPERATOR_DECISIONS_ARE_NOT_INDEPENDENT",
-      "NO_AGENT_CHANGE_OR_DELIVERY_RECORDS",
+      "NO_AGENT_RUN_RECORDS",
     ],
     sequence: db.seq,
     head: db.events.at(-1)?.spec.digest,

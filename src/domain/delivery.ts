@@ -198,14 +198,18 @@ export const openDelivery = (spec: Data) => !quiet.has(spec.status);
 
 export const deliveryPath = (name: string) =>
   "operations/deliveries/" + name + ".yaml";
+// The receipt of the confirmation and of what Git showed afterwards.
+export const grantPath = (name: string) =>
+  "governance/approvals/delivery-" + name + ".yaml";
 const delivered = /^operations\/deliveries\/([^/]+)\.yaml$/;
+export function deliveryAt(path: string, { kind, spec }: Entry) {
+  const name = delivered.exec(path)?.[1];
+  return name && kind === "Operation"
+    ? { id: name, delivery: spec as Delivery }
+    : null;
+}
 export const deliveries = (records: ReadonlyMap<string, Entry>) =>
-  [...records].flatMap(([path, { kind, spec }]) => {
-    const name = delivered.exec(path)?.[1];
-    return name && kind === "Operation"
-      ? [{ id: name, delivery: spec as Delivery }]
-      : [];
-  });
+  [...records].flatMap(([path, record]) => deliveryAt(path, record) ?? []);
 // Completed deliveries that took this one back. Never stored on the original.
 export const revertsOf = (records: ReadonlyMap<string, Entry>, name: string) =>
   deliveries(records)

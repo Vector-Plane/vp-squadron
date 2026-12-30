@@ -15,6 +15,7 @@ import {
   confirmationCode,
   deliveries,
   deliveryPath,
+  grantPath,
   unsettled,
   type Delivery,
   type DeliverySubject,
@@ -63,8 +64,6 @@ export interface Reconciliation {
   files: FileStatus[];
 }
 
-export const grantPath = (name: string) =>
-  "governance/approvals/delivery-" + name + ".yaml";
 const leaseMs = 30000;
 const lockWaitMs = 10000;
 

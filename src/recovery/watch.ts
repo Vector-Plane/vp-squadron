@@ -125,6 +125,11 @@ const outcomes = {
     "RECONCILE_MISSION",
     "A recovery stopped before the mission was running again. Review mission status and the checkpoint before you decide to resume.",
   ],
+  COMMIT_UNSETTLED: [
+    "STALLED",
+    "RECONCILE_DELIVERY",
+    "A confirmed commit has no recorded result, and missions do not start until it has one. Run delivery reconcile with the ID in delivery. Its preview shows what the branch has and changes nothing.",
+  ],
   IMPORT_QUARANTINED: [
     "REVIEW_REQUIRED",
     "REVIEW_RECOVERY_RELEASE",
@@ -274,6 +279,7 @@ type Finding = {
   idleSince?: number;
   // An open receipt from the source refuses every resume in this copy.
   settle?: boolean;
+  delivery?: string;
 };
 
 const calm = new Set<string>([
@@ -445,7 +451,11 @@ class Store {
       this.genesis ||= digest;
       const at = Date.parse(event.metadata.createdAt);
       this.lastEvent = Number.isFinite(at) ? at : null;
-      if (/^(missions|operations\/(budgets|center|schedules))\//.test(path))
+      if (
+        /^(missions|operations\/(budgets|center|schedules|deliveries))\//.test(
+          path,
+        )
+      )
         this.records.set(path, {
           kind: record.kind,
           spec: record.spec,
@@ -856,6 +866,36 @@ function idleSlotSince(journal: Journal, name: string, session: string) {
   return instant(since) ? since : null;
 }
 
+// The same states as unsettled in domain/delivery. Any other one either waits
+// for the owner on purpose, is running checks without effect or is closed. A
+// current lease can belong to the process that is committing now.
+const settledDelivery = new Set([
+  "PREPARED",
+  "CHECKING",
+  "READY",
+  "CHECKS_FAILED",
+  "STALE",
+  "DISCARDED",
+  "COMMITTED",
+]);
+function assessDeliveries({ records, writer }: Journal, now: number) {
+  const findings: Finding[] = [];
+  if (writer && writer.expires > now) return findings;
+  for (const [path, { kind, spec }] of records) {
+    const delivery =
+      /^operations\/deliveries\/([A-Za-z0-9][A-Za-z0-9_-]{0,47})\.yaml$/.exec(
+        path,
+      )?.[1];
+    if (delivery && kind === "Operation" && !settledDelivery.has(spec.status))
+      findings.push({
+        reason: "COMMIT_UNSETTLED",
+        mission: missionId.test(spec.mission) ? spec.mission : undefined,
+        delivery,
+      });
+  }
+  return findings;
+}
+
 function assessMissions(
   journal: Journal,
   supervisor: Reply,
@@ -1073,7 +1113,12 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   // An imported mission belongs to the source, so its lease says nothing here.
   const custody = importCustody(".")?.status;
   const findings =
-    checked && !custody ? assessMissions(checked, reply, queue, now) : [];
+    checked && !custody
+      ? [
+          ...assessDeliveries(checked, now),
+          ...assessMissions(checked, reply, queue, now),
+        ]
+      : [];
   const orphaned =
     file && !custody
       ? orphanedQueues(
@@ -1122,6 +1167,7 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
     observationAgeMs: now - observed,
     deadlineAt: iso(finding.deadline ?? null),
     slotIdleSince: iso(finding.idleSince ?? null),
+    delivery: finding.delivery ?? null,
     slotIdleMs: finding.idleSince ? now - finding.idleSince : null,
     supervisor: { status: reply.status, phase: reply.phase },
     queue: {

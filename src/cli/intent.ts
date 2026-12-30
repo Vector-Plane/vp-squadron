@@ -50,6 +50,20 @@ function details(e: Data): string[] {
       "request digest " + quote(e.requestDigest ?? "none"),
       "project revision " + quote(e.project.revision ?? "unknown"),
     ];
+  if (e.delivery)
+    return [
+      "delivery " + quote(e.delivery),
+      "commit " + quote(e.commit),
+      "parent " + quote(e.base),
+      "request digest " + quote(e.requestDigest),
+      ...(e.reverts ? ["takes back delivery " + quote(e.reverts)] : []),
+      ...list(
+        "accepted diffs",
+        e.runs.map((r: Data) => r.run + " " + r.diffDigest),
+      ),
+      ...(e.confirm ? ["code " + quote(e.confirm)] : []),
+      ...list("taken back by delivery", e.revertedBy),
+    ];
   return [
     "target " + quote(e.target),
     "digest " + quote(e.fingerprint),
@@ -86,6 +100,6 @@ export function historyText(view: IntentHistory) {
             (g.sequence === null ? "" : " #" + g.sequence),
         )
       : ["Gaps: none"]),
-    "Agent changes, deliveries and commits are not linked by this build.",
+    "Agent runs and refused diffs are not listed. A delivery names the diffs it holds. Commits made outside a delivery are not known here.",
   ].join("\n");
 }

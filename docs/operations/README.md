@@ -63,6 +63,8 @@ Each observation includes `reason`, `nextAction`, `guidance`, `observedAt` and `
 
 `SLOT_IDLE` means that a running mission has had ready work and an empty slot for over 60 seconds without a recorded reason. It reports `STALLED`, with `slotIdleSince` and `slotIdleMs`. A conflict between tasks, a limit, a pause or an open review is a reason, so it does not alert. An earlier reason can delay the alert while the task behind it is still active. Squadron only reports the slot. It does not restart the mission.
 
+`COMMIT_UNSETTLED` means that a confirmed [delivery](../delivery/README.md) has no recorded result, for example because its process was killed. It reports `STALLED`, with the ID in `delivery`. Run `delivery reconcile --id ID`, which previews what the branch has. The alert appears after the writer lease ends, within 30 seconds. A delivery that waits for its checks or for your code is not reported.
+
 With `--for`, from 1 to 3600 seconds, the observer samples about every five seconds. It prints one JSON line when the state, reason or mission changes, when another mission needs review, and a final `END` line. An unchanged condition is not repeated, including an old blocked mission. Ctrl+C ends the watch and leaves the project and supervisor as they are. The observer does not restart itself or run in the background.
 
 A follow run compares recorded history with everything it has already read at each sample where the journal changed. A change undone between two samples is not visible. `JOURNAL_REWRITTEN` means that history changed or moved back. `JOURNAL_REPLACED` means that another file took its place. Either result stays until the watch ends, even if the original content returns. A single sample has no earlier observation to compare with and checks only the event chain. Comparison cost grows with the journal. On the measured host, a 60 MB journal took about two to three seconds of processing per changed sample.
@@ -163,7 +165,7 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 | `DELIVERY_UNRESOLVED` | A confirmed commit has no recorded result. |
 | `SETTINGS_INVALID` | The documentation policy file is invalid. |
 | `IMPORT_CUSTODY` | The project is a restored or imported copy in quarantine. |
-| `AGENT_TASKS` | An agent call is still active in another process, or a prompt, agent setting or the agent opt-in changed after the plan. As a `WARNING`, `held` names each agent task that would wait and why, such as missing consent, an exposed login, an open cost or a ceiling. Programs, logins, file selection and whether several accepted diffs apply together are only checked at the start of a call. |
+| `AGENT_TASKS` | An agent call is still active in another process, or a prompt, agent setting or the agent opt-in changed after the plan. As a `WARNING`, `held` names each agent task that would wait and why, such as a request without a decision, missing consent, an exposed login, an open cost or a ceiling. Programs, logins, file selection and whether several accepted diffs apply together are only checked at the start of a call. |
 
 Each alert gives the expected and observed values and a next step. `BLOCKING` means that a run or resume would refuse now. `WARNING` means that it can go on. The result is `ALIGNED`, `DRIFTED`, or `UNKNOWN` when something could not be read. Any alert exits with 2.
 
