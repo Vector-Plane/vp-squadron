@@ -2,6 +2,11 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { Ajv } from "ajv";
+import {
+  checkProperties,
+  checkSettings,
+  type CheckSettings,
+} from "../../delivery/check-settings.js";
 import { agentOptIn as optInFile } from "../../domain/execution.js";
 import { load, type Data } from "../../domain/record.js";
 import { digest, safe } from "../../policies/files.js";
@@ -78,6 +83,8 @@ const optInSchema = new Ajv({ strict: true }).compile({
         lessons: { type: "boolean" },
       },
     },
+    // Commands that check a delivery. The agent can never supply them.
+    ...checkProperties,
   },
 });
 export interface OptIn {
@@ -92,6 +99,8 @@ export interface OptIn {
     Record<AgentProgram["id"], { model: string; allowUncapped?: boolean }>
   >;
   context: { decisions: boolean; lessons: boolean };
+  // Null: no delivery can become ready.
+  delivery: CheckSettings | null;
   digest: string;
 }
 export const micro = (value: number) => Math.round(value * 1e6);
@@ -133,6 +142,9 @@ export function optIn(root: string): OptIn | string {
   const value = load(file);
   if (!optInSchema(value)) return "PROJECT_OPT_IN_INVALID";
   const v = value as Data;
+  const { checks, dependencies } = v;
+  const delivery = checkSettings({ checks, dependencies: dependencies ?? [] });
+  if (!delivery && (checks ?? dependencies)) return "PROJECT_OPT_IN_INVALID";
   if (!v.enabled) return "PROJECT_OPT_IN_DISABLED";
   return {
     ...(v as Pick<
@@ -141,6 +153,7 @@ export function optIn(root: string): OptIn | string {
     >),
     context: { decisions: false, lessons: false, ...v.context },
     protect: v.protect ?? [],
+    delivery,
     totalMicroUsd: micro(v.totalUsd),
     perCallMicroUsd: micro(v.perCallUsd),
     digest: digest(readFileSync(file)),

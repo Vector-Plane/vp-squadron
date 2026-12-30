@@ -160,6 +160,7 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 | `TASK_BLOCKED` | A task is blocked, so the mission cannot resume. |
 | `PAUSE_PENDING` | A leftover pause request stops a planned mission. |
 | `COMMAND_UNRESOLVED` | An earlier request has no proven result. |
+| `DELIVERY_UNRESOLVED` | A confirmed commit has no recorded result. |
 | `SETTINGS_INVALID` | The documentation policy file is invalid. |
 | `IMPORT_CUSTODY` | The project is a restored or imported copy in quarantine. |
 | `AGENT_TASKS` | An agent call is still active in another process, or a prompt, agent setting or the agent opt-in changed after the plan. As a `WARNING`, `held` names each agent task that would wait and why, such as missing consent, an exposed login, an open cost or a ceiling. Programs, logins, file selection and whether several accepted diffs apply together are only checked at the start of a call. |

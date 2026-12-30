@@ -30,6 +30,7 @@ import { missionDrift } from "../maestro/drift.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
+import { deliveryCommand } from "./delivery.js";
 import { historyText } from "./intent.js";
 import { portal } from "./portal.js";
 import { verifyRun } from "./evidence.js";
@@ -128,7 +129,7 @@ export async function projectCommand({
     v.text !== undefined ||
     (command.startsWith("lesson ") && !execute) ||
     (command === "mission plan" && args.dry) ||
-    (/^intent (approve|reject)$/.test(command) && !execute) ||
+    (/^(intent (approve|reject)|delivery \w+)$/.test(command) && !execute) ||
     (["mission acknowledge", "mission decide", "agents review"].includes(
       command,
     ) &&
@@ -173,6 +174,8 @@ export async function projectCommand({
       if (view.status !== "OBSERVED") process.exitCode = 2;
       return;
     }
+    if (command.startsWith("delivery "))
+      return await deliveryCommand(db, homes(), command, v);
     const agents = agentSupport(db, homes());
     const summary = trace(records);
     const by = (kind: string) => records.filter((r) => r.kind === kind);

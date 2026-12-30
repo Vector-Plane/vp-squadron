@@ -85,6 +85,17 @@ cd into the approved workspace first. --target must be an existing descendant or
   mission drift --mission ID [--execute]
     Compare an open mission with its source, locks, policy, checkpoint and time
     budget. Changes no mission. Exit 2 on any alert. --execute records a new result.
+  delivery prepare --mission ID --file MESSAGE.txt [--id NAME] [--execute]
+    Join the accepted diffs of a finished mission in one exact commit, outside the project.
+  delivery check --id NAME [--execute]   run the checks of the opt-in on that commit, no network
+  delivery commit --id NAME [--execute]
+    Show the whole change and its code. With --execute, type the code in a terminal
+    to put that commit in the current branch. Fast-forward only. Nothing is pushed.
+  delivery reconcile --id NAME [--execute]   finish or explain an interrupted commit
+  delivery discard --id NAME [--execute]     close a delivery that has no commit
+  delivery revert --id NAME [--file MESSAGE.txt] [--execute]
+    Prepare a second commit that takes a delivered one back. Check and commit it like any other.
+  delivery status [--id NAME]          deliveries and receipts, read-only
   decision status --mission ID         counts only, latest 100 local requests
   decision inbox --mission ID          local advisory requests only, no mail or approval
   decision inspect --mission ID --id HASH
@@ -154,7 +165,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   observe timeline|trace   budget status|forecast    conformance catalog|run|report
   Use --execute only for reviewed operations. It cannot grant restricted authority.
 --target defaults to . after adoption. Input files relative to target. Handoff import reads from workspace.
-Run traffic using node dist/cli.js run in the reviewed sibling. Only agents run --execute can call a provider. No commit or deployment.`;
+Run traffic using node dist/cli.js run in the reviewed sibling. Only agents run --execute can call a provider.
+Only delivery commit can add a commit to your project, after you type its code. No push or deployment.`;
 
 export function help(columns: number) {
   return wrapAscii(usage, columns);

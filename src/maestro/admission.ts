@@ -1,6 +1,7 @@
 import { route } from "../agents/index.js";
 import { budget, lock } from "../assurance/planning.js";
 import { continuityView, unresolvedCommands } from "../domain/continuity.js";
+import { deliveries, unsettled } from "../domain/delivery.js";
 import { isAgentTask, type AgentSupport } from "../domain/execution.js";
 import type { Change, Lease, MissionJournal } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
@@ -91,6 +92,13 @@ function checkPause({ resume }: Subject, pause: PauseSignal) {
     resume
       ? "Pause requested while the mission was starting. Nothing ran. Use mission resume to continue"
       : "Pending pause requires reconciliation",
+  );
+}
+
+function checkDeliveries({ db }: Subject) {
+  check(
+    !deliveries(db.records).some((d) => unsettled(d.delivery)),
+    "A delivery stopped before its commit was confirmed. Use delivery status, then delivery reconcile. Nothing ran",
   );
 }
 
@@ -195,6 +203,7 @@ export type Gate =
   | "PERMIT"
   | "PROGRESS"
   | "PAUSE"
+  | "DELIVERY"
   | "COMMANDS"
   | "AGENTS"
   | "BUDGET"
@@ -223,6 +232,7 @@ export function examine(
   probe("PERMIT", () => permit(subject, mission));
   probe("PROGRESS", () => checkProgress(subject));
   probe("PAUSE", () => checkPause(subject, pause));
+  probe("DELIVERY", () => checkDeliveries(subject));
   probe("COMMANDS", () => checkCommands(subject));
   const graph = records.get("dag") as Graph;
   probe("AGENTS", () => checkAgents(subject, graph));
@@ -259,6 +269,7 @@ export function admit(
   const decision = permit(execution, mission);
   checkProgress(execution);
   checkPause(execution, pause);
+  checkDeliveries(execution);
   if (receipt) checkReceipt(execution, receipt);
   checkCommands(execution, receipt);
   checkAgents(execution, graph);

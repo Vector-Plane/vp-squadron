@@ -120,6 +120,33 @@ function validLessonArgs(raw: string, flags: Record<string, unknown>) {
   );
 }
 
+const deliveryName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
+function validDeliveryArgs(raw: string, flags: Record<string, unknown>) {
+  const extra: Record<string, string[]> = {
+    "delivery prepare": ["mission", "file", "id", "execute"],
+    "delivery check": ["id", "execute"],
+    "delivery commit": ["id", "execute"],
+    "delivery reconcile": ["id", "execute"],
+    "delivery discard": ["id", "execute"],
+    "delivery revert": ["id", "file", "execute"],
+    "delivery status": ["id"],
+  };
+  if (!Object.hasOwn(extra, raw)) return false;
+  const allowed = ["target", "json", "offline", "non-interactive"];
+  allowed.push(...extra[raw]);
+  const preparing = raw === "delivery prepare";
+  return (
+    Object.keys(flags).every((k) => allowed.includes(k)) &&
+    Object.values(flags).every((x) => typeof x !== "string" || x.trim()) &&
+    (flags.id === undefined
+      ? preparing || raw === "delivery status"
+      : deliveryName.test(String(flags.id))) &&
+    (!preparing ||
+      (missionName.test(String(flags.mission ?? "")) &&
+        flags.file !== undefined))
+  );
+}
+
 const recurrence = ["start", "every", "window", "until", "runs"];
 // Options that only some commands accept. One list, because --window is shared.
 const reserved: Record<string, string[]> = {
@@ -353,6 +380,14 @@ export function parseInvocation(argv: string[]) {
   )
     return rejectArguments(
       "Use the documented intent arguments once. Decisions need --execute with the exact --digest.",
+    );
+
+  if (
+    /^delivery\b/.test(raw) &&
+    (duplicateOption || !validDeliveryArgs(raw, v))
+  )
+    return rejectArguments(
+      "Use the documented delivery arguments once. See --help.",
     );
 
   if (/^maestro\b/.test(raw)) {

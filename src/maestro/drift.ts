@@ -30,6 +30,7 @@ export type DriftKind =
   | "TASK_BLOCKED"
   | "PAUSE_PENDING"
   | "COMMAND_UNRESOLVED"
+  | "DELIVERY_UNRESOLVED"
   | "SETTINGS_INVALID"
   | "IMPORT_CUSTODY"
   | "AGENT_TASKS";
@@ -252,6 +253,7 @@ function refusalAlerts(now: Observed): Alert[] {
   const { refusals, custody, taskBlocked } = now;
   const pause = refusals.get("PAUSE");
   const commands = refusals.get("COMMANDS");
+  const delivery = refusals.get("DELIVERY");
   return [
     ...(taskBlocked
       ? [
@@ -264,6 +266,7 @@ function refusalAlerts(now: Observed): Alert[] {
       : []),
     ...(pause ? [alert("PAUSE_PENDING", "PENDING", pause)] : []),
     ...(commands ? [alert("COMMAND_UNRESOLVED", "OPEN", commands)] : []),
+    ...(delivery ? [alert("DELIVERY_UNRESOLVED", "OPEN", delivery)] : []),
     ...(refusals.has("SETTINGS")
       ? [
           alert(
@@ -382,6 +385,8 @@ function observe(
   );
   // A running mission owns its open receipt and any pause request.
   if (live) refusals.delete("PAUSE");
+  // The writer can be committing a delivery, also one of another mission.
+  if (live) refusals.delete("DELIVERY");
   // Its own calls are active too.
   if (live) refusals.delete("AGENTS");
   if (live || !unsettled(db, name, resume)) refusals.delete("COMMANDS");

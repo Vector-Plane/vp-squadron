@@ -229,6 +229,8 @@ export async function allowProject(root: string, options: Data, home: Homes) {
       protectNotInCommit: notInCommit(root, limits.protect),
       agents: limits.agents,
       context: limits.context,
+      // These commands run the code that an agent wrote, inside the sandbox.
+      delivery: limits.delivery,
       data: "SYNTHETIC",
     };
     const problem = consent.problem(db, limits.digest);

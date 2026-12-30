@@ -39,7 +39,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Mission simulation | 🟡 Automatic capacity refill | ⬜ Review loop detection |
 | ⬜ Free Flow mode | ⬜ Autonomy controls | ✅ Mission drift alerts |
 | 🟡 Agent tasks in missions | 🟡 Operator answers for held tasks | ✅ Protected paths in agent results |
-| 🟡 Agent tasks from accepted code | | |
+| 🟡 Agent tasks from accepted code | 🟡 Local commit delivery | 🟡 Local commit revert |
 
 ### Kernel & Architecture
 
@@ -604,7 +604,7 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 | Review Git changes | `git status --dry-run`, `git validate-message --file message.txt --dry-run`, `git commit-message --dry-run` |
 | Review outcomes | `evidence list`, `quality status`, `report technical`, `report executive`, `release readiness` |
 
-The [Git guard](docs/skill-engine/README.md#git-guard) checks a proposed message against repository policy and the authorized staged changes. Review the diff and final message yourself. The standalone CLI cannot stage, commit or push on your behalf.
+The [Git guard](docs/skill-engine/README.md#git-guard) checks a proposed message against repository policy and the authorized staged changes. Review the diff and final message yourself. The standalone CLI can add one local commit to your current branch, through [`delivery commit`](docs/delivery/README.md), after you type its code in a terminal. It never pushes.
 
 ## External evidence
 

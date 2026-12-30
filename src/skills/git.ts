@@ -146,7 +146,7 @@ function locate(part: string, index: number) {
   return at;
 }
 // Content lines always carry a prefix, so only real headers split the diff.
-function restricted(diff: string) {
+export function restricted(diff: string) {
   for (const part of diff.split(/(?<![^\n])(?=diff --git )/)) {
     const file = /^diff --git a\/(\S+) b\/\1\n/.exec(part)?.[1] ?? "unknown";
     const index = refusedAt(part, file);
@@ -356,7 +356,7 @@ export function messageFile(root: string, file: string) {
 }
 // Read the complete staged tree without git write-tree, which would write objects.
 // Both Git listings are NUL-delimited with the same path ordering.
-function treeDigest(root: string, commit?: string) {
+export function treeDigest(root: string, commit?: string) {
   const listing = readGit(
     root,
     commit
