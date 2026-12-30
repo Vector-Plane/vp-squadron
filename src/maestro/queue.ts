@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { observeStatus } from "../control-api/state.js";
 import { Maestro } from "./index.js";
 import { Journal } from "../storage/journal.js";
+import { keepVerified } from "../storage/verified.js";
 import { journalCustody } from "../storage/custody.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { audit, enforce } from "../governance/index.js";
@@ -163,6 +164,7 @@ export class MissionQueue {
     private readonly agents?: (db: Journal) => AgentSupport,
   ) {
     admitWriter(root);
+    keepVerified(root);
     this.custody = journalCustody(root);
     this.occurrences = new Occurrences(root, this.custody, {
       guard: (db) => this.guard(db),
@@ -260,6 +262,12 @@ export class MissionQueue {
           this.last = { state, sequence };
         }
         this.jobs = stored.jobs;
+      }
+      try {
+        // Compares every projected file now, before a request can wait for it.
+        db.project();
+      } catch {
+        // The first mission makes the same comparison and refuses.
       }
     } finally {
       db.close();

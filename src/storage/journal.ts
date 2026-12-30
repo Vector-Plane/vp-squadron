@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
 import { ProjectionSeals } from "./seals.js";
+import { verifiedHistory } from "./verified.js";
 import {
   admit,
   conforms,
@@ -48,15 +49,21 @@ function key(p: string) {
   );
   return p;
 }
-export function files(base: string, prefix = ""): string[] {
+export function files(
+  base: string,
+  prefix = "",
+  checked?: ReadonlySet<string>,
+): string[] {
   return readdirSync(safe(base, prefix), { withFileTypes: true })
     .sort((a, b) => a.name.localeCompare(b.name))
     .flatMap((d) => {
       const name = prefix + d.name;
-      if (d.isDirectory()) return files(base, name + "/");
+      if (d.isDirectory()) return files(base, name + "/", checked);
       // Listing this folder has already checked every folder above the file.
-      const stat = lstatSync(join(base, name));
-      check(stat.isFile() && stat.nlink === 1, unsafe);
+      if (!d.isFile() || !checked?.has(name)) {
+        const stat = lstatSync(join(base, name));
+        check(stat.isFile() && stat.nlink === 1, unsafe);
+      }
       return name.endsWith(".yaml") ? [name] : [];
     });
 }
@@ -73,6 +80,7 @@ function indexBytes(r: Entry) {
 // through the handle it reads, so a file cannot change between the two.
 class Pages {
   private readonly folders = new Set<string>();
+  readonly checked = new Set<string>();
   constructor(private readonly base: string) {}
   path(name: string) {
     const folder = dirname(name);
@@ -80,7 +88,7 @@ class Pages {
       safe(this.base, folder);
       this.folders.add(folder);
     }
-    return join(this.base, name);
+    return this.base + "/" + name;
   }
   read(name: string) {
     let fd: number;
@@ -99,6 +107,7 @@ class Pages {
       const stat = fstatSync(fd);
       check(stat.isFile() && stat.nlink === 1, unsafe);
       check(stat.size <= 16000000, "Oversized YAML");
+      this.checked.add(name);
       return readFileSync(fd);
     } finally {
       closeSync(fd);
@@ -310,6 +319,7 @@ export class Journal implements MissionJournal {
   events: Entry[] = [];
   // The index file as this object last wrote it.
   private indexed?: Buffer;
+  private counted?: { version: unknown; n: number };
   constructor(
     readonly root: string,
     create = false,
@@ -389,6 +399,16 @@ export class Journal implements MissionJournal {
     return row && { owner: row.owner, expires: Number(row.expires) };
   }
   reload() {
+    const verified = verifiedHistory(this.root);
+    if (verified) {
+      const all = this.#db.prepare("SELECT seq, body FROM events ORDER BY seq");
+      Object.assign(
+        this,
+        verified.open(() => all.iterate(), advance),
+      );
+      this.seq = this.events.length;
+      return;
+    }
     this.events = this.#db
       .prepare("SELECT body FROM events ORDER BY seq")
       .all()
@@ -403,6 +423,7 @@ export class Journal implements MissionJournal {
       this.#db.exec("COMMIT");
       return result;
     } catch (err) {
+      this.counted = undefined;
       // SQLite already ended it when the disk is full. Keep that error.
       if (this.#db.isTransaction) this.#db.exec("ROLLBACK");
       throw err;
@@ -506,10 +527,16 @@ export class Journal implements MissionJournal {
       ),
     };
   }
+  // Counting reads the whole table. SQLite changes data_version when any other
+  // connection commits. A commit adds its own events to the count.
   private atHead() {
-    return (
-      this.#db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n === this.seq
-    );
+    const version = this.#db.prepare("PRAGMA data_version").get()?.data_version;
+    let counted = this.counted;
+    if (counted?.version !== version) {
+      const row = this.#db.prepare("SELECT COUNT(*) AS n FROM events").get();
+      counted = this.counted = { version, n: Number(row?.n) };
+    }
+    return counted?.n === this.seq;
   }
   refreshIfStale() {
     if (!this.atHead()) this.reload();
@@ -526,13 +553,20 @@ export class Journal implements MissionJournal {
   }
   // Validate and append only what other processes wrote since the last read.
   follow() {
-    const tail: Entry[] = this.#db
-      .prepare("SELECT body FROM events WHERE seq>? ORDER BY seq")
-      .all(this.seq)
-      .map((row) => JSON.parse(String(row.body)));
-    if (!tail.length) return;
-    this.records = advance(tail, this.records, this.events);
-    this.events.push(...tail);
+    const rows = this.#db
+      .prepare("SELECT seq, body FROM events WHERE seq>? ORDER BY seq")
+      .all(this.seq);
+    if (!rows.length) return;
+    const verified = verifiedHistory(this.root);
+    if (verified) {
+      const { tail, records } = verified.follow(rows, this, advance);
+      this.records = records;
+      this.events.push(...tail);
+    } else {
+      const tail = rows.map((row) => JSON.parse(String(row.body)));
+      this.records = advance(tail, this.records, this.events);
+      this.events.push(...tail);
+    }
     this.seq = this.events.length;
   }
   current() {
@@ -591,6 +625,7 @@ export class Journal implements MissionJournal {
         this.#db
           .prepare("INSERT INTO events VALUES(?,?)")
           .run(sequence, JSON.stringify(event));
+        if (this.counted) this.counted.n++;
       };
       changes.forEach(append);
       if (seal)
@@ -631,6 +666,7 @@ export class Journal implements MissionJournal {
     check(!repair || !this.readOnly, "Read-only journal cannot repair files");
     // A commit projects only its own batch and leaves sealing to a full check.
     const seals = batch ? undefined : new ProjectionSeals(this.root);
+    const verified = batch ? undefined : verifiedHistory(this.root);
     this.transaction(() => {
       this.current();
       check(this.seq, "Empty journal");
@@ -641,14 +677,17 @@ export class Journal implements MissionJournal {
         const bytes = pages.read(p);
         if (bytes) {
           // Skip expensive parsing only for byte-identical canonical serializations.
-          if (seals?.matches(p, r, bytes)) return;
-          if (bytes.length > 2048 && bytes.equals(Buffer.from(yaml(r)))) {
+          if (verified?.matches(p, r, bytes)) return;
+          if (seals?.matches(p, r, bytes)) return verified?.add(p, r, bytes);
+          const keep = () => {
             seals?.add(p, r, bytes);
-            return;
-          }
+            verified?.add(p, r, bytes);
+          };
+          if (bytes.length > 2048 && bytes.equals(Buffer.from(yaml(r))))
+            return keep();
           const v = load(path);
           if (same(v, r)) {
-            if (readFileSync(path).equals(bytes)) seals?.add(p, r, bytes);
+            if (readFileSync(path).equals(bytes)) keep();
             return;
           }
           const old = repair && before();
@@ -697,7 +736,8 @@ export class Journal implements MissionJournal {
       this.indexed = text;
       if (!batch)
         check(
-          files(this.book).length === this.seq + this.records.size + 1,
+          files(this.book, "", pages.checked).length ===
+            this.seq + this.records.size + 1,
           "Unregistered YAML in runbook",
         );
     });
@@ -720,6 +760,7 @@ export class Journal implements MissionJournal {
     );
     this.transaction(() => {
       this.current();
+      this.counted = undefined;
       for (const ev of events)
         this.#db
           .prepare("INSERT INTO events VALUES(?,?)")
