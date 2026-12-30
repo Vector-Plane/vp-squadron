@@ -1,4 +1,4 @@
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 
 export interface ConfiguredCheck {
   id: string;
@@ -61,7 +61,7 @@ export const checkProperties = {
     },
   },
 };
-const wellFormed = new Ajv({ strict: true }).compile<CheckSettings>({
+const wellFormed = lazySchema<CheckSettings>({
   type: "object",
   additionalProperties: false,
   required: ["checks", "dependencies"],

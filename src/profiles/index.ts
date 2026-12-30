@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { load } from "../domain/record.js";
 import { check, pkg } from "../policies/files.js";
 
-const ajv = new Ajv({ strict: true });
 const validator = (name: string) =>
-  ajv.compile(
+  lazySchema(
     JSON.parse(readFileSync(pkg + "schemas/" + name + ".schema.json", "utf8")),
   );
 const catalogCheck = validator("profile"),

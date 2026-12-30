@@ -1,12 +1,12 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { Ajv } from "ajv";
 import {
   checkProperties,
   checkSettings,
   type CheckSettings,
 } from "../../delivery/check-settings.js";
+import { lazySchema } from "../../policies/schema.js";
 import { agentOptIn as optInFile } from "../../domain/execution.js";
 import { load, type Data } from "../../domain/record.js";
 import { digest, safe } from "../../policies/files.js";
@@ -28,7 +28,7 @@ const model = {
     allowUncapped: { type: "boolean" },
   },
 };
-const optInSchema = new Ajv({ strict: true }).compile({
+const optInSchema = lazySchema({
   type: "object",
   additionalProperties: false,
   required: [

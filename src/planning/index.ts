@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import type { Journal, Change } from "../storage/journal.js";
 import type { Data } from "../domain/record.js";
 import { audit, decide, policy } from "../governance/index.js";
@@ -7,9 +7,8 @@ import { digest, pkg, safe } from "../policies/files.js";
 import { Backlog, createItem, measure, requirePlan } from "./domain.js";
 
 import type { Item, Sprint, PlanningView } from "./contracts.js";
-const ajv = new Ajv({ strict: true });
 const schema = <T>(name: string) =>
-  ajv.compile<T>(
+  lazySchema<T>(
     JSON.parse(
       readFileSync(
         safe(pkg, "schemas/planning-" + name + ".schema.json"),

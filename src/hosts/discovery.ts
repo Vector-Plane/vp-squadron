@@ -8,7 +8,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { delimiter, basename, dirname, join, isAbsolute } from "node:path";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { safe, check, digest, pkg } from "../policies/files.js";
 import { readBounded } from "../distribution/archive.js";
 import { load } from "../domain/record.js";
@@ -44,8 +44,9 @@ export interface Installation {
   evidence: "VERIFIED" | "NOT_EXECUTED";
   features: string[];
 }
-const schema = new Ajv({ strict: true, allowUnionTypes: true }).compile(
+const schema = lazySchema(
   JSON.parse(readFileSync(safe(pkg, "schemas/host.schema.json"), "utf8")),
+  { unions: true },
 );
 function codeVersion(canonical: string): string | null {
   if (process.platform !== "linux" || canonical !== "/usr/share/code/bin/code")

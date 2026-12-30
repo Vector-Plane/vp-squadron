@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { Ajv } from "ajv";
+import { type SchemaCheck, lazySchema } from "../policies/schema.js";
 import { parseDocument, stringify } from "yaml";
 import { knownFormat, shown } from "../policies/disclosure.js";
 import { pkg, check } from "../policies/files.js";
@@ -17,9 +17,33 @@ export interface Entry {
   };
   spec: Data;
 }
-const validate = new Ajv({ strict: true, allowUnionTypes: true }).compile(
-  JSON.parse(readFileSync(pkg + "schemas/record.schema.json", "utf8")),
+const recordSchema: Data = JSON.parse(
+  readFileSync(pkg + "schemas/record.schema.json", "utf8"),
 );
+const recordKinds = new Set<unknown>(recordSchema.properties.kind.enum);
+const checks = new Map<unknown, SchemaCheck<Entry>>();
+// The other branch kinds cannot match, so a check for one kind leaves them out
+// and keeps the same errors. Any other value meets the whole schema.
+function recordCheck(r: any) {
+  const kind =
+    r && !Array.isArray(r) && recordKinds.has(r.kind) ? r.kind : null;
+  let test = checks.get(kind);
+  if (!test) {
+    const others = new Set(
+      [...recordKinds]
+        .filter((other) => kind !== null && other !== kind)
+        .map((other) =>
+          JSON.stringify({ properties: { kind: { const: other } } }),
+        ),
+    );
+    const allOf = recordSchema.allOf.filter(
+      (rule: Data) => !others.has(JSON.stringify(rule.if)),
+    );
+    test = lazySchema<Entry>({ ...recordSchema, allOf }, { unions: true });
+    checks.set(kind, test);
+  }
+  return test;
+}
 function scan(v: any, depth = 0) {
   check(depth < 80, "Excessive nesting");
   if (typeof v === "number") check(Number.isFinite(v), "Invalid number");
@@ -158,6 +182,7 @@ export function valid(r: any): Entry {
 // Schema and date only. Use it for a value whose container already passed
 // valid(), which scans every nested key and string at a greater depth.
 export function conforms(r: any): Entry {
+  const validate = recordCheck(r);
   check(
     validate(r),
     "Schema violation: " +

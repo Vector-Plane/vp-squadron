@@ -1,4 +1,4 @@
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { readFileSync } from "node:fs";
 import { load } from "../domain/record.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
@@ -40,7 +40,6 @@ export interface BlueprintRegistry {
     reason: string;
   }[];
 }
-const ajv = new Ajv({ strict: true });
 const config = (name: string) => safe(pkg, "config/blueprints/" + name);
 const schemaPins = {
   catalog: "9abadd3e17060c6a21b520ff9c6e3b98a4f785e51b878b57272eb4e224ecc90c",
@@ -49,7 +48,7 @@ const schemaPins = {
 const compile = (name: keyof typeof schemaPins) => {
   const raw = readFileSync(config(name + ".schema.json"), "utf8");
   check(digest(raw) === schemaPins[name], "Unreviewed Foundry schema");
-  return ajv.compile(JSON.parse(raw));
+  return lazySchema(JSON.parse(raw));
 };
 const catalogSchema = compile("catalog");
 const intentSchema = compile("intent");

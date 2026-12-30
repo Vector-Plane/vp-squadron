@@ -1,7 +1,7 @@
 import { restrict } from "../profiles/limits.js";
 import { randomUUID, verify, type KeyObject } from "node:crypto";
 import { existsSync, statSync, readFileSync } from "node:fs";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { check, safe, digest, pkg } from "../policies/files.js";
 import { load, type Data } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
@@ -91,7 +91,7 @@ export const tools = [...read, ...local, ...restricted].map((action) => ({
         ? "explicit loopback development preview"
         : "none",
 }));
-const schema = new Ajv({ strict: true }).compile(
+const schema = lazySchema(
   JSON.parse(
     readFileSync(pkg + "schemas/governance-policy.schema.json", "utf8"),
   ),

@@ -1,4 +1,5 @@
-import ts from "typescript";
+import type ts from "typescript";
+import { compiler } from "./compiler.js";
 
 export const sourceExt = /\.[cm]?[jt]sx?$/i;
 const sensitive =
@@ -48,6 +49,7 @@ export function analyze(path: string, text: string) {
   };
   const language = sourceExt.test(path);
   if (language) {
+    const ts = compiler();
     const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false);
     function visit(node: ts.Node) {
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {

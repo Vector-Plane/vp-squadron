@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import type { Data, Entry } from "../domain/record.js";
 import { enforce } from "../governance/index.js";
 import { schedule } from "../graph/index.js";
@@ -31,7 +31,7 @@ export interface Registry {
   bindings: Binding[];
 }
 export const registryPath = "workspace/registry.yaml";
-const schema = new Ajv({ strict: true }).compile(
+const schema = lazySchema(
   JSON.parse(readFileSync(pkg + "schemas/workspace.schema.json", "utf8")),
 );
 export const hash = (data: unknown) => digest(JSON.stringify(data));

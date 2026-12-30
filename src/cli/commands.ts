@@ -1,15 +1,9 @@
-import { configuration } from "../config/setup.js";
 import {
   currentSettings,
   homes,
   rawHash,
   settingsPath,
 } from "../config/local.js";
-import { diagnostics } from "../config/doctor.js";
-import { workspace } from "../workspace/index.js";
-import { distribution } from "../distribution/index.js";
-import { lifecycle } from "../backup/index.js";
-import { createRecoveryKey } from "../backup/recipient.js";
 import {
   profiles,
   profile,
@@ -18,19 +12,12 @@ import {
   limits,
 } from "../profiles/index.js";
 import { bindProfile } from "../profiles/limits.js";
-import { terminal } from "./setup/index.js";
-import { blueprint } from "../intelligence/commands.js";
 import * as fs from "node:fs";
 import { dirname, basename } from "node:path";
 import { check, id, pkg, safe, target } from "../policies/files.js";
 import { load, loadBundle, valid } from "../domain/record.js";
-import { agentSupport } from "../adapters/runner/mission.js";
-import { agents } from "../agents/index.js";
-import { init, reconcile } from "../runbook/index.js";
 import { importCustody, refusal } from "../storage/quarantine.js";
 import { parseInvocation } from "./arguments.js";
-import { readCommand } from "./readers.js";
-import { projectCommand, routeGroup } from "./project.js";
 
 export async function main() {
   const invocation = parseInvocation(process.argv.slice(2));
@@ -82,6 +69,7 @@ export async function main() {
         reason:
           "Use squadron --help or setup --non-interactive --config FILE.yaml [--execute]",
       };
+    const { terminal } = await import("./setup/index.js");
     return terminal(root, !!command, !!v.quick);
   }
   if (
@@ -89,6 +77,7 @@ export async function main() {
     command === "status" ||
     command === "control-center status"
   ) {
+    const { diagnostics } = await import("../config/doctor.js");
     let active;
     try {
       active = currentSettings();
@@ -108,7 +97,7 @@ export async function main() {
     command === "setup" ||
     /^config (show|validate|plan|apply|restore)$/.test(command)
   )
-    return configuration(command, o);
+    return (await import("../config/setup.js")).configuration(command, o);
   if (command === "profiles list") return profiles;
   let pin: ReturnType<typeof rawHash>;
   let c: ReturnType<typeof currentSettings>;
@@ -182,13 +171,18 @@ export async function main() {
     return refusal(custody);
   if (supervisor) {
     if (selected?.profile === "CI_CD") return unavailable(command);
+    const verb = invocation.positionals[1];
+    const support =
+      verb === "serve"
+        ? (await import("../adapters/runner/mission.js")).agentSupport
+        : undefined;
     return (await import("../maestro/supervisor.js")).supervise(
       root,
-      invocation.positionals[1],
+      verb,
       String(v.mission ?? ""),
       String(v["due-at"] ?? ""),
       String(v["latest-start"] ?? ""),
-      (db) => agentSupport(db, homes()),
+      support && ((db) => support(db, homes())),
     );
   }
   if (command === "recovery release")
@@ -206,7 +200,8 @@ export async function main() {
     const { decisionCommand } = await import("./decision.js");
     return decisionCommand(root, invocation);
   }
-  if (readerCommand || exchangeRead) return readCommand(root, invocation);
+  if (readerCommand || exchangeRead)
+    return (await import("./readers.js")).readCommand(root, invocation);
   const agentAction = /^agents (run|allow|settle|clean|limit|usage)$/.exec(
     command,
   )?.[1];
@@ -231,7 +226,7 @@ export async function main() {
       command,
     )
   )
-    return workspace(
+    return (await import("../workspace/index.js")).workspace(
       command,
       { ...args, workspace: v.workspace ?? selected?.workspace },
       root,
@@ -246,6 +241,7 @@ export async function main() {
       !v.execute || tty,
       "Installation changes require an interactive terminal without CI or --json.",
     );
+    const { distribution } = await import("../distribution/index.js");
     return distribution(command, args, root, homes().data);
   }
   if (
@@ -253,12 +249,19 @@ export async function main() {
       command,
     )
   )
-    return lifecycle(command, args, root, homes().data, homes().config);
+    return (await import("../backup/index.js")).lifecycle(
+      command,
+      args,
+      root,
+      homes().data,
+      homes().config,
+    );
   if (command === "backup drill")
     return (await import("../backup/drill.js")).drill(args, root, homes().data);
   if (command === "backup key create") {
     const { config, data, state, cache } = homes();
     const reserved = [state, cache];
+    const { createRecoveryKey } = await import("../backup/recipient.js");
     return createRecoveryKey(args, { config, data, reserved });
   }
 
@@ -291,6 +294,7 @@ export async function main() {
     return read(safe(base, file));
   };
 
+  const { projectCommand, routeGroup } = await import("./project.js");
   const group = routeGroup(command);
   const { assuranceRoute, skillRoute, pluginRoute, hostRoute, extension } =
     group;
@@ -323,15 +327,20 @@ export async function main() {
     "No dry-run for this command",
   );
   if (command.startsWith("blueprint "))
-    return blueprint(command, opt("id"), opt("version") || undefined);
+    return (await import("../intelligence/commands.js")).blueprint(
+      command,
+      opt("id"),
+      opt("version") || undefined,
+    );
   if (command === "init") {
     check(v.target, "Explicit --target required");
-    return init(root, !!v["dry-run"]);
+    return (await import("../runbook/index.js")).init(root, !!v["dry-run"]);
   }
-  if (command === "agents list") return agents();
+  if (command === "agents list")
+    return (await import("../agents/index.js")).agents();
   if (command === "runbook restore" || command === "handoff import") {
     if (!execute) return { status: "DRY_RUN", root };
-    return reconcile(
+    return (await import("../runbook/index.js")).reconcile(
       root,
       command === "handoff import"
         ? valid(input(process.cwd(), (path) => loadBundle(path).value))

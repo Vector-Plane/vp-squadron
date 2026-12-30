@@ -13,11 +13,11 @@ import {
 import { isUtf8 } from "node:buffer";
 import { delimiter, isAbsolute, join, posix, resolve } from "node:path";
 import ignore from "ignore";
-import ts from "typescript";
 import { boundaries } from "./lifecycle.js";
 import { analyze, safeLabel } from "./analyze.js";
+import { compilerVersion } from "./compiler.js";
 
-const engine = "3.0.0/ast4/ts-" + ts.version;
+const engine = "3.0.0/ast4/ts-" + compilerVersion;
 const hash = (data: string | Buffer) =>
   createHash("sha256").update(data).digest("hex");
 const generated =

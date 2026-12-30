@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { type Data } from "../domain/record.js";
 import { check, digest, pkg, id } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
@@ -22,7 +22,7 @@ import {
   successors,
 } from "./history.js";
 
-const validate = new Ajv({ strict: true }).compile(
+const validate = lazySchema(
   JSON.parse(readFileSync(pkg + "schemas/intent.schema.json", "utf8")),
 );
 export function inspectIntent(db: Journal, raw: Data, execute: boolean) {

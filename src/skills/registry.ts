@@ -1,4 +1,4 @@
-import { Ajv } from "ajv";
+import { errorsText, lazySchema } from "../policies/schema.js";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { parseDocument } from "yaml";
@@ -10,9 +10,8 @@ import type { ProjectView } from "../domain/journal.js";
 import { gitAvailable, type GitRules } from "./git.js";
 import { reviewedCatalog } from "./pin.js";
 
-const ajv = new Ajv({ strict: true });
 const schema = (name: string) =>
-  ajv.compile(
+  lazySchema(
     JSON.parse(
       readFileSync(safe(pkg, "schemas/" + name + ".schema.json"), "utf8"),
     ),
@@ -106,7 +105,7 @@ export function readPackage(
   const body: Data = load(path);
   check(
     manifest(body),
-    "Invalid skill manifest " + ajv.errorsText(manifest.errors),
+    "Invalid skill manifest " + errorsText(manifest.errors),
   );
   const { metadata: m, spec: s } = body;
   check(

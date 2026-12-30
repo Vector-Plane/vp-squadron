@@ -1,4 +1,4 @@
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { createPublicKey, verify } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import semver from "semver";
@@ -14,9 +14,8 @@ import {
   type Target,
 } from "./sdk.js";
 
-const ajv = new Ajv({ strict: true });
 export function schema<T>(kind: "trust" | "index" | "pack") {
-  return ajv.compile<T>(
+  return lazySchema<T>(
     JSON.parse(
       readFileSync(
         safe(pkg, "schemas/exchange-" + kind + ".schema.json"),

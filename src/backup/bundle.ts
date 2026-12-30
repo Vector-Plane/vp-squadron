@@ -1,4 +1,4 @@
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { load, type Data, type Entry, entry } from "../domain/record.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
@@ -11,10 +11,15 @@ const schema = (name: string) =>
   JSON.parse(
     readFileSync(safe(pkg, "schemas/" + name + ".schema.json"), "utf8"),
   );
-const ajv = new Ajv({ strict: true });
-for (const key of ["data-policy", "governance-policy", "skill-policy"])
-  ajv.addSchema(schema(key), key + ".schema.json");
-const validate = ajv.compile(schema("data-lifecycle"));
+const dataPolicy = schema("data-policy");
+const validate = lazySchema(schema("data-lifecycle"), {
+  references: {
+    "data-policy.schema.json": dataPolicy,
+    "governance-policy.schema.json": schema("governance-policy"),
+    "skill-policy.schema.json": schema("skill-policy"),
+  },
+});
+const validPolicy = lazySchema(dataPolicy);
 export const hash = (data: unknown) => digest(JSON.stringify(data));
 
 export const paths = {
@@ -41,7 +46,7 @@ function readPolicy(
 
 export function retention(db: Pick<Journal, "root">): Data {
   const cfg: Data = readPolicy(db, "data", null);
-  check(ajv.validate("data-policy.schema.json", cfg), "Invalid data policy");
+  check(validPolicy(cfg), "Invalid data policy");
   return cfg;
 }
 

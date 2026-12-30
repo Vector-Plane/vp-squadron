@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import semver from "semver";
 import { Journal, readJournalSnapshot } from "../storage/journal.js";
 import { type Data } from "../domain/record.js";
@@ -25,7 +25,7 @@ interface State {
   pending: { action: string; planId: string; target: Reference } | null;
   steps: string[];
 }
-const schema = new Ajv({ strict: true }).compile<State>(
+const schema = lazySchema<State>(
   JSON.parse(
     fs.readFileSync(safe(pkg, "schemas/distribution.schema.json"), "utf8"),
   ),

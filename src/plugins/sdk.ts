@@ -1,4 +1,4 @@
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { readFileSync } from "node:fs";
 import semver from "semver";
 import { pkg, safe, check, digest } from "../policies/files.js";
@@ -134,9 +134,8 @@ export interface ReadAdapter {
   restore(snapshot: Checkpoint): void;
   drain(): void;
 }
-const validator = new Ajv({ strict: true });
 function schema(suffix: string) {
-  return validator.compile(
+  return lazySchema(
     JSON.parse(
       readFileSync(
         safe(pkg, "schemas/plugin" + suffix + ".schema.json"),
@@ -276,7 +275,7 @@ const outputRules = Object.fromEntries(
     ] as const
   ).map(([name, required, type]) => [
     name,
-    validator.compile({
+    lazySchema({
       type: "object",
       required,
       additionalProperties: false,

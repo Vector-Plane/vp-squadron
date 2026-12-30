@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { Ajv } from "ajv";
+import { lazySchema } from "../../policies/schema.js";
 import { privateDirectory } from "../../config/local.js";
 import { leakedLogin } from "../../domain/execution.js";
 import { atomic, check, digest, id } from "../../policies/files.js";
@@ -64,9 +64,9 @@ const runs = {
     failure: text,
   }),
 };
-const ajv = new Ajv({ strict: true, allowUnionTypes: true });
+const unions = { unions: true };
 // Written by the first builds: one number for each run.
-const wellFormedFirst = ajv.compile<
+const wellFormedFirst = lazySchema<
   Omit<Held, "version" | "runs"> & { runs: Record<string, number> }
 >(
   object({
@@ -81,8 +81,9 @@ const wellFormedFirst = ajv.compile<
       additionalProperties: { type: "integer", minimum: 0 },
     },
   }),
+  unions,
 );
-const wellFormed = ajv.compile<Held>(
+const wellFormed = lazySchema<Held>(
   object({
     version: { const: 2 },
     root: { type: "string" },
@@ -92,8 +93,9 @@ const wellFormed = ajv.compile<Held>(
     next,
     runs,
   }),
+  unions,
 );
-const wellFormedLimit = ajv.compile<Limit>(
+const wellFormedLimit = lazySchema<Limit>(
   object({
     version: { const: 1 },
     limitMicroUsd: { type: ["integer", "null"], minimum: 0 },
@@ -107,6 +109,7 @@ const wellFormedLimit = ajv.compile<Limit>(
       }),
     },
   }),
+  unions,
 );
 
 interface Held {

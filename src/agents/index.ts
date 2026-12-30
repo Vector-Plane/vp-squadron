@@ -1,5 +1,5 @@
 import { recommendations } from "./models.js";
-import { Ajv } from "ajv";
+import { errorsText, lazySchema } from "../policies/schema.js";
 import { load } from "../domain/record.js";
 import { pkg, check, safe } from "../policies/files.js";
 import { localRegistry } from "../adapters/index.js";
@@ -33,7 +33,6 @@ const profileSchema = {
   knowledge: requiredList,
   qualificationEvidence: list,
 };
-const ajv = new Ajv({ strict: true });
 const object = (properties: Record<string, unknown>) => ({
   type: "object",
   properties,
@@ -41,7 +40,7 @@ const object = (properties: Record<string, unknown>) => ({
   additionalProperties: false,
 });
 const registrySchema = (fields: Record<string, unknown>) =>
-  ajv.compile(
+  lazySchema(
     object({
       version: { const: 1 },
       profiles: { type: "array", minItems: 1, items: object(fields) },
@@ -75,7 +74,7 @@ interface Policy {
   weights: Record<string, Record<string, number>>;
   effort: Record<string, number>;
 }
-const policySchema = ajv.compile<Policy>(
+const policySchema = lazySchema<Policy>(
   object({
     version: { const: 1 },
     residency: { const: "local" },
@@ -96,7 +95,7 @@ export function agents(): Profile[] {
   const data = load(safe(pkg, "config/profiles/specialists.yaml"));
   check(
     validate(data),
-    "Invalid specialist registry " + ajv.errorsText(validate.errors),
+    "Invalid specialist registry " + errorsText(validate.errors),
   );
   const profiles = (data as { profiles: Profile[] }).profiles;
   for (const field of ["id", "role"] as const) {
@@ -158,7 +157,7 @@ function routingPolicy() {
   const policy = load(safe(pkg, "config/routing/default.yaml"));
   check(
     policySchema(policy),
-    "Invalid routing policy " + ajv.errorsText(policySchema.errors),
+    "Invalid routing policy " + errorsText(policySchema.errors),
   );
   return policy;
 }

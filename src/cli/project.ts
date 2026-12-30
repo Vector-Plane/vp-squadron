@@ -1,43 +1,22 @@
 import { continuityView } from "../domain/continuity.js";
 import { installExtension } from "../intelligence/registry.js";
-import { assurance } from "../assurance/index.js";
-import { intentHistory } from "../assurance/history.js";
-import { skillsCommand } from "../skills/index.js";
-import { pluginsCommand } from "../plugins/index.js";
-import { hostsCommand } from "../hosts/index.js";
-import { live } from "../live/index.js";
 import { replay } from "../control-api/state.js";
-import { startCenter } from "../control-api/index.js";
 import { enforce } from "../governance/index.js";
-import { intelligence, rate } from "../intelligence/commands.js";
 import { check, id, safe, pkg } from "../policies/files.js";
 import { load, valid } from "../domain/record.js";
-import { evaluate, route, recommend } from "../agents/index.js";
 import { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
 import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
-import { lessonCommand } from "../knowledge/lessons.js";
-import { recognize, recall, find } from "../knowledge/index.js";
 import { acknowledgeCommand } from "../maestro/acknowledge.js";
 import { messageFile } from "../skills/git.js";
-import { autonomyCommand, MissionAutonomy } from "../maestro/autonomy.js";
 import { Maestro } from "../maestro/index.js";
 import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
 import { optIn } from "../adapters/runner/opt-in.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
-import { missionDrift } from "../maestro/drift.js";
-import { overtaken, scheduleCommand } from "../maestro/schedules.js";
-import { serve } from "../api/index.js";
-import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
-import { deliveryCommand, deliverySteps } from "./delivery.js";
-import { historyText } from "./intent.js";
-import { portal } from "./portal.js";
-import { verifyRun } from "./evidence.js";
-import { report } from "./reports.js";
 
 export function routeGroup(command: string) {
   const assuranceRoute =
@@ -152,7 +131,7 @@ export async function projectCommand({
       ).exchange(db, command, { ...args, query: positionals[prefix] });
     }
     if (/^live (start|status|stop)$/.test(command))
-      return await live(db, command, args);
+      return await (await import("../live/index.js")).live(db, command, args);
     if (command === "events replay") {
       const after = Number(v.after ?? 0);
       check(
@@ -173,18 +152,22 @@ export async function projectCommand({
       try {
         db.project();
       } catch (error) {
-        throw command.startsWith("schedule ") ? overtaken(error) : error;
+        if (!command.startsWith("schedule ")) throw error;
+        throw (await import("../maestro/schedules.js")).overtaken(error);
       }
     // Before the reference check, so a missing link shows as a gap.
     if (command === "intent history") {
+      const { intentHistory } = await import("../assurance/history.js");
       const view = intentHistory(db, mission);
       if (v.json || view.status === "BLOCKED") return view;
-      console.log(historyText(view));
+      console.log((await import("./intent.js")).historyText(view));
       if (view.status !== "OBSERVED") process.exitCode = 2;
       return;
     }
     if (command.startsWith("delivery "))
-      return await deliveryCommand(db, homes(), command, v);
+      return await (
+        await import("./delivery.js")
+      ).deliveryCommand(db, homes(), command, v);
     const agents = agentSupport(db, homes());
     const runMission = async (resume: boolean) => {
       enforce(db, resume ? "mission.resume" : "mission.run", mission, {
@@ -198,7 +181,7 @@ export async function projectCommand({
     const summary = trace(records);
     const by = (kind: string) => records.filter((r) => r.kind === kind);
     if (assuranceRoute || (command === "mission plan" && args.dry))
-      return assurance(
+      return (await import("../assurance/index.js")).assurance(
         db,
         command === "mission plan" ? "mission simulate" : command,
         args,
@@ -206,13 +189,33 @@ export async function projectCommand({
         agents.tasks,
       );
     if (command.startsWith("lesson "))
-      return lessonCommand(db, command, args, input);
+      return (await import("../knowledge/lessons.js")).lessonCommand(
+        db,
+        command,
+        args,
+        input,
+      );
     if (command.startsWith("schedule "))
-      return scheduleCommand(db, positionals[1], args, input);
-    if (skillRoute) return await skillsCommand(db, command, args);
-    if (pluginRoute) return await pluginsCommand(db, command, args);
-    if (hostRoute) return await hostsCommand(db, command, args);
+      return (await import("../maestro/schedules.js")).scheduleCommand(
+        db,
+        positionals[1],
+        args,
+        input,
+      );
+    if (skillRoute)
+      return await (
+        await import("../skills/index.js")
+      ).skillsCommand(db, command, args);
+    if (pluginRoute)
+      return await (
+        await import("../plugins/index.js")
+      ).pluginsCommand(db, command, args);
+    if (hostRoute)
+      return await (
+        await import("../hosts/index.js")
+      ).hostsCommand(db, command, args);
     if (command === "control-center start") {
+      const { startCenter } = await import("../control-api/index.js");
       const result = await startCenter(
         db,
         port,
@@ -223,6 +226,8 @@ export async function projectCommand({
       return result;
     }
     if (extension) {
+      const { intelligence, rate } =
+        await import("../intelligence/commands.js");
       if (command.startsWith("foundry ") && command !== "foundry discover") {
         enforce(db, "docs.read", "project");
         enforce(db, "skill.read", "foundry");
@@ -259,16 +264,23 @@ export async function projectCommand({
         return load(safe(sibling, "config/catalog.yaml"));
       case "discover":
         enforce(db, "inventory", "project");
-        return recognize(db, !!v.incremental);
-      case "knowledge query":
+        return (await import("../knowledge/index.js")).recognize(
+          db,
+          !!v.incremental,
+        );
+      case "knowledge query": {
+        const { find, recall } = await import("../knowledge/index.js");
         enforce(db, "inventory", "project");
         if (v.text !== undefined) {
           enforce(db, "docs.read", "knowledge");
           return find(db, opt("text"), v.kind as string | undefined);
         }
         return recall(db, opt("scope", "project"));
+      }
       case "capabilities evaluate":
       case "route explain": {
+        const { evaluate, recommend, route } =
+          await import("../agents/index.js");
         const request = command === "route explain";
         const policyHash = request
           ? enforce(db, "host.read", "agents recommend").policyHash
@@ -328,6 +340,9 @@ export async function projectCommand({
         return await runMission(command === "mission resume");
       case "mission autonomy":
       case "mission advance": {
+        const { autonomyCommand, MissionAutonomy } =
+          await import("../maestro/autonomy.js");
+        const { deliverySteps } = await import("./delivery.js");
         enforce(db, "mission.inspect", mission, { mission });
         const file = v.file as string | undefined;
         // An unusable file stops here, before any step.
@@ -372,6 +387,7 @@ export async function projectCommand({
         return result;
       }
       case "mission drift": {
+        const { missionDrift } = await import("../maestro/drift.js");
         const result = missionDrift(db, mission, execute, agents);
         if (result.alerts.length) process.exitCode = 2;
         return result;
@@ -428,17 +444,23 @@ export async function projectCommand({
         return by("Evidence");
       case "quality status":
         enforce(db, "conformance.read", "quality");
-        return gates(records, db.events);
+        return (await import("../quality/index.js")).gates(records, db.events);
       case "report executive":
       case "report technical":
-        return report(
+        return (await import("./reports.js")).report(
           db,
           records,
           summary.unverified,
           command === "report technical",
         );
       case "verify":
-        return verifyRun(db, records, sibling, opt("run-id"), opt("contract"));
+        return (await import("./evidence.js")).verifyRun(
+          db,
+          records,
+          sibling,
+          opt("run-id"),
+          opt("contract"),
+        );
       case "api serve": {
         const motor = new Maestro(db, mission);
         enforce(db, "mission.inspect", mission, { mission });
@@ -451,6 +473,7 @@ export async function projectCommand({
               "UNKNOWN",
           };
         };
+        const { serve } = await import("../api/index.js");
         serve(port, status).once("error", (e) => {
           db.close();
           console.error(JSON.stringify({ error: e.message }));
@@ -461,7 +484,7 @@ export async function projectCommand({
       }
       case "docs build":
       case "docs preview":
-        return portal(
+        return (await import("./portal.js")).portal(
           db,
           records,
           command === "docs preview",

@@ -1,5 +1,5 @@
 import type { Surface } from "./contracts.js";
-import { Ajv } from "ajv";
+import { lazySchema } from "../policies/schema.js";
 import { readFileSync } from "node:fs";
 import { safe, pkg, check, digest } from "../policies/files.js";
 import { load } from "../domain/record.js";
@@ -9,7 +9,7 @@ import type { Journal } from "../storage/journal.js";
 import { snapshot } from "./state.js";
 import { surfaces } from "./surfaces.js";
 
-const valid = new Ajv({ strict: true }).compile<Surface>(
+const valid = lazySchema<Surface>(
   JSON.parse(
     readFileSync(safe(pkg, "schemas/workbench-surface.schema.json"), "utf8"),
   ),

@@ -12,7 +12,7 @@ import type { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
 import { atomic, check, digest, safe } from "../policies/files.js";
 import { diagnose } from "./schedule.js";
-import { MissionQueue } from "./queue.js";
+import type { MissionQueue } from "./queue.js";
 
 const denied = {
   status: "BLOCKED",
@@ -149,6 +149,11 @@ async function serve(
   locator: string,
   agents?: Agents,
 ) {
+  // Only the service needs the whole engine. Clients just send one line.
+  const { MissionQueue } = await import("./queue.js");
+  // The queue has read the parser version. Load the parser now, so replacing
+  // the installed packages cannot mix two versions while the service runs.
+  (await import("../discovery/compiler.js")).compiler();
   // A kernel-owned exclusive address disappears on crash. It accepts no
   // commands. A separate per-launch private filesystem socket carries RPC.
   const guard = createServer((socket) => socket.destroy());

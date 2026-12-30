@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import ts from "typescript";
+import { compiler } from "../discovery/compiler.js";
 import { discover } from "../discovery/index.js";
 
 // Synthetic, versioned calibration input. No repository content enters the trial.
@@ -36,6 +36,8 @@ export function calibrate() {
       mode: 0o600,
       flag: "wx",
     });
+    // Load the parser first, so the latency covers only the inventory.
+    const { version } = compiler();
     const started = performance.now();
     const first = discover(directory);
     const elapsed = performance.now() - started;
@@ -63,7 +65,7 @@ export function calibrate() {
       host: "node",
       runtime: process.version,
       model: "NOT_APPLICABLE",
-      version: ts.version,
+      version,
       domain: "typescript",
       task: task.id,
       measuredAt: new Date().toISOString(),
