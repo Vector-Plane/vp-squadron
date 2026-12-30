@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { isUtf8 } from "node:buffer";
+import { knownFormat, shown } from "../policies/disclosure.js";
 import { check, digest, safe } from "../policies/files.js";
 import type { Data } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
@@ -87,6 +88,76 @@ const verbs = new Set(
 const types = new Set(
   "feat fix refactor perf docs style chore build ci revert".split(" "),
 );
+const code =
+  /\.(?:[cm]?[jt]sx?|java|cs|php|scala|dart|groovy|cc|cpp|cxx|hpp|vue|svelte)$/i;
+// A constructor call that ends its line, given only names, holds no value even
+// when a keyword receives it. Arguments may span several diff lines.
+const construction =
+  /^[\w-]+\s*["']?\s*[:=]\s*new\s+[A-Za-z_][\w.]*(?:<[A-Za-z_., \t]{0,200}>)?\((?:[A-Za-z_., \t]|\r?\n[ +-]){0,400}\)[;,)\]} \t]*\r?\n/;
+function refusedAt(text: string, file = "") {
+  const known = text.search(knownFormat);
+  for (const { index } of text.matchAll(new RegExp(privateValue, "gi"))) {
+    if (known >= 0 && known < index) break;
+    if (!code.test(file) || !construction.test(text.slice(index, index + 1000)))
+      return index;
+  }
+  return known;
+}
+const lineAt = (text: string, index: number) =>
+  text.slice(0, index).split("\n").length;
+// Hunk sizes decide what is a header, so changed text cannot imitate one.
+function locate(part: string, index: number) {
+  const at: { line: number | null; side: "old" | "new" } = {
+    line: null,
+    side: "new",
+  };
+  let before = 0,
+    after = 0,
+    left = 0,
+    right = 0,
+    offset = 0;
+  for (const row of part.split("\n")) {
+    if (offset > index) break;
+    offset += row.length + 1;
+    at.line = null;
+    if (left > 0 || right > 0) {
+      const mark = row[0];
+      if (mark === "\\") continue;
+      at.side = mark === "-" ? "old" : "new";
+      at.line = mark === "-" ? before : after;
+      if (mark !== "+") {
+        before++;
+        left--;
+      }
+      if (mark !== "-") {
+        after++;
+        right--;
+      }
+      continue;
+    }
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
+    if (hunk) {
+      before = Number(hunk[1]);
+      left = Number(hunk[2] ?? 1);
+      after = Number(hunk[3]);
+      right = Number(hunk[4] ?? 1);
+    }
+  }
+  return at;
+}
+// Content lines always carry a prefix, so only real headers split the diff.
+function restricted(diff: string) {
+  for (const part of diff.split(/(?<![^\n])(?=diff --git )/)) {
+    const file = /^diff --git a\/(\S+) b\/\1\n/.exec(part)?.[1] ?? "unknown";
+    const index = refusedAt(part, file);
+    if (index >= 0)
+      return {
+        file: shown(file, (name) => privateValue.test(name)),
+        ...locate(part, index),
+      };
+  }
+  return null;
+}
 export interface GitRules {
   maxSubject: number;
   scopes: string[] | null;
@@ -179,7 +250,8 @@ export function validateMessage(
       reject("english-imperative");
   }
   if ([...subject].length > rules.maxSubject) reject("subject-limit");
-  if (privateValue.test(text)) reject("sensitive-content");
+  const sensitive = refusedAt(text);
+  if (sensitive >= 0) reject("sensitive-content");
   if (
     /(?:^|[\s(])(?:#\d+|[A-Z][A-Z0-9]+-\d+|(?:fix(?:es)?|close[sd]?|resolve[sd]?|refs?|issues?)\s*:?\s*(?:#|https?:\/\/|\d))/im.test(
       text.replace(
@@ -262,6 +334,7 @@ export function validateMessage(
     status: errors.length ? "BLOCKED" : "VALID",
     scope: "message-only",
     violations: errors,
+    ...(sensitive < 0 ? {} : { sensitiveLine: lineAt(text, sensitive) }),
     messageDigest: digest(bytes),
     subjectLength: [...subject].length,
   };
@@ -555,8 +628,14 @@ function indexState(root: string) {
     "--no-color",
     "--",
   );
-  if (!diff || privateValue.test(diff) || /^Binary files /m.test(diff))
-    return { ...facts, eligible: false, reason: "restricted-or-binary-diff" };
+  const sensitiveAt = restricted(diff);
+  if (!diff || sensitiveAt || /^Binary files /m.test(diff))
+    return {
+      ...facts,
+      eligible: false,
+      reason: "restricted-or-binary-diff",
+      ...(sensitiveAt ? { sensitiveAt } : {}),
+    };
   const docs = staged.every((p) => /\.md$|^docs\//i.test(p));
   const single = staged.length === 1 ? staged[0].split("/").at(-1)! : undefined;
   const proposed = docs

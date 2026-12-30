@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { Ajv } from "ajv";
 import { parseDocument, stringify } from "yaml";
+import { knownFormat, shown } from "../policies/disclosure.js";
 import { pkg, check } from "../policies/files.js";
 export type Data = Record<string, any>;
 export interface Entry {
@@ -44,6 +45,65 @@ function scan(v: any, depth = 0) {
       scan(v[k], depth + 1);
     }
 }
+type Trail = readonly string[];
+// The owner is the closest enclosing object that names a project file.
+function strings(
+  v: any,
+  visit: (text: string, trail: Trail, owner?: string) => void,
+  trail: string[] = [],
+  owner?: string,
+) {
+  if (typeof v === "string") return visit(v, trail, owner);
+  if (!v || typeof v !== "object") return;
+  if (typeof v.path === "string") owner = v.path;
+  for (const k of Object.keys(v)) {
+    trail.push(k);
+    if (!Array.isArray(v)) visit(k, trail, owner);
+    strings(v[k], visit, trail, owner);
+    trail.pop();
+  }
+}
+function refused(text: string) {
+  try {
+    scan(text);
+    return false;
+  } catch {
+    return true;
+  }
+}
+const place = (trail: Trail, owner?: string) =>
+  "at " +
+  (trail
+    .slice(0, 12)
+    .map((part) => shown(part, refused).slice(0, 40))
+    .join(".") || "the top level") +
+  (owner === undefined ? "" : " for " + shown(owner, refused));
+// Repeats a failed scan only to say where, never what.
+function vet(v: any) {
+  try {
+    scan(v);
+  } catch (error) {
+    if ((error as Error).message === "Sensitive value rejected")
+      strings(v, (text, trail, owner) => {
+        if (refused(text))
+          throw Error("Sensitive value rejected " + place(trail, owner));
+      });
+    throw error;
+  }
+}
+// Only new history meets the full list of formats. Values the journal already
+// holds may be carried forward, or an older mission could never advance.
+export function admit(path: string, record: Entry, held: Iterable<Entry>) {
+  const found = new Map<string, string>();
+  strings(record, (text, trail, owner) => {
+    if (knownFormat.test(text) && !found.has(text))
+      found.set(text, place(trail, owner));
+  });
+  if (!found.size) return;
+  for (const old of held) strings(old, (text) => found.delete(text));
+  for (const where of found.values())
+    throw Error(`Sensitive value rejected in ${shown(path, refused)} ${where}`);
+}
 export function load(path: string): any {
   check(statSync(path).size <= 16000000, "Oversized YAML");
   const doc = parseDocument(readFileSync(path, "utf8"), {
@@ -57,7 +117,7 @@ export function load(path: string): any {
     "Unsafe or invalid YAML (check duplicate keys and tags)",
   );
   const obj = doc.toJS({ maxAliasCount: 0 });
-  scan(obj);
+  vet(obj);
   return obj;
 }
 // Matches the journal size that offline inspection and the portfolio accept.
@@ -72,7 +132,7 @@ export function loadBundle(path: string) {
 }
 export function compactBundle(data: Buffer) {
   const value = JSON.parse(data.toString("utf8"));
-  scan(value);
+  vet(value);
   // Comparing the canonical bytes also rejects repeated keys.
   check(
     data.equals(Buffer.from(JSON.stringify(value))),
@@ -81,7 +141,7 @@ export function compactBundle(data: Buffer) {
   return value;
 }
 export function valid(r: any): Entry {
-  scan(r);
+  vet(r);
   return conforms(r);
 }
 // Schema and date only. Use it for a value whose container already passed

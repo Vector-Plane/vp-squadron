@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, lstatSync } from "node:fs";
 import semver from "semver";
+import { knownFormat } from "../policies/disclosure.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
 import { load, type Data } from "../domain/record.js";
 import type { ProjectView } from "../domain/journal.js";
@@ -105,6 +106,13 @@ export function inspect(
   pins = trust(),
 ): Package {
   const first = files(path);
+  // An installed package stays readable under the rule that admitted it.
+  if (!installed)
+    for (const name of names.filter((n) => n.endsWith(".md")))
+      check(
+        !knownFormat.test(readFileSync(safe(path, name), "utf8")),
+        "Suspicious package text",
+      );
   const manifest = definePlugin(load(safe(path, "plugin.yaml")));
   const { metadata: m, spec: s } = manifest;
   const ops = load(safe(path, s.entrypoint));

@@ -13,6 +13,7 @@ import { atomic, check, safe, digest } from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
 import { ProjectionSeals } from "./seals.js";
 import {
+  admit,
   conforms,
   valid,
   load,
@@ -501,6 +502,7 @@ export class Journal implements MissionJournal {
         );
       let previous = this.events.at(-1)?.spec.digest ?? "GENESIS";
       const append = ({ path, record, action }: Change) => {
+        admit(path, record, this.records.values());
         const filename = safe(this.book, key(path));
         if (existsSync(filename))
           check(

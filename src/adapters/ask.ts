@@ -1,5 +1,6 @@
 import { enforce } from "../governance/index.js";
 import { installations, type Installation } from "../hosts/discovery.js";
+import { knownFormat } from "../policies/disclosure.js";
 import { check, digest } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
 
@@ -58,8 +59,13 @@ export function agentCapabilities(db: Journal) {
 }
 
 const maxBytes = 8192;
-export const sensitive =
+const question =
   /private[ _-]?key|bearer\s+\S|(?:authorization|cookie|token|password|passwd|secret|credential|api[ _-]?key|access[ _-]?key)["']?\s*[:=]|:\/\/[^\s/]+@|(?:gh[pousr]_|github_pat_|AKIA|ASIA|sk-|AIza|xox[baprs]-)[\w-]{8,}|[\w+/=-]{42,}/i;
+// The formats keep their real case. The rest ignores case.
+export const sensitive = new RegExp(
+  `${question.source}|(?-i:${knownFormat.source})`,
+  "i",
+);
 
 function blocked(reason: string) {
   return {

@@ -31,6 +31,10 @@ Limits to know before you rely on this:
 - The sandbox does not protect against a kernel or bubblewrap vulnerability.
 - Both programs document or publish that they use `HTTPS_PROXY`. A run of either real program behind this proxy has not been verified. If one ignored it, its calls would fail. They would not leave by another route.
 
+## Credential formats
+
+New journal records are checked against the format list in `src/policies/disclosure.ts`, in addition to the older rule. A refusal names the field, and the project file when the record holds one, never the value. Existing journals, backups, runbooks, handoffs and installed packages keep the older rule and remain readable, so an old value can still be present and may be carried into later records. The discovery inventory also keeps its own rule because it feeds the project fingerprint.
+
 ## Agent run spending record
 
 Squadron does not guarantee the spending total of agent runs once the journal has changed. Compare it with the provider account. These gaps are known and open:

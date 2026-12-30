@@ -179,6 +179,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Policy explanations | 🟡 Tool authorization | 🟡 Session revocation |
 | 🟡 Approval tracking | 🟡 Capability restrictions | ⬜ Device passkeys |
 | ⬜ Grant epochs | 🟡 Native process sandboxing | ⬜ Architecture Guardian |
+| | | ✅ Shared credential formats |
 
 </details>
 
@@ -199,7 +200,7 @@ You can use any of these tools independently. No native integration is required.
 | Git | Isolation | Automation |
 | --- | --- | --- |
 | ✅ Git worktree preflight | ⬜ Worktree leases | ⬜ Pull request automation |
-| 🟡 Commit message validation | ✅ Isolated agent checkouts | ⬜ CI feedback |
+| ✅ Commit message validation | ✅ Isolated agent checkouts | ⬜ CI feedback |
 | 🟡 Staged change review | ⬜ Merge coordination | ⬜ Automated code review |
 
 ### Plugin Engine & SDK
