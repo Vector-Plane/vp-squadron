@@ -15,6 +15,7 @@ import { check, digest, safe } from "../policies/files.js";
 import type { Data } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
 import { decide } from "../governance/index.js";
+import { diffRows, wrappedValue } from "./diff-lines.js";
 
 const binary = "/usr/bin/git";
 const machine = {
@@ -94,54 +95,47 @@ const code =
 // when a keyword receives it. Arguments may span several diff lines.
 const construction =
   /^[\w-]+\s*["']?\s*[:=]\s*new\s+[A-Za-z_][\w.]*(?:<[A-Za-z_., \t]{0,200}>)?\((?:[A-Za-z_., \t]|\r?\n[ +-]){0,400}\)[;,)\]} \t]*\r?\n/;
+const everyPrivateValue = new RegExp(privateValue, "gi");
 function refusedAt(text: string, file = "") {
   const known = text.search(knownFormat);
-  for (const { index } of text.matchAll(new RegExp(privateValue, "gi"))) {
+  for (const { index } of text.matchAll(everyPrivateValue)) {
     if (known >= 0 && known < index) break;
     if (!code.test(file) || !construction.test(text.slice(index, index + 1000)))
       return index;
   }
   return known;
 }
+// The same rules, only for a match that ends in the text after `below`.
+const crosses = (text: string, below: number, file: string) =>
+  [...text.matchAll(everyPrivateValue)].some(
+    ({ index, 0: found }) =>
+      index < below &&
+      index + found.length > below &&
+      (!code.test(file) || !construction.test(text.slice(index) + "\n")),
+  );
+// Where a value starts, or the line of its name when the value is below it.
+function sensitiveIn(text: string, file = "") {
+  const index = refusedAt(text, file);
+  if (index >= 0) return { index, side: null };
+  const wrapped = wrappedValue(text, (joined, below) =>
+    crosses(joined, below, file),
+  );
+  return { index: wrapped?.row.offset ?? -1, side: wrapped?.side ?? null };
+}
 const lineAt = (text: string, index: number) =>
   text.slice(0, index).split("\n").length;
-// Hunk sizes decide what is a header, so changed text cannot imitate one.
-function locate(part: string, index: number) {
+// A context line belongs to both versions. `side` says which one was read.
+function locate(part: string, index: number, side: "old" | "new" | null) {
   const at: { line: number | null; side: "old" | "new" } = {
     line: null,
     side: "new",
   };
-  let before = 0,
-    after = 0,
-    left = 0,
-    right = 0,
-    offset = 0;
-  for (const row of part.split("\n")) {
-    if (offset > index) break;
-    offset += row.length + 1;
+  for (const row of diffRows(part)) {
+    if (row.offset > index) break;
     at.line = null;
-    if (left > 0 || right > 0) {
-      const mark = row[0];
-      if (mark === "\\") continue;
-      at.side = mark === "-" ? "old" : "new";
-      at.line = mark === "-" ? before : after;
-      if (mark !== "+") {
-        before++;
-        left--;
-      }
-      if (mark !== "-") {
-        after++;
-        right--;
-      }
-      continue;
-    }
-    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
-    if (hunk) {
-      before = Number(hunk[1]);
-      left = Number(hunk[2] ?? 1);
-      after = Number(hunk[3]);
-      right = Number(hunk[4] ?? 1);
-    }
+    if (row.mark === null) continue;
+    at.side = side ?? (row.mark === "-" ? "old" : "new");
+    at.line = row[at.side];
   }
   return at;
 }
@@ -149,12 +143,11 @@ function locate(part: string, index: number) {
 export function restricted(diff: string) {
   for (const part of diff.split(/(?<![^\n])(?=diff --git )/)) {
     const file = /^diff --git a\/(\S+) b\/\1\n/.exec(part)?.[1] ?? "unknown";
-    const index = refusedAt(part, file);
-    if (index >= 0)
-      return {
-        file: shown(file, (name) => privateValue.test(name)),
-        ...locate(part, index),
-      };
+    const { index, side } = sensitiveIn(part, file);
+    if (index >= 0) {
+      const at = locate(part, index, side);
+      return { file: shown(file, (name) => privateValue.test(name)), ...at };
+    }
   }
   return null;
 }
@@ -250,7 +243,7 @@ export function validateMessage(
       reject("english-imperative");
   }
   if ([...subject].length > rules.maxSubject) reject("subject-limit");
-  const sensitive = refusedAt(text);
+  const sensitive = sensitiveIn(text).index;
   if (sensitive >= 0) reject("sensitive-content");
   if (
     /(?:^|[\s(])(?:#\d+|[A-Z][A-Z0-9]+-\d+|(?:fix(?:es)?|close[sd]?|resolve[sd]?|refs?|issues?)\s*:?\s*(?:#|https?:\/\/|\d))/im.test(
