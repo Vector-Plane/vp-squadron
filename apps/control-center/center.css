@@ -662,6 +662,33 @@ tr:hover td {
   font-size: 13px;
   text-align: center;
 }
+#service {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--warnbg);
+  overflow-wrap: anywhere;
+}
+#service p {
+  margin: 0;
+  padding: 10px 22px;
+}
+#service p + p {
+  padding-top: 0;
+  color: var(--dim);
+}
+#service p:empty {
+  padding: 0;
+}
+#service p:empty + p {
+  padding-top: 10px;
+}
+#service[data-state="UNREACHABLE"],
+#service[data-state="STOPPED"] {
+  background: var(--failbg);
+}
 #notice {
   font-size: 13px;
   color: var(--ink);

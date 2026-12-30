@@ -7,7 +7,7 @@ import { timingSafeEqual, randomUUID } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { check, safe, pkg, digest } from "../policies/files.js";
 import { decide, enforce, audit } from "../governance/index.js";
-import type { Journal } from "../storage/journal.js";
+import { Journal } from "../storage/journal.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { Maestro } from "../maestro/index.js";
 import {
@@ -20,6 +20,7 @@ import {
   settleCommands,
 } from "../maestro/commands.js";
 import { openCommand } from "../domain/continuity.js";
+import { Farewell, ServiceMonitor, type Mode } from "./mode.js";
 import { ServiceKey, random } from "./pairing.js";
 import { bundle } from "../runbook/index.js";
 import { refreshPlan } from "../hosts/index.js";
@@ -47,6 +48,11 @@ function json(res: ServerResponse, status: number, value: unknown) {
     "Content-Type": "application/json; charset=utf-8",
   });
   res.end(JSON.stringify(value));
+}
+function refuse(res: ServerResponse, mode: Mode) {
+  if (mode.status === "READY") return false;
+  json(res, 503, { error: mode.message + " " + mode.next, service: mode });
+  return true;
 }
 async function body(req: IncomingMessage) {
   if (
@@ -234,7 +240,7 @@ async function perform(
   }
 }
 export async function startCenter(
-  db: Journal,
+  opened: Journal,
   port: number,
   workbench = false,
   enableLive = false,
@@ -247,8 +253,12 @@ export async function startCenter(
     process.platform !== "win32" && process.getuid,
     "Private file permissions require a POSIX host",
   );
-  admitWriter(db.root);
-  enforce(db, "center.start", "loopback");
+  admitWriter(opened.root);
+  enforce(opened, "center.start", "loopback");
+  // Every later write proves that it still reaches the journal at this path.
+  const monitor = new ServiceMonitor(opened.root);
+  opened.close();
+  const db = new Journal(opened.root, false, false, monitor.verifyOwner);
   const host = "127.0.0.1:" + port,
     origin = "http://" + host;
   const folder = safe(db.root, ".squadron");
@@ -261,7 +271,10 @@ export async function startCenter(
   const keyName = workbench
     ? ".squadron/workbench.key"
     : ".squadron/center.key";
-  const manager = new LiveManager(db, () => mayInspect(db));
+  const manager = new LiveManager(
+    db,
+    () => monitor.recent(db).reads && mayInspect(db),
+  );
   const sessions = new Map<string, number>();
   let owner: string | undefined;
   let expires: ReturnType<typeof setTimeout> | undefined;
@@ -300,7 +313,8 @@ export async function startCenter(
       connectionsCheckingInterval: 2000,
     },
     async (req, res) => {
-      let ownerView = false;
+      let ownerView = false,
+        trusted = false;
       try {
         const now = Date.now();
         if (now - windowStart >= 60000) {
@@ -342,7 +356,7 @@ export async function startCenter(
           return;
         }
         if (req.method === "GET" && url === "/api/health")
-          return json(res, 200, { status: "READY" });
+          return json(res, 200, { status: monitor.recent(db).status });
         if (
           req.headers["sec-fetch-site"] &&
           req.headers["sec-fetch-site"] !== "same-origin"
@@ -373,8 +387,11 @@ export async function startCenter(
             return json(res, 401, {
               error: "Pair with the current private key file",
             });
+          trusted = true;
           if (decide(db, "center.read", "snapshot").decision !== "ALLOW")
             return json(res, 403, { error: "Access restricted by policy" });
+          const mode = monitor.observe(db);
+          if (!mode.reads && refuse(res, mode)) return;
           const session = random();
           sessions.set(digest(session), Date.now() + 1800000);
           return json(res, 200, { session });
@@ -384,6 +401,7 @@ export async function startCenter(
         );
         if (!auth || !sessions.has(digest(auth[1])))
           return json(res, 401, { error: "Pairing required" });
+        trusted = true;
         ownerView =
           req.method === "GET" &&
           url === "/api/workbench" &&
@@ -391,6 +409,7 @@ export async function startCenter(
         if (post && url === "/api/logout") {
           if (owner === digest(auth[1])) stopSharing();
           sessions.delete(digest(auth[1]));
+          res.once("finish", () => farewell.told(digest(auth[1])));
           return json(res, 200, { status: "ENDED" });
         }
         // An owner must be able to terminate transmission even after losing
@@ -410,6 +429,13 @@ export async function startCenter(
         if (decide(db, "center.read", "snapshot").decision !== "ALLOW") {
           if (ownerView) stopSharing();
           return json(res, 403, { error: "Access restricted by policy" });
+        }
+        const mode = monitor.observe(db);
+        if (mode.status === "STOPPING")
+          res.once("finish", () => farewell.told(digest(auth[1])));
+        if ((post || !mode.reads) && refuse(res, mode)) {
+          if (ownerView) stopSharing();
+          return;
         }
         const cursor = /^\/api\/replay(?:\?after=([0-9]{1,12}))?$/.exec(url);
         if (
@@ -444,7 +470,10 @@ export async function startCenter(
               return json(res, 200, planningView(db));
             if (url === "/api/git") return json(res, 200, gitSummary(db));
             if (url === "/api/workbench")
-              return json(res, 200, workbenchView(db, enableLive));
+              return json(res, 200, {
+                ...workbenchView(db, enableLive),
+                service: mode,
+              });
             if (url === "/api/exchange") {
               return json(
                 res,
@@ -454,6 +483,7 @@ export async function startCenter(
             }
           }
           if (post && data) {
+            if (refuse(res, monitor.observe(db, true))) return;
             db.current();
             if (url === "/api/live") {
               const caller = digest(auth[1]);
@@ -528,7 +558,7 @@ export async function startCenter(
               error: "Cursor ahead of this journal",
               sequence: db.seq,
             });
-          return json(res, 200, snapshot(db, after));
+          return json(res, 200, { ...snapshot(db, after), service: mode });
         }
         if (post && url === "/api/action") {
           const payload = await body(req);
@@ -540,12 +570,15 @@ export async function startCenter(
             return json(res, 403, {
               error: "Project policy restricts control commands",
             });
+          if (refuse(res, monitor.observe(db, true))) return;
           db.current();
           return await perform(db, payload, res, active);
         }
         return json(res, 404, { error: "Unknown local route" });
       } catch {
         if (ownerView) stopSharing();
+        const mode = trusted ? monitor.observe(db) : null;
+        if (mode && !mode.reads && refuse(res, mode)) return;
         return json(res, 409, {
           error: "Refresh and inspect the journal, policy or active lease",
         });
@@ -572,7 +605,7 @@ export async function startCenter(
   // Leave interrupted supervisor work for the supervisor or an explicit resume.
   let reviewed = -1;
   const settle = () => {
-    if (active.size) return;
+    if (active.size || monitor.observe(db).status !== "READY") return;
     try {
       const writer = db.writerStatus();
       if (writer && writer.expires > Date.now()) return;
@@ -590,19 +623,33 @@ export async function startCenter(
   };
   settle();
   const settling = setInterval(settle, 5000).unref();
-  const stop = () => {
-    stopSharing();
+  const farewell = new Farewell(() => {
     sessions.clear();
     server.close();
     server.closeAllConnections();
+  });
+  let forced: NodeJS.Signals | undefined;
+  const stop = (signal: NodeJS.Signals) => {
+    if (monitor.stopping) {
+      forced = signal;
+      return farewell.end();
+    }
+    monitor.stopping = true;
+    stopSharing();
+    const now = Date.now();
+    farewell.begin(
+      [...sessions].filter(([, until]) => until > now).map(([k]) => k),
+    );
   };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
   server.once("close", () => {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
     clearInterval(settling);
     service.close();
+    // A repeated signal does not wait for a mission that is still running.
+    if (forced && active.size) process.kill(process.pid, forced);
   });
   return {
     status: "LISTENING",

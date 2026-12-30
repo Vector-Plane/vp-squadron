@@ -110,11 +110,7 @@ const button = (action, title, mission = "", glyph = "", primary = false) =>
   action +
   '" data-mission="' +
   esc(mission) +
-  '" ' +
-  (!s.permissions[action]
-    ? 'disabled title="Project policy restricts this action"'
-    : "") +
-  ">" +
+  '">' +
   (glyph ? icon(glyph) : "") +
   title +
   "</button>";
@@ -214,6 +210,7 @@ let session = "",
   serial = 0,
   refreshId = 0,
   online = false,
+  service = { status: "CHECKING" },
   refreshing = false;
 const route = () =>
   Object.hasOwn(pages, location.hash.slice(1))
@@ -790,6 +787,7 @@ function render() {
   $("#content").innerHTML =
     parts.join("") +
     '<p id="empty-filter" class="empty" hidden>No matching rows. Clear the filter to show everything.</p>';
+  guardActions();
   filter();
 }
 // Filter the entire authorized snapshot before slicing each independent group.
@@ -871,19 +869,118 @@ function filter() {
   }
   $("#empty-filter").hidden = !q || count > 0;
 }
-function connection(live) {
-  online = live;
+const labels = {
+  READY: "Connected",
+  CHECKING: "Checking",
+  STALE: "Not updated",
+  DEGRADED: "Degraded",
+  STOPPING: "Stopping",
+  STOPPED: "Stopped",
+  UNREACHABLE: "No response",
+};
+const age = (from) => {
+  const seconds = Math.max(
+    0,
+    Math.floor((Date.now() - Date.parse(from)) / 1000),
+  );
+  if (seconds < 60) return seconds + " s ago";
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60
+    ? minutes + " min ago"
+    : Math.floor(minutes / 60) + " h " + (minutes % 60) + " min ago";
+};
+// Only a full answer that is still recent counts as current data.
+const fresh = () =>
+  service.status === "READY" ||
+  (service.status === "DEGRADED" && service.reads === true);
+function write(selector, text) {
+  if ($(selector).textContent !== text) $(selector).textContent = text;
+}
+function setService(next) {
+  const recovered =
+    next.status === "READY" && !["READY", "CHECKING"].includes(service.status);
+  service = next;
+  online = next.status === "READY";
+  $("#connection").dataset.live = online ? "yes" : "no";
+  write("#connection", labels[next.status]);
+  $("#service").dataset.state = next.status;
+  // The text is a live region, so it changes only with the reason.
+  write(
+    "#service-text",
+    [next.message, next.next].filter((v) => typeof v === "string").join(" "),
+  );
+  if (recovered) notice("Connected again. The data is current.", "ok");
+  guardActions();
   reviewValidity();
-  $("#connection").textContent = live ? "Connected" : "Reconnecting";
-  $("#connection").dataset.live = live ? "yes" : "no";
-  $("#updated").textContent = live
-    ? "Synced " + clock(s.at)
-    : "Stale · Last sync " + clock(s.at);
+  showAge();
+}
+function showAge() {
+  if (!s) return;
+  const old = !fresh();
+  write(
+    "#updated",
+    old
+      ? "Stale · Last sync " + clock(s.at) + " · " + age(s.at)
+      : "Synced " + clock(s.at),
+  );
+  $("#service-age").hidden = !old;
+  if (old)
+    write(
+      "#service-age",
+      "Showing old data from " + clock(s.at) + " · " + age(s.at),
+    );
+}
+function guardActions() {
+  if (!s) return;
+  const focused = document.activeElement;
+  for (const b of document.querySelectorAll("[data-do]")) {
+    const allowed = s.permissions[b.dataset.do] === true;
+    b.disabled = !online || !allowed;
+    b.title = !allowed
+      ? "Project policy restricts this action"
+      : online
+        ? ""
+        : "Unavailable until the service is ready";
+  }
+  if (!online) $("#confirm").disabled = true;
+  if (focused?.disabled)
+    (panel.hidden ? $("#content") : $("#action-title")).focus({
+      preventScroll: true,
+    });
+}
+// What a failed read proves. A lost connection is an operator stop only after
+// this service said that it was stopping.
+function explain(e) {
+  if (e.service) return e.service;
+  const leaving = ["STOPPING", "STOPPED"].includes(service.status);
+  if (e.lost === "connection" && leaving)
+    return service.status === "STOPPED"
+      ? service
+      : {
+          status: "STOPPED",
+          message:
+            "The operator stopped this service at " + clock(Date.now()) + ".",
+          next: "Start it again and pair to continue.",
+        };
+  if (e.lost)
+    return leaving
+      ? service
+      : {
+          status: "UNREACHABLE",
+          message: "No response from the local service. It may have crashed.",
+          next: "Check its terminal. This page keeps trying.",
+        };
+  return {
+    status: "STALE",
+    message: "The service answered but this view was not updated.",
+    next: e.message,
+  };
 }
 function reset(message = "") {
   ++serial;
   ++refreshId;
   online = false;
+  service = { status: "CHECKING" };
   refreshing = false;
   session = "";
   s = null;
@@ -899,6 +996,9 @@ function reset(message = "") {
   $("#updated").textContent = "";
   $("#connection").textContent = "";
   $("#connection").dataset.live = "no";
+  $("#service").dataset.state = "";
+  $("#service-text").textContent = "";
+  $("#service-age").textContent = "";
   $("#search").value = "";
   $("#mission").value = "";
   $("#action-warning").textContent = "";
@@ -909,6 +1009,10 @@ function reset(message = "") {
   notice();
   $("#key").focus();
 }
+const lost = (e) =>
+  Object.assign(Error("No response from the local service."), {
+    lost: e.name === "TimeoutError" ? "time" : "connection",
+  });
 async function request(route, payload) {
   const g = serial;
   const res = await fetch("/api/" + route, {
@@ -924,6 +1028,8 @@ async function request(route, payload) {
         : {}),
     },
     body: payload ? JSON.stringify(payload) : undefined,
+  }).catch((e) => {
+    throw lost(e);
   });
   if (route === "logout") return res.ok || res.status === 401;
   if (g !== serial) throw Error("Session changed");
@@ -937,19 +1043,27 @@ async function request(route, payload) {
     );
     throw Error("Access denied");
   }
-  const data = await res.json();
+  const data = await res.json().catch((e) => {
+    throw e.name === "SyntaxError" ? Error("Unreadable answer.") : lost(e);
+  });
   if (g !== serial) throw Error("Session changed");
-  if (!res.ok) {
-    throw Error(data.error || "Review the local service status");
-  }
+  if (!res.ok)
+    throw Object.assign(
+      Error(data.error || "Review the local service status"),
+      res.status === 503 && Object.hasOwn(labels, data.service?.status)
+        ? { service: data.service }
+        : {},
+    );
   return data;
 }
 async function loadCatalog() {
   const g = serial;
   try {
     catalog = await request("extensions");
-  } catch {
+  } catch (e) {
     if (g !== serial) return;
+    // The next read explains a service that cannot answer.
+    if (e.service || e.lost) return;
     catalog = {};
     notice(
       "Could not load the extension registry. Check local policy.",
@@ -986,6 +1100,22 @@ function refreshView() {
     el.scrollLeft = previous.left;
     if (previous.focused) el.focus({ preventScroll: true });
   }
+  // Rendering replaces the buttons, so give focus back to the same one.
+  if (
+    focused?.isConnected ||
+    !focused?.matches("button[data-do], button[data-detail]")
+  )
+    return;
+  const { do: action, mission, detail, task } = focused.dataset;
+  const same = [...document.querySelectorAll("#content button")].find(
+    (b) =>
+      b.dataset.do === action &&
+      b.dataset.mission === mission &&
+      b.dataset.detail === detail &&
+      b.dataset.task === task &&
+      !b.disabled,
+  );
+  (same ?? $("#content")).focus({ preventScroll: true });
 }
 async function sync(force = false) {
   if (!session || (refreshing && !force)) return;
@@ -996,14 +1126,13 @@ async function sync(force = false) {
     if (id !== refreshId || !session || (s && s.sequence > data.sequence))
       return;
     const change =
-      force || !online || s?.sequence !== data.sequence || viewChanged(data);
+      force || !fresh() || s?.sequence !== data.sequence || viewChanged(data);
     const known = new Map(
       [...events, ...data.events].map((e) => [e.sequence, e]),
     );
     events = [...known.values()].slice(-50);
     s = data;
-    if (!online && $("#notice").dataset.tone === "offline") notice();
-    connection(!document.hidden);
+    setService(document.hidden ? { status: "CHECKING" } : data.service);
     $("#cursor").textContent = "Journal #" + s.sequence + " · " + s.project.id;
     if (change) {
       refreshView();
@@ -1012,11 +1141,14 @@ async function sync(force = false) {
   } catch (e) {
     if (id !== refreshId) return;
     if (s) {
-      connection(false);
-      notice("Data may be stale. Retrying locally. " + e.message, "offline");
+      setService(explain(e));
+      // The service closes soon after this answer.
+      if (service.status === "STOPPING") setTimeout(sync, 1000);
     } else if (session)
       void disconnect(
-        "Cannot read this project. Check service access and try again.",
+        e.service
+          ? e.message
+          : "Cannot read this project. Check service access and try again.",
       );
   } finally {
     if (id === refreshId) refreshing = false;
@@ -1257,7 +1389,9 @@ $("#prompt").onsubmit = async (e) => {
         (result.file ? " · " + result.file : "") +
         " · Journal #" +
         result.sequence,
-      ["BLOCKED", "FAILED", "REJECTED", "REVIEW_REQUIRED"].includes(result.status)
+      ["BLOCKED", "FAILED", "REJECTED", "REVIEW_REQUIRED"].includes(
+        result.status,
+      )
         ? "error"
         : "ok",
     );
@@ -1279,9 +1413,16 @@ $("#prompt").onsubmit = async (e) => {
 setInterval(() => {
   if (session && !document.hidden) sync();
 }, 6000);
+setInterval(() => {
+  if (!s) return;
+  // Two missed reads, or a suspended machine, end the claim of current data.
+  if (fresh() && Date.now() - Date.parse(s.at) > 15000)
+    setService({ status: "CHECKING" });
+  showAge();
+}, 1000);
 document.addEventListener("visibilitychange", () => {
   if (!session || !s) return;
-  connection(false);
+  if (fresh()) setService({ status: "CHECKING" });
   if (document.hidden) {
     ++refreshId;
     refreshing = false;

@@ -126,6 +126,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Harness inventory refresh | 🟡 Queue diagnostics | ✅ Session logout |
 | 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
 | 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
+| | ✅ Degraded and stopped states | |
 
 ### Workbench, Kanban & Squad Room 3D
 

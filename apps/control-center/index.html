@@ -68,7 +68,7 @@
               placeholder="Filter this view"
             /><kbd>/</kbd></label
           >
-          <span id="connection" role="status"></span>
+          <span id="connection"></span>
           <button
             id="theme"
             class="square"
@@ -82,6 +82,10 @@
             aria-label="Disconnect"
           ></button>
         </header>
+        <div id="service">
+          <p id="service-text" role="status"></p>
+          <p id="service-age" hidden></p>
+        </div>
         <div id="notice" role="status" hidden></div>
         <main tabindex="-1" id="content"></main>
         <footer>
@@ -128,7 +132,9 @@
         /></label>
         <div class="actions">
           <button type="button" id="cancel">Cancel</button
-          ><button type="submit" class="primary" id="confirm">Continue</button>
+          ><button type="submit" class="primary" id="confirm" disabled>
+            Continue
+          </button>
         </div>
       </form>
     </aside>

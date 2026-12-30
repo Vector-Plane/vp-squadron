@@ -27,7 +27,7 @@ export function journalCustody(root: string) {
         stat.nlink === 1n &&
         stat.uid === BigInt(uid) &&
         !(stat.mode & 0o077n),
-      "Private journal required",
+      "Private journal required. Set mode 0600 on the files in .squadron",
     );
     // Sidecars may rotate with every transaction.
     if (!suffix) {
