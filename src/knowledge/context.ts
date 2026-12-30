@@ -5,6 +5,15 @@ import { digest } from "../policies/files.js";
 // revision and the same task always give the same selection.
 const maxFiles = 40;
 const maxTextBytes = 16384;
+export const maxPromptBytes = 32768;
+export const contextLimits = {
+  promptBytes: maxPromptBytes,
+  files: maxFiles,
+  bytes: maxTextBytes,
+  // Approved lessons have their own limits. No file is left out for them.
+  lessons: 6,
+  lessonBytes: 8192,
+};
 
 export interface Sources {
   // Of the committed revision, without protected or unreadable files.
@@ -130,4 +139,56 @@ export function contextRecord(selection: Selection, base: string): Data {
     ...{ files, omitted, bytes },
   };
   return { ...offered, digest: digest(JSON.stringify(offered)) };
+}
+
+// Sizes that Squadron measures before a call. The context window of a provider
+// is not one of them.
+export interface Measured {
+  promptBytes?: number | null;
+  // The list of files. Their content is not counted.
+  offered?: { files: number; bytes: number; omitted: Record<string, number> };
+  // Only those that will be sent count.
+  lessons?: { sent: readonly Data[]; omitted: Record<string, number> };
+}
+export interface ContextAlert {
+  size: keyof typeof contextLimits;
+  // REACHED: the prompt is refused, or files or lessons were left out.
+  state: "NEAR" | "REACHED";
+  used: number;
+  limit: number;
+}
+const near = 0.8;
+
+// Measured as the limit of the lessons is.
+export const lessonSize = (sent: readonly Data[]) => ({
+  lessons: sent.length,
+  lessonBytes: Buffer.byteLength(JSON.stringify(sent)),
+});
+
+export function contextAlerts({ promptBytes, offered, lessons }: Measured) {
+  const alerts: ContextAlert[] = [];
+  const compare = (
+    size: ContextAlert["size"],
+    used: number,
+    reached: boolean,
+  ) => {
+    const limit = contextLimits[size];
+    if (reached || used >= limit * near)
+      alerts.push({ size, state: reached ? "REACHED" : "NEAR", used, limit });
+  };
+  if (typeof promptBytes === "number")
+    compare("promptBytes", promptBytes, promptBytes > maxPromptBytes);
+  if (offered) {
+    const { files, bytes, omitted } = offered;
+    compare("files", files, !!omitted.FILE_LIMIT);
+    compare("bytes", bytes, !!omitted.TEXT_LIMIT);
+  }
+  if (lessons) {
+    const size = lessonSize(lessons.sent);
+    const left = !!lessons.omitted.LIMIT;
+    const full = size.lessons === contextLimits.lessons;
+    compare("lessons", size.lessons, left && full);
+    compare("lessonBytes", size.lessonBytes, left && !full);
+  }
+  return alerts;
 }

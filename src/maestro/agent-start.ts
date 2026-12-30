@@ -5,7 +5,6 @@ import {
   isAgentTask,
   type AgentSupport,
   type AgentTask,
-  type RunInput,
   type RunRequest,
 } from "../domain/execution.js";
 import type { Data } from "../domain/record.js";
@@ -51,11 +50,13 @@ export class AgentStart {
     return this.run.records.get("tasks/" + t.id);
   }
   // What the operator saw in the plan of this task.
-  private lessons(t: Task): string[] {
+  private shown(t: Task): Data | undefined {
     const { db, records } = this.run;
     const plan = db.records.get(records.base + "simulation.yaml")?.spec;
-    const shown = plan?.agentTasks?.find((a: Data) => a.task === t.id);
-    return (shown?.lessons?.sent ?? []).map((l: Data) => String(l.digest));
+    return plan?.agentTasks?.find((a: Data) => a.task === t.id)?.lessons;
+  }
+  private lessons(t: Task): string[] {
+    return (this.shown(t)?.sent ?? []).map((l: Data) => String(l.digest));
   }
   pending(t: Task) {
     return pending(this.run.db.records, this.run.records.name, t.id);
@@ -182,13 +183,14 @@ export class AgentStart {
     });
     return Object.fromEntries(found) as Record<string, string>;
   }
-  // The accepted diffs that the task would start from, by the rule of its start.
-  // An accepted task stays in review until the next resume, so it counts here as
-  // complete. Diffs that nobody accepted yet are no reason to warn.
-  private foreseen(t: AgentTask): RunInput[] | string {
+  // The accepted diffs that the task would start from, by the rule of its start,
+  // and the tasks before it whose diff nobody accepted yet. An accepted task
+  // stays in review until the next resume, so it counts here as complete.
+  private foreseen(t: AgentTask) {
     const { db, records, graph } = this.run;
     const known = new Map(db.records);
-    const depends = agentSources(graph, t).filter((id) => {
+    const sources = agentSources(graph, t);
+    const depends = sources.filter((id) => {
       const path = records.base + "tasks/" + id + ".yaml";
       const entry = known.get(path)!;
       if (entry.spec.state === "COMPLETED") return true;
@@ -204,7 +206,49 @@ export class AgentStart {
       return true;
     });
     const history = { records: known, events: db.events };
-    return acceptedInputs(history, records.name, graph, { ...t, depends });
+    const task = { ...t, depends };
+    const inputs = acceptedInputs(history, records.name, graph, task);
+    return {
+      inputs,
+      sources,
+      missing: sources.filter((s) => !depends.includes(s)),
+    };
+  }
+  // A lesson that the plan left out for its size was not shown as sent, so the
+  // call counts it as not reviewed. Its first cause is the limit.
+  private leftOut(t: Task, omitted: Record<string, number>) {
+    const { NOT_REVIEWED: waiting = 0, ...others } = omitted;
+    const limited = Math.min(this.shown(t)?.omitted?.LIMIT ?? 0, waiting);
+    return {
+      ...others,
+      ...(limited ? { LIMIT: (others.LIMIT ?? 0) + limited } : {}),
+      ...(waiting > limited ? { NOT_REVIEWED: waiting - limited } : {}),
+    };
+  }
+  // The sizes of the next call, with the accepted diffs that exist now and only
+  // the lessons that the plan showed.
+  measured(t: AgentTask) {
+    const { provider, baseRevision, lessons } = this.next(t, null).request;
+    const { inputs, sources, missing } = this.foreseen(t);
+    const refused = typeof inputs === "string" ? inputs : null;
+    const plan = this.agents.tasks.plan(t, provider, {
+      ...{ baseRevision, lessons },
+      inputs: typeof inputs === "string" ? [] : inputs,
+    });
+    const { lessons: sent } = plan;
+    return {
+      ...plan,
+      ...(sent
+        ? { lessons: { ...sent, omitted: this.leftOut(t, sent.omitted) } }
+        : {}),
+      blockers: refused ? [...plan.blockers, refused] : plan.blockers,
+      startsFrom: sources,
+      notCounted: refused ? sources : missing,
+      unmeasured:
+        plan.unmeasured ??
+        refused ??
+        (missing.length ? "DIFF_NOT_ACCEPTED" : undefined),
+    };
   }
   // Every blocker of the next call, also while the task needs none. `held` names
   // the first one only, and that can hide one that concerns the whole mission.
@@ -223,7 +267,7 @@ export class AgentStart {
     if (open?.reason === "SETTLE_COST_FIRST") return "UNRESOLVED_COST";
     if (!this.needsCall(t)) return null;
     const given = open && answerTo(this.run.db.records, open);
-    const inputs = this.foreseen(t);
+    const { inputs } = this.foreseen(t);
     for (let other: string | undefined; ;) {
       const { request } = this.next(t, given?.subject ?? null, other);
       const refusal =

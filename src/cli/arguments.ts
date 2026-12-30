@@ -14,6 +14,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
   ["mission summary", []],
+  ["mission context", []],
   ["mission drift", ["execute"]],
   ["mission passport", []],
   ["mission validation-plan", []],
@@ -33,7 +34,7 @@ function validMissionArgs(
   const extra = missionOptions.get(raw);
   if (
     !extra ||
-    (assuranceReader(raw) && !flags.mission) ||
+    ((assuranceReader(raw) || raw === "mission context") && !flags.mission) ||
     (raw === "mission advance" &&
       (!flags.mission || (flags.file !== undefined && !flags.execute))) ||
     (raw === "mission autonomy" &&

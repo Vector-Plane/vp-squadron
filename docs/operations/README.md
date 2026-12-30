@@ -187,6 +187,35 @@ A mission with a task that had already failed ends `BLOCKED`.
 
 The mission falls back to `ASSISTED` when the mode expires, and when the policy, the request, a skill, a plugin or the agent limits of the project change. A mode in a restored copy or in a project directory that moved does not apply there. `current.reason` shows which case applies. Record the mode again to use it.
 
+## Check the size of the context
+
+`mission context --mission ID` measures what each open agent task would send, before the call. `mission plan`, `mission autonomy` and `mission advance` show the same alerts as `context`. `mission advance --execute` also prints them as one line on the standard error before its first step. In `CONTINUOUS`, later steps are not announced one by one.
+
+| Size | Limit | At the limit |
+| --- | --- | --- |
+| `promptBytes`, your prompt file | 32,768 bytes | The call is refused |
+| `files` offered to the agent | 40 | The rest is left out and counted in `omitted` |
+| `bytes` of the list of those files | 16,384 bytes | The rest is left out and counted in `omitted` |
+| `lessons` that will be sent | 6 | The rest is left out and counted in `lessonsOmitted` |
+| `lessonBytes` of those lessons | 8,192 bytes | The rest is left out and counted in `lessonsOmitted` |
+
+`NEAR` starts at 80% of a limit. `REACHED` means that a prompt is too large or that files or lessons were left out. `inputBytes` is the whole text that the agent receives: the prompt, the list of files, the lessons and, with `proposals` on, the request to suggest one. It has no limit of its own. Lessons appear only when the opt-in sends them, and only those that the plan showed count.
+
+| `status` | Meaning |
+| --- | --- |
+| `ALERT` | At least one size is near or at its limit. Exits with 2. |
+| `UNKNOWN` | A size is missing or incomplete. `reason` in the task says why. |
+| `BLOCKED` | The sizes are fine, but a call would be refused now. `blockers` in the task says why. |
+| `CLEAR` | The sizes are fine. It says nothing else: `mission advance` can still refuse, for example when a prompt changed after the plan. |
+
+A task that starts from the work of others names them in `startsFrom`. Diffs that you accepted are counted. The others are in `notCounted` with the reason `DIFF_NOT_ACCEPTED`, because their files can still change the sizes. `mission plan` counts none, because no diff exists yet. With `reach: commit` the agent gets every file, and the files are not measured.
+
+The command changes nothing in the project or the journal. To read the revision it makes a private copy in the Squadron data directory and removes it before it ends.
+
+`last` shows the tokens that the program reported for the whole last call, with every turn. They do not show how full its context window was. No program tells Squadron that value, so `providerWindow` is always `UNKNOWN`. The content of the files is not measured either.
+
+The plan fixes the prompt and the paths. To change them, plan a new mission.
+
 ## Check a mission before resuming
 
 From the authorized project directory, replace `demo` with the mission ID.

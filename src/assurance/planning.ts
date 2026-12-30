@@ -16,6 +16,7 @@ import {
   type Task,
   writesConflict,
 } from "../graph/index.js";
+import { contextAlerts } from "../knowledge/context.js";
 import { check, digest, safe } from "../policies/files.js";
 import { policy, decide } from "../governance/index.js";
 import type { ProjectView, ChangeBuilder } from "../domain/journal.js";
@@ -122,12 +123,14 @@ function inspectAgents(
     // Their accepted code goes to the provider of this task as well. The counts
     // are of the committed revision, because that code does not exist yet.
     const startsFrom = agentSources(g, t);
+    const context = contextAlerts(planned ?? {});
     agentTasks.push({
       ...{ task: t.id, reach: reachOf(t), ...planned?.offered },
       ...(planned?.lessons ? { lessons: planned.lessons } : {}),
       // Each of them can receive the files, and the code of `startsFrom`.
       providers: t.agent.providers,
       ...(startsFrom.length ? { startsFrom } : {}),
+      ...(context.length ? { context } : {}),
     });
   }
   return { blockers, agentTasks };

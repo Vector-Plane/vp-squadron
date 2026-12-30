@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import type { Data } from "../../domain/record.js";
 import { audit, decide, policy } from "../../governance/index.js";
+import { maxPromptBytes } from "../../knowledge/context.js";
 import { check, digest, safe } from "../../policies/files.js";
 import { isProtected } from "../../policies/protected.js";
 import type { Journal } from "../../storage/journal.js";
@@ -12,7 +13,6 @@ import { inScope, micro, optIn, type OptIn } from "./opt-in.js";
 import { effectiveContainment, type AgentProgram } from "./programs.js";
 import { inspectHost, locate } from "./sandbox.js";
 
-const maxPromptBytes = 32768;
 // The base policy denies outbound access by default. The project opt-in lifts
 // only that default. An explicit denial or an invalid boundary always remains.
 function authorize(db: Journal, agent: string, limits: OptIn) {
@@ -45,6 +45,12 @@ function prompt(root: string, name: string) {
     sensitive.test(text.normalize("NFKC").replace(/\p{Cf}/gu, ""))
     ? null
     : text;
+}
+
+// Null when no such file can be measured.
+export function promptSize(root: string, name: string) {
+  const stat = lstatSync(safe(root, name), { throwIfNoEntry: false });
+  return stat?.isFile() ? stat.size : null;
 }
 
 interface Request {

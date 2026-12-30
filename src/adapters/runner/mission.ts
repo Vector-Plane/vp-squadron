@@ -19,15 +19,13 @@ import {
   contextRecord,
   lessonsRecord,
   renderContext,
-  renderLessons,
   selectContext,
   type Selection,
   type Sources,
 } from "../../knowledge/context.js";
-import { proposalRequest } from "../../knowledge/proposals.js";
 import { check, digest, safe } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
-import { Authorization } from "./authorization.js";
+import { Authorization, promptSize } from "./authorization.js";
 import { Consent } from "./consent.js";
 import { execute, prepare } from "./execution.js";
 import { runDirectory } from "./index.js";
@@ -35,6 +33,7 @@ import { active, RunLedger } from "./ledger.js";
 import { lessonsFor, type LessonOffer } from "./lessons.js";
 import { optIn, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
+import { assemblePrompt } from "./prompt.js";
 import { started } from "./sandbox.js";
 import { composed, sourcesOf } from "./sources.js";
 import { committedBy, exceeded } from "./usage.js";
@@ -84,7 +83,7 @@ class ProjectRuns {
     };
   }
   // The exact accepted bytes, or the reason to refuse.
-  accepted({ inputs }: RunRequest) {
+  accepted({ inputs }: Pick<RunRequest, "inputs">) {
     const accepted: { run: string; bytes: Buffer }[] = [];
     for (const { run, diffDigest } of inputs) {
       const diff = this.diff(run, diffDigest);
@@ -199,24 +198,52 @@ class ReadyRun implements PreparedRun {
 
 class RunnerTasks implements AgentTasks {
   constructor(private readonly runs: ProjectRuns) {}
-  plan(task: AgentTask, provider: string) {
-    const resolved = this.runs.resolve(task, provider, "planned-" + task.id);
+  plan(
+    task: AgentTask,
+    provider: string,
+    start?: Pick<RunRequest, "baseRevision" | "inputs" | "lessons">,
+  ) {
+    const { runs } = this;
+    const { root } = runs.db;
+    const resolved = runs.resolve(task, provider, "planned-" + task.id);
     if (typeof resolved === "string")
-      return { blockers: [resolved], ceilingMicroUsd: 0 };
+      return {
+        ...{ blockers: [resolved], unmeasured: resolved },
+        ceilingMicroUsd: 0,
+      };
+    const { text, limits } = resolved;
     const plan = {
       blockers: resolved.blockers.map(String),
       ceilingMicroUsd: resolved.plan.ceilingMicroUsd,
+      promptBytes: promptSize(root, task.agent.prompt),
     };
+    const without = (unmeasured: string) => ({
+      ...{ ...plan, unmeasured },
+      blockers: [...plan.blockers, unmeasured],
+    });
     try {
-      const base = Worktree.inspect(this.runs.db.root);
-      const context = this.runs.context(task, base);
-      const lessons = this.runs.lessons(resolved.limits, context, base);
-      const shown = { ...plan, ...(lessons ? { lessons } : {}) };
+      const head = Worktree.inspect(root);
+      const base = start?.baseRevision ?? head;
+      if (base !== head) plan.blockers.push("BASE_REVISION_CHANGED");
+      const accepted = runs.accepted({ inputs: start?.inputs ?? [] });
+      if (typeof accepted === "string") return without(accepted);
+      const diffs = accepted.map(({ bytes }) => bytes);
+      const context = runs.context(task, base, diffs);
+      const reviewed = start?.lessons;
+      const lessons = runs.lessons(limits, context, base, diffs, reviewed);
+      const input =
+        text && assemblePrompt(limits, text, context, lessons?.sent);
+      const shown = {
+        ...plan,
+        ...(input ? { inputBytes: Buffer.byteLength(input) } : {}),
+        ...(lessons ? { lessons } : {}),
+      };
       if (!context) return shown;
       const { files, omitted } = context;
-      return { ...shown, offered: { files: files.length, omitted } };
+      const bytes = Buffer.byteLength(renderContext(context));
+      return { ...shown, offered: { files: files.length, bytes, omitted } };
     } catch {
-      return { ...plan, blockers: [...plan.blockers, "CONTEXT_UNAVAILABLE"] };
+      return without("CONTEXT_UNAVAILABLE");
     }
   }
   consented() {
@@ -302,11 +329,7 @@ class RunnerTasks implements AgentTasks {
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
       protect: limits.protect,
-      prompt:
-        text! +
-        (context ? renderContext(context) : "") +
-        renderLessons(lessons?.sent ?? []) +
-        (limits.context.proposals ? proposalRequest : ""),
+      prompt: assemblePrompt(limits, text!, context, lessons?.sent),
       proposals: limits.context.proposals,
       ...(context ? { selected: context.files.map((f) => f.path) } : {}),
       directory: this.runs.directory(run),

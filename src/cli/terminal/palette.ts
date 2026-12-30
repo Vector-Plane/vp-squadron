@@ -26,6 +26,7 @@ export const commands: readonly Command[] = [
   read("observe status", "Mission, wave and task totals"),
   read("mission status --mission ID", "State, budget and continuity"),
   read("mission autonomy --mission ID", "Mode and next allowed step"),
+  read("mission context --mission ID", "Context size of each agent task"),
   read("mission passport --mission ID", "Revision and checkpoint evidence"),
   read("mission validation-plan --mission ID", "Validation preview"),
   read("checkpoint list --mission ID", "Recorded checkpoints"),

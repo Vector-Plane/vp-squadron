@@ -151,11 +151,21 @@ export interface AgentTasks {
   plan(
     task: AgentTask,
     provider: string,
+    // What the next call starts from. Absent: the current revision, without
+    // accepted diffs, and every active lesson.
+    start?: Pick<RunRequest, "baseRevision" | "inputs" | "lessons">,
   ): {
     blockers: string[];
     ceilingMicroUsd: number;
-    // Only for a selection: how many files are offered, and why others are not.
-    offered?: { files: number; omitted: Record<string, number> };
+    // Absent when the provider cannot be used. Null when it was not measured.
+    promptBytes?: number | null;
+    // Of the whole text that the call sends.
+    inputBytes?: number;
+    // Why a size is missing. The blockers can have other causes.
+    unmeasured?: string;
+    // Only for a selection: how many files are offered, the size of their list,
+    // and why others are not.
+    offered?: { files: number; bytes: number; omitted: Record<string, number> };
     // Only if the opt-in sends lessons: their text, and why others are not sent.
     lessons?: { sent: Data[]; omitted: Record<string, number>; digest: string };
   };

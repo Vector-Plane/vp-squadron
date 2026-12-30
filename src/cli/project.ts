@@ -44,6 +44,7 @@ export function routeGroup(command: string) {
 const queries = new Set([
   "mission status",
   "mission summary",
+  "mission context",
   "checkpoint list",
   "quality status",
   "report executive",
@@ -407,17 +408,36 @@ export async function projectCommand({
           },
           agents,
         });
-        if (command === "mission advance" && execute)
-          return await autonomy.advance({
-            START_TASK: () => runMission(false),
-            RESUME: () => runMission(true),
-            ...delivery.steps,
-          });
-        return autonomyCommand(autonomy, {
-          mode: v.mode as string | undefined,
-          execute: !!execute,
-          confirm: v.confirm as string | undefined,
-        });
+        const { contextNotice } = await import("../maestro/context-use.js");
+        const notice = () => contextNotice(db, mission, agents);
+        // Before the call. The result stays the only text on the standard output.
+        const early = command === "mission advance" && execute ? notice() : {};
+        if (early.context)
+          console.error(JSON.stringify({ mission, context: early.context }));
+        const result =
+          command === "mission advance" && execute
+            ? await autonomy.advance({
+                START_TASK: () => runMission(false),
+                RESUME: () => runMission(true),
+                ...delivery.steps,
+              })
+            : autonomyCommand(autonomy, {
+                mode: v.mode as string | undefined,
+                execute: !!execute,
+                confirm: v.confirm as string | undefined,
+              });
+        return { ...result, ...notice() };
+      }
+      case "mission context": {
+        const { contextUse } = await import("../maestro/context-use.js");
+        const inspect = () =>
+          enforce(db, "mission.inspect", mission, { mission }).policyHash;
+        const policy = inspect();
+        const result = contextUse(db, mission, agents);
+        check(inspect() === policy, "Stale mission policy");
+        db.current();
+        if (result.alerts.length) process.exitCode = 2;
+        return result;
       }
       case "mission acknowledge":
         return acknowledgeCommand(db, mission, {

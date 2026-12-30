@@ -7,12 +7,9 @@ import { check, digest, id } from "../../policies/files.js";
 import {
   contextRecord,
   lessonsRecord,
-  renderContext,
-  renderLessons,
   type Selection,
   type Sources,
 } from "../../knowledge/context.js";
-import { proposalRequest } from "../../knowledge/proposals.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
@@ -30,6 +27,7 @@ import {
 import { lessonsFor } from "./lessons.js";
 import { optIn, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
+import { assemblePrompt } from "./prompt.js";
 import { started } from "./sandbox.js";
 import { countFiles, notInCommit } from "./repository.js";
 import { namedFiles, sourcesOf } from "./sources.js";
@@ -219,11 +217,7 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
       protect: limits.protect,
-      prompt:
-        text +
-        (selection ? renderContext(selection) : "") +
-        renderLessons(lessons?.sent ?? []) +
-        (limits.context.proposals ? proposalRequest : ""),
+      prompt: assemblePrompt(limits, text, selection, lessons?.sent),
       proposals: limits.context.proposals,
       ...(selection ? { selected: selection.files.map((f) => f.path) } : {}),
       root,

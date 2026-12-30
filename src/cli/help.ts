@@ -88,6 +88,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   mission advance --mission ID [--execute [--file message.txt]]
     Take the next approved step. CONTINUOUS repeats until something needs you.
     With your commit message it also prepares and checks the delivery. You commit.
+  mission context --mission ID
+    Size of the prompt, file list and lessons of each agent task against its limits. Exit 2 near one.
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
   mission summary --mission ID

@@ -7,6 +7,7 @@ import { allowedInput, enforce } from "../governance/index.js";
 import { check, digest, id } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
+import { contextLimits } from "./context.js";
 
 interface Ledger extends ProjectView {
   readonly events: readonly Entry[];
@@ -26,7 +27,10 @@ export type Standing =
 const folder = "knowledge/lessons/";
 const day = 86_400_000;
 export const validity = { defaultDays: 90, maxDays: 180 };
-const limits = { lessons: 6, bytes: 8192 };
+const limits = {
+  lessons: contextLimits.lessons,
+  bytes: contextLimits.lessonBytes,
+};
 const lessonPath = (lesson: string) => folder + lesson + ".yaml";
 
 // Only this path, written by this service, holds lessons. A record appended
