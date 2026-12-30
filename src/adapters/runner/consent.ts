@@ -327,6 +327,11 @@ export class Consent {
   grant(db: Journal, optInDigest: string, entries: Entries) {
     this.#write({ ...this.#fresh(db, entries), optInDigest });
   }
+  // Does not need the journal, so a busy writer cannot delay it.
+  revoke() {
+    const held = this.#read(this.#file);
+    if (held) this.#write({ ...held, optInDigest: null });
+  }
   #fresh(db: Journal, entries: Entries): Held {
     return {
       version: 2,

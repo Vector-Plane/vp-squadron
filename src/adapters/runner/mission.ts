@@ -333,12 +333,10 @@ class JournalBook implements RunBook {
   ) {
     // A name chosen by the program must not cost us the record of its price.
     const kept = storable(observed) ? observed : { observationsWithheld: true };
-    return this.runs.ledger.update(
+    return this.runs.ledger.conclude(
       run,
-      "AGENT_RUN_" + result.status,
-      () => ({ ...kept, ...result, automaticRetry: false }),
-      lease,
-      others,
+      { ...kept, ...result },
+      { lease, others },
     );
   }
 }

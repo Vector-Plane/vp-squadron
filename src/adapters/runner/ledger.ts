@@ -43,6 +43,45 @@ export function labels(options: Data) {
   return { taskClass, role, effort, effortApplied: "UNKNOWN" };
 }
 
+// How long to wait for the journal writer, and what to say about it.
+interface Patience {
+  ms: number;
+  notify?: (text: string) => void;
+  notice?: string;
+  advice?: string;
+}
+// Other local commands may hold the writer briefly. A mission keeps it until it
+// ends or is paused.
+const briefly: Patience = { ms: 30_000 };
+const missionMs = 30 * 60_000;
+
+// For a result that cannot be recorded yet.
+function delayed(run: string, result: Data) {
+  const { status, reason, costMicroUsd } = result;
+  const cost = Number.isSafeInteger(costMicroUsd)
+    ? (costMicroUsd / 1e6).toFixed(6)
+    : null;
+  const ended = [
+    `Agent run ${run} ended as ${status}, ${reason}.`,
+    cost === null ? "Its cost is unknown." : `Its cost was US$ ${cost}.`,
+    ...(leakedLogin(result)
+      ? [
+          "The login was exposed. Replace it at its provider before agents allow.",
+        ]
+      : []),
+  ].join(" ");
+  return {
+    notice:
+      ended +
+      " Another command keeps the journal. Waiting up to 30 minutes to record the result. Leave this command running.",
+    advice:
+      ended +
+      " Another command kept the journal, so the result was not recorded. The program is not running. " +
+      (cost === null ? "Read its cost at the provider. " : "") +
+      `When the other command has ended, use agents settle --id ${run} --budget ${cost ?? "USD"} --execute`,
+  };
+}
+
 // Run costs in the journal, kept in step with the operator record.
 export class RunLedger {
   constructor(
@@ -143,12 +182,37 @@ export class RunLedger {
       lease,
     );
   }
+  // Records the result of a call, which may already have been paid. Outside a
+  // mission it waits for one that is running in the same project.
+  async conclude(
+    run: string,
+    result: Data,
+    mission?: { lease: Lease; others: () => Change[] },
+    notify?: (text: string) => void,
+  ) {
+    if (leakedLogin(result))
+      try {
+        // An exposed login ends the consent now, whatever happens to the record.
+        await this.consent.exclusive(() => this.consent.revoke());
+      } catch {
+        // The record below ends it too, and reports what is wrong.
+      }
+    return this.update(
+      run,
+      "AGENT_RUN_" + result.status,
+      () => ({ ...result, automaticRetry: false }),
+      mission?.lease,
+      mission?.others,
+      { ms: missionMs, notify, ...delayed(run, result) },
+    );
+  }
   update(
     run: string,
     action: string,
     build: () => Data,
     lease?: Lease,
     others: () => Change[] = () => [],
+    patience = briefly,
   ) {
     return this.#record(
       action,
@@ -159,6 +223,7 @@ export class RunLedger {
         return { with: others(), spec: { ...spec, ...change } };
       },
       lease,
+      patience,
     );
   }
   // The lease keeps a run from reserving while the known runs are merged.
@@ -186,50 +251,73 @@ export class RunLedger {
     action: string,
     build: () => { with: Change[]; spec: Data },
     held?: Lease,
+    patience = briefly,
   ) {
-    return this.#leased((lease) => {
-      const built = build();
-      const { entries } = this.spending();
-      const key = this.#keyOf(built.spec);
-      const mark = randomUUID();
-      const spec: Data = {
-        ...built.spec,
-        ledgerMark: mark,
-        costRevision: (entries.get(key)?.revision ?? 0) + 1,
-      };
-      const change = this.db.change(
-        records + spec.run + ".yaml",
-        "ToolResult",
-        "agent-run-" + spec.run,
-        spec,
-        action,
-      );
-      const entry = entryOf(
-        spec,
-        genesis(this.db),
-        entries.get(key)?.at ?? null,
-      );
-      // Only the result itself revokes. A later cost change does not.
-      const revoke =
-        leakedLogin(spec) && !leakedLogin(this.find(spec.run) ?? {});
-      this.consent.around(this.db, entries, { key, mark, entry, revoke }, () =>
-        this.db.commit([...built.with, change], lease),
-      );
-    }, held);
+    return this.#leased(
+      (lease) => {
+        const built = build();
+        const { entries } = this.spending();
+        const key = this.#keyOf(built.spec);
+        const mark = randomUUID();
+        const spec: Data = {
+          ...built.spec,
+          ledgerMark: mark,
+          costRevision: (entries.get(key)?.revision ?? 0) + 1,
+        };
+        const change = this.db.change(
+          records + spec.run + ".yaml",
+          "ToolResult",
+          "agent-run-" + spec.run,
+          spec,
+          action,
+        );
+        const entry = entryOf(
+          spec,
+          genesis(this.db),
+          entries.get(key)?.at ?? null,
+        );
+        // Only the result itself revokes. A later cost change does not.
+        const revoke =
+          leakedLogin(spec) && !leakedLogin(this.find(spec.run) ?? {});
+        this.consent.around(
+          this.db,
+          entries,
+          { key, mark, entry, revoke },
+          () => this.db.commit([...built.with, change], lease),
+        );
+      },
+      held,
+      patience,
+    );
   }
-  async #leased(work: (lease: Lease) => void, held?: Lease) {
+  async #leased(
+    work: (lease: Lease) => void,
+    held?: Lease,
+    patience = briefly,
+  ) {
     if (held)
       return this.consent.exclusive(
         () => work(held),
         () => this.db.heartbeat(held),
       );
-    // Other local commands may hold the writer briefly.
-    for (let attempt = 0; ; attempt++) {
+    const from = performance.now();
+    // Another reason than a current writer does not deserve the longer wait.
+    let busy = from;
+    for (;;) {
       let lease: Lease;
       try {
         lease = this.db.lease(randomUUID(), 5000);
       } catch (error) {
-        if (attempt >= 60) throw error;
+        const now = performance.now();
+        if (Number(this.db.writerStatus()?.expires) > Date.now()) {
+          busy = now;
+          if (patience.notice) patience.notify?.(patience.notice);
+          // Said once.
+          patience = { ...patience, notice: undefined };
+        }
+        if (now - busy >= briefly.ms) throw error;
+        if (now - from >= patience.ms)
+          throw patience.advice ? Error(patience.advice) : error;
         await wait(500);
         continue;
       }

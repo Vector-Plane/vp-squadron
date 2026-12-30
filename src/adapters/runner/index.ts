@@ -180,10 +180,10 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       directory,
       base,
     });
-    await ledger.update(run, "AGENT_RUN_" + result.status, () => ({
-      ...result,
-      automaticRetry: false,
-    }));
+    await ledger.conclude(run, result, undefined, (text) =>
+      // The result itself goes to stdout.
+      console.error(JSON.stringify({ waiting: text })),
+    );
     return {
       version: 1,
       experimental: true,
