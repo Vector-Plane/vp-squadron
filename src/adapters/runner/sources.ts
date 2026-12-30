@@ -13,7 +13,7 @@ import { check } from "../../policies/files.js";
 import { isProtectedFile } from "../../policies/protected.js";
 import { ignored, PrivateRepository } from "./repository.js";
 import { started } from "./sandbox.js";
-import { maxFiles, maxTreeBytes } from "./workspace.js";
+import { files, maxFiles, maxTreeBytes } from "./workspace.js";
 
 // A crash leaves a copy of the whole revision. The name holds the process that
 // made it, so a selection that is still running is never touched.
@@ -90,6 +90,22 @@ export function composed(
       tree = step.tree;
     }
     return { tree };
+  });
+}
+
+// The files that a copy held before its agent started.
+export function startingFiles(
+  project: string,
+  data: string,
+  base: string,
+  accepted: Buffer[],
+  selected?: string[],
+) {
+  return inCopy(project, data, base, (repository, copy) => {
+    for (const diff of accepted)
+      check(repository.add(diff), "Accepted diff does not apply");
+    repository.checkout(selected);
+    return files(copy);
   });
 }
 

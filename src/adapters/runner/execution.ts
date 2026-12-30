@@ -1,6 +1,6 @@
-import { lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { privateDirectory } from "../../config/local.js";
 import { storable, type Data } from "../../domain/record.js";
 import { check, digest } from "../../policies/files.js";
@@ -15,6 +15,15 @@ import {
   type Outcome,
 } from "./sandbox.js";
 import { Worktree, type Review } from "./workspace.js";
+
+// Null if the login cannot be read, so nothing can be compared with it.
+export function loginSecrets(program: AgentProgram): string[] | null {
+  try {
+    return readLogin(program, 0)?.secrets ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function readLogin(program: AgentProgram, validUntil: number) {
   const { variable, directory, file } = program.login;
@@ -126,7 +135,7 @@ function guard(review: Review, extra: string[]) {
 }
 
 // The agent chose the name. Show it in ASCII that no terminal interprets.
-function escaped(path: string) {
+export function escaped(path: string) {
   const text = path.replace(
     /[^\x20-\x5b\x5d-\x7e]/gu,
     (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`,
@@ -195,6 +204,23 @@ function evaluate(
   };
 }
 
+// Changes that no kept diff holds. A copy that was not searched to the end may
+// hold the login, so it never counts, and neither does one with a known leak.
+function unsaved(
+  outcome: Outcome,
+  review: Review | null,
+  diff: Buffer | null,
+  leaked: boolean,
+) {
+  if (leaked || outcome.ended === "NOT_STARTED") return false;
+  if (!review?.scanned) return false;
+  if (review.violations.includes("CREDENTIAL_IN_FILES")) return false;
+  return (
+    review.violations.includes("DIFF_INCOMPLETE") ||
+    (!!review.files?.length && !diff)
+  );
+}
+
 interface Call {
   run: string;
   model: string;
@@ -245,7 +271,14 @@ export async function execute(
   if (!egress) return notStarted("EGRESS_NOT_OPENED");
   let tree: Worktree;
   try {
-    privateDirectory(directory, true);
+    privateDirectory(dirname(directory), true);
+    // Fails if it is there: a copy never passes from one run to another.
+    mkdirSync(directory, { mode: 0o700 });
+  } catch {
+    await egress.close();
+    return notStarted("WORKTREE_NOT_CREATED");
+  }
+  try {
     tree = Worktree.create(
       root,
       directory,
@@ -309,10 +342,16 @@ export async function execute(
     call.proposals && result.status === "REVIEW_REQUIRED"
       ? keepProposal(directory, report?.message ?? null)
       : null;
-  const cleaned = finished && Worktree.discard(root, directory);
+  const cleaned =
+    finished &&
+    !unsaved(outcome, review, diff, leaked) &&
+    Worktree.discard(root, directory);
+  const unverified =
+    cleaned && !review?.scanned && outcome.ended !== "NOT_STARTED";
   return {
     result: {
       ...result,
+      ...(unverified ? { copyRemoved: "NOT_VERIFIABLE" } : {}),
       ...(lessonProposal ? { lessonProposal } : {}),
       network: egress.traffic(),
       worktreeRemoved: cleaned,
@@ -325,6 +364,12 @@ export async function execute(
         result.costMicroUsd === null
           ? "BLOCKED_UNTIL_SETTLED"
           : "SUBJECT_TO_CEILING",
+      ...(unverified
+        ? {
+            notice:
+              "The working copy was deleted with its changes, because it could not be searched to the end for the login",
+          }
+        : {}),
       ...(cleaned ? {} : { next: "agents clean --id " + call.run }),
     },
   };

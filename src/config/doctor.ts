@@ -102,7 +102,12 @@ export async function diagnostics(root: string) {
       "Preserve user files. Inspect ownership, settings schema, setup journal and installed package. Restore a reviewed copy manually before setup.";
   }
   try {
-    report.project = projectStatus(root, true);
+    const project = projectStatus(root, true);
+    const runner = await import("../adapters/runner/index.js");
+    report.project = {
+      ...project,
+      ...(project.adopted ? await runner.projectCopies(root, homes()) : {}),
+    };
     report.installations = installations(root);
   } catch {
     report.status = "BLOCKED";

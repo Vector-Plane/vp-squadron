@@ -35,12 +35,18 @@ function tool(name: "chmod" | "rm", args: string[], path: string) {
 // A link given as the argument itself would be followed.
 const directoryAt = (path: string) =>
   !!lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
-const restoreAccess = (path: string) => {
+export const restoreAccess = (path: string) => {
   if (directoryAt(path)) tool("chmod", ["--recursive", "u+rwX"], path);
 };
 
-type Item = { kind: "file" | "link" | "other"; mark: string };
-function files(root: string, inspect?: (data: Buffer) => void, prefix = "") {
+export type Item = { kind: "file" | "link" | "other"; mark: string };
+// `whole` also reads hard links and nested repositories, which a review refuses
+// without reading. Anything else that is not a file stays unread.
+export function files(
+  root: string,
+  inspect?: (data: Buffer) => void,
+  { prefix = "", whole = false } = {},
+) {
   const found = new Map<string, Item>();
   let bytes = 0;
   const walk = (dir: string) => {
@@ -50,11 +56,13 @@ function files(root: string, inspect?: (data: Buffer) => void, prefix = "") {
       check(found.size < maxFiles, "Worktree exceeds the file limit");
       const absolute = join(root, path);
       const stat = lstatSync(absolute);
+      // An empty directory is in no list, and its name can hold the login too.
+      if (stat.isDirectory()) inspect?.(Buffer.from(path));
       // Keep directories out, but never ignore a nested repository.
-      if (stat.isDirectory() && entry !== ".git") walk(path + "/");
+      if (stat.isDirectory() && (whole || entry !== ".git")) walk(path + "/");
       else if (stat.isSymbolicLink())
         found.set(path, { kind: "link", mark: readlinkSync(absolute) });
-      else if (!stat.isFile() || stat.nlink !== 1)
+      else if (!stat.isFile() || (stat.nlink !== 1 && !whole))
         found.set(path, { kind: "other", mark: "" });
       else {
         const fd = openSync(
@@ -244,11 +252,16 @@ export class Worktree {
     const path = join(directory, "workspace");
     return !!lstatSync(path, { throwIfNoEntry: false });
   }
+  // Squadron creates a directory here. Leave anything else to the operator.
+  static foreign(directory: string) {
+    return (
+      Worktree.leftover(directory) && !directoryAt(join(directory, "workspace"))
+    );
+  }
   // Also used for a directory left behind by an interrupted run.
   static discard(project: string, directory: string) {
     const path = join(directory, "workspace");
-    // Squadron creates a directory here. Leave anything else to the operator.
-    if (Worktree.leftover(directory) && !directoryAt(path)) return false;
+    if (Worktree.foreign(directory)) return false;
     try {
       if (existsSync(directory)) {
         restoreAccess(path);

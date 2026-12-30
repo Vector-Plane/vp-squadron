@@ -55,7 +55,7 @@ squadron agents settle --id first --budget 0.02 --execute
 squadron agents clean --id first --execute
 ```
 
-`agents allow` shows the project opt-in, then records consent for its digest. `agents run` without `--execute` is a preview and starts nothing. With `--execute` it sends the prompt and any offered file the agent reads to the provider, and uses the account that is signed in on this machine. State what it may see, in the preview and again with `--execute`: `--files` offers exactly the listed committed files, without the files they import, and `--reach commit` offers the whole revision. Without either the answer is `REACH_REQUIRED`. If a listed file cannot be offered, the run is refused with `FILES_NOT_OFFERED`. Both refusals happen before anything is reserved. The preview and the run record show the choice and the `base` revision, with each file and its digest for `--files` and the number of files for `--reach commit`. Repeat the reviewed revision with `--base SHA` to refuse the run if `HEAD` has changed since. `agents settle` declares a cost that the program did not report. `agents clean` removes a worktree that a run left behind.
+`agents allow` shows the project opt-in, then records consent for its digest. `agents run` without `--execute` is a preview and starts nothing. With `--execute` it sends the prompt and any offered file the agent reads to the provider, and uses the account that is signed in on this machine. State what it may see, in the preview and again with `--execute`: `--files` offers exactly the listed committed files, without the files they import, and `--reach commit` offers the whole revision. Without either the answer is `REACH_REQUIRED`. If a listed file cannot be offered, the run is refused with `FILES_NOT_OFFERED`. Both refusals happen before anything is reserved. The preview and the run record show the choice and the `base` revision, with each file and its digest for `--files` and the number of files for `--reach commit`. Repeat the reviewed revision with `--base SHA` to refuse the run if `HEAD` has changed since. `agents settle` declares a cost that the program did not report. `agents clean` removes a worktree that a run left behind, as described in [working copies](#working-copies).
 
 ### Project opt-in
 
@@ -97,7 +97,7 @@ The optional key `context: { decisions: true, lessons: true }` states which jour
 
 The preview shows the value that holds on this machine. `disk` cannot be required, because Squadron only samples it. `network` covers the address and TLS name of each connection, not a different host named inside TLS. Read [how the sandbox isolates a run](../security/README.md#agent-run-isolation) and its limits.
 
-The program receives a copy of the login without the refresh credential. Squadron refuses to start when the login could expire during the run. Open the program once to renew it. A result that contains the login value is rejected and its diff is not stored. The scan covers the output, file contents, file names and link targets. It finds exact copies only: an encoded or split value passes. `credentialScan: INCOMPLETE` means that at least one item was not read, such as a hard link or a nested repository, so do not assume that the worktree was clean. A Codex login that uses an API key, or holds one next to an account login, is refused.
+The program receives a copy of the login without the refresh credential. Squadron refuses to start when the login could expire during the run. Open the program once to renew it. A result that contains the login value is rejected and its diff is not stored. The scan covers the output, file contents, the names of files and directories, and link targets. It finds exact copies only: an encoded or split value passes, and so does one in an extended attribute of a file. `credentialScan: INCOMPLETE` means that at least one item was not read, such as a hard link or a nested repository, so do not assume that the worktree was clean. A Codex login that uses an API key, or holds one next to an account login, is refused.
 
 ### Protected paths
 
@@ -136,6 +136,35 @@ A mission keeps the journal while it runs. An `agents run` that ends meanwhile w
 A deadline, a crash, excessive output or an interrupted Squadron gives `INCONCLUSIVE`. No run is repeated automatically, and a run ID is used once per project. An interrupted Squadron can leave the worktree on disk until `agents clean`. The journal keeps digests, counts and metadata. It never keeps the prompt or the output. The diff is written under `agent-runs/` in the private Squadron data directory. `REVIEW_REQUIRED` means that a change is ready for review. Nothing is applied, committed or merged.
 
 A login found in the output or files of a run gives `LOGIN_LEAKED` for every agent of the project, in missions and outside them. The consent ends as soon as the call ends, even while the result still waits to be recorded. Until then the refusal says `OPERATOR_CONSENT_MISSING`. Replace the login at its provider first. Then review `agents allow` and record consent again. Squadron cannot check that the login was replaced.
+
+### Working copies
+
+Each run works in its own detached worktree under the private Squadron data directory. Your checkout is never used. A run ID is accepted once, so a copy never passes from one run or task to another.
+
+```sh
+squadron agents copies
+squadron agents clean --id RUN
+squadron agents clean --id RUN --digest SHA256 --execute
+```
+
+`agents copies` lists each copy with its run, mission, task, owner process and expiry. The expiry is the reservation time plus the time limit of the call and 30 seconds.
+
+| State         | Meaning                                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `HELD`        | The owner or its agent process is alive.                                                                                             |
+| `EXPIRED`     | The time is over, but the owner is alive. Nobody can release the copy yet. Let it record its result, or end that process first.      |
+| `LEFT_BEHIND` | The owner has ended and the copy is still there, for example after a crash. Review it with `agents clean`.                           |
+| `UNKNOWN`     | No run is recorded for it, or the state of its processes cannot be read. Squadron does not remove it. Review the directory yourself. |
+
+Nothing removes a leftover copy by itself. `agents clean` without `--execute` lists up to 200 changed files, their total and a digest. Deleting changed files needs that digest, and a later change of the copy makes it invalid. The digest covers the content of hard links and nested repositories too, and Squadron compares it again just before it deletes. If the files cannot be compared, for example because one is a socket or the tree is too large, `uncommitted` is `null` and the removal needs `--confirm` with the run ID. That confirmation covers whatever the copy holds at that moment.
+
+Names are shown in ASCII with `\u{...}` for other characters. `withheld` replaces them when one contains the current login of that agent, or when that login cannot be read. An older login is not recognized, and the content of the files is not searched for a login here.
+
+A run that ends normally removes its copy after the diff is saved. If its changes are in no diff, for example because it left a symbolic link, the copy stays and `worktreeRemoved` is `false`. When the run ends, a copy in which the login was found is always removed. So is one that could not be searched to the end, because the login may be in it: a hard link, a nested repository, or a tree that is too deep or too large. Its changes are lost, the run says so in `notice`, and its record and `mission decide` show `copyRemoved: NOT_VERIFIABLE`.
+
+The copy of an interrupted run has not been searched. It can hold the login of the agent in plain text until you remove it with `agents clean`, so do not share or back up that directory. The same limits of the search apply to a copy that stays after a normal end.
+
+`doctor` and `mission status` show `keptCopies` with the number of copies that nobody works in and the disk space of their directories. A value is `null` if it could not be read. `mission status` counts only its own mission. There is no limit on the number or the total size of these copies, and they do not stop new runs. Remove them with `agents clean`. The cost of a run does not depend on its copy, so settle it separately.
 
 ### Agent tasks in a mission
 

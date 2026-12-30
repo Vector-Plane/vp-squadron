@@ -71,8 +71,10 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents limit --agent claude|codex --window 5h|7d --calls N [--execute]
     State the calls that the provider allows. Used only to show a percentage.
   agents usage [--mission ID]          cost, tokens and local call counts
-  agents clean --id NAME [--execute]
-    Remove the worktree that an interrupted run left behind.
+  agents copies                        separate working copies, their owner and expiry
+  agents clean --id NAME [--digest SHA256 | --confirm NAME] [--execute]
+    Remove the worktree that an interrupted run left behind. The preview lists
+    its changed files. Removing those needs the digest that it shows.
   agents review --id RUN [--decision accept|reject|retry --digest DIFF --execute]
     Answer the exact diff of a mission run. Nothing is applied.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]

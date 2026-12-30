@@ -14,7 +14,7 @@ import { messageFile } from "../skills/git.js";
 import { Maestro } from "../maestro/index.js";
 import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
-import { runDirectory } from "../adapters/runner/index.js";
+import { missionCopies, runDirectory } from "../adapters/runner/index.js";
 import { optIn } from "../adapters/runner/opt-in.js";
 import { readProposal } from "../adapters/runner/proposals.js";
 import { homes } from "../config/local.js";
@@ -431,6 +431,7 @@ export async function projectCommand({
         const result = {
           ...new Maestro(db, mission).status(),
           continuity: continuityView(db)(mission),
+          ...missionCopies(db, homes(), mission),
         };
         check(inspect() === policy, "Stale mission policy");
         db.current();

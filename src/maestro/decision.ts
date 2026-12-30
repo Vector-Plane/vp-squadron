@@ -201,6 +201,8 @@ export function decideTask(
           diff: agents.tasks.diff(waits.run!, spec.diffDigest)?.file ?? null,
         }
       : {}),
+    // The run left no diff and no copy to read.
+    ...(spec?.copyRemoved ? { copyRemoved: spec.copyRemoved } : {}),
     heldTasks: dag.tasks
       .filter((t) => t.depends.includes(task))
       .map((t) => t.id),

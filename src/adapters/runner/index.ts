@@ -16,7 +16,8 @@ import { proposalRequest } from "../../knowledge/proposals.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
-import { execute, prepare } from "./execution.js";
+import { holder, keptCopies, listCopies, uncommitted } from "./copies.js";
+import { escaped, execute, loginSecrets, prepare } from "./execution.js";
 import { active, labels, RunLedger } from "./ledger.js";
 import {
   blocked,
@@ -29,11 +30,11 @@ import {
 import { lessonsFor } from "./lessons.js";
 import { optIn, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
-import { scopeState, started } from "./sandbox.js";
+import { started } from "./sandbox.js";
 import { countFiles, notInCommit } from "./repository.js";
 import { namedFiles, sourcesOf } from "./sources.js";
 import { isSettled } from "./usage.js";
-import { Worktree } from "./workspace.js";
+import { Worktree, type Change } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
 // Run IDs are unique only inside one project.
@@ -406,8 +407,60 @@ export async function agentUsage(root: string, options: Data, home: Homes) {
   );
 }
 
-// Removes a leftover worktree. It never changes the recorded cost. It reads the
-// journal only, so an interrupted YAML projection does not prevent the cleanup.
+// Who holds each separate working copy of this project, and until when.
+export async function agentCopies(root: string, _: Data, home: Homes) {
+  return withJournal(
+    root,
+    false,
+    () => {},
+    async (db) => {
+      const ledger = new RunLedger(db, root, new Consent(home.config, root));
+      const place = (run: string) => runDirectory(home.data, root, run);
+      return {
+        version: 1,
+        status: "REPORTED",
+        copies: listCopies(ledger, place),
+      };
+    },
+  );
+}
+
+const copiesOf = (db: Journal, home: Homes, mission?: string) =>
+  keptCopies(
+    new RunLedger(db, db.root, new Consent(home.config, db.root)),
+    (run) => runDirectory(home.data, db.root, run),
+    mission,
+  );
+export const missionCopies = (db: Journal, home: Homes, mission: string) =>
+  copiesOf(db, home, mission);
+export const projectCopies = (root: string, home: Homes) =>
+  withJournal(
+    root,
+    false,
+    () => {},
+    (db) => copiesOf(db, home),
+  );
+
+// Names chosen by the agent, at most 200. None is shown when the login of that
+// agent is in one of them, or cannot be read to find out.
+function shownFiles(changes: Change[], agent: string | null) {
+  const program = agent !== null && Object.hasOwn(programs, agent);
+  const secrets = program
+    ? loginSecrets(programs[agent as AgentProgram["id"]])
+    : null;
+  if (!secrets) return { files: null, withheld: "LOGIN_NOT_READABLE" };
+  if (changes.some(({ path }) => secrets.some((s) => path.includes(s))))
+    return { files: null, withheld: "LOGIN_IN_FILE_NAME" };
+  return {
+    files: changes
+      .slice(0, 200)
+      .map(({ path, change }) => ({ path: escaped(path), change })),
+  };
+}
+
+// Removes a leftover worktree, and changed files only after they were shown. It
+// never changes the recorded cost. It reads the journal only, so an interrupted
+// YAML projection does not prevent the cleanup.
 export async function cleanRun(root: string, options: Data, home: Homes) {
   const run = id(String(options.id ?? ""));
   return withJournal(
@@ -418,17 +471,50 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
       const ledger = new RunLedger(db, root, new Consent(home.config, root));
       const found = ledger.matching(run);
       if (!found.length) return blocked("UNKNOWN_RUN");
-      const directory = runDirectory(home.data, root, run);
-      const scope = scopeState(join(directory, "workspace"));
-      if (found.some(({ entry }) => active(entry)) || scope === "ACTIVE")
-        return blocked("RUN_STILL_ACTIVE");
-      if (scope === "UNKNOWN") return blocked("RUN_STATE_UNKNOWN");
+      const place = (name: string) => runDirectory(home.data, root, name);
+      const directory = place(run);
+      const entries = found.map(({ entry }) => entry);
+      const state = holder(entries, directory, null);
+      if (state === "UNKNOWN") return blocked("RUN_STATE_UNKNOWN");
+      if (state !== "LEFT_BEHIND") return blocked("RUN_STILL_ACTIVE");
       privateDirectory(directory);
+      if (Worktree.foreign(directory))
+        return blocked("WORKTREE_NOT_REMOVED", { run });
       const leftover = Worktree.leftover(directory);
+      const compare = () =>
+        leftover
+          ? uncommitted(root, home.data, place, ledger.find(run))
+          : { changes: [], digest: null };
+      const held = compare();
+      const view = {
+        run,
+        leftover,
+        ...(leftover ? { directory: join(directory, "workspace") } : {}),
+        // Nothing searched the content of these files for a login.
+        uncommitted: held && {
+          count: held.changes.length,
+          ...shownFiles(held.changes, entries[0]!.agent),
+          digest: held.changes.length ? held.digest : null,
+        },
+      };
+      const reason = !held
+        ? options.confirm !== run && "CONFIRM_UNREADABLE_COPY"
+        : held.changes.length &&
+          options.digest !== held.digest &&
+          "CONFIRM_UNCOMMITTED_WORK";
       if (options.execute !== true)
-        return { version: 1, status: "PREVIEW", run, leftover };
+        return {
+          version: 1,
+          status: "PREVIEW",
+          ...view,
+          ...(reason ? { next: nextStep[reason] } : {}),
+        };
+      if (reason) return blocked(reason, view);
+      // Read again as the last step, for what was written since the first time.
+      if (compare()?.digest !== held?.digest)
+        return blocked("COPY_CHANGED", { run });
       return Worktree.discard(root, directory)
-        ? { version: 1, status: "REMOVED", run, leftover }
+        ? { version: 1, status: "REMOVED", ...view }
         : blocked("WORKTREE_NOT_REMOVED", { run });
     },
   );

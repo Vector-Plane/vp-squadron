@@ -24,6 +24,13 @@ export const nextStep: Record<string, string> = {
     "A run without a cost ceiling is open in this or another project. Wait for it or settle it",
   UNCAPPED_RUN_NEEDS_EXCLUSIVITY: "Wait until no other agent run is active",
   OPERATOR_CEILING: "Review agents limit",
+  CONFIRM_UNCOMMITTED_WORK:
+    "Review these files. To delete them, repeat with --digest DIGEST --execute",
+  CONFIRM_UNREADABLE_COPY:
+    "The files cannot be compared. Review the directory. To delete it, repeat with --confirm and the same --id",
+  WORKTREE_NOT_REMOVED:
+    "Something other than the copy is there, or it cannot be deleted. Review the directory yourself",
+  COPY_CHANGED: "It changed during this command. Review agents clean again",
   AMBIGUOUS_RUN: "Repeat with --id KEY",
   CONFIRM_UNRECORDED_COST: "Repeat with --confirm and the same --id",
   CONFIRM_CORRECTION: "Repeat with --confirm and the same --id",
