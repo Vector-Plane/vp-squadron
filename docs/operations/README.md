@@ -197,6 +197,14 @@ A mission with a task that had already failed ends `BLOCKED`.
 
 The mission falls back to `ASSISTED` when the mode expires, and when the policy, the request, a skill, a plugin or the agent limits of the project change. A mode in a restored copy or in a project directory that moved does not apply there. `current.reason` shows which case applies. Record the mode again to use it.
 
+## Read what happened in a mission
+
+`mission summary --mission ID` puts the recorded facts of one mission in order: what is uncertain, what is still open, the limits, the failures, the results and the decisions. Each line names the event that it comes from. No model is used and nothing is written.
+
+- `OBSERVED` means that every record was described. `PARTIAL` exits with code 2 and `next` says why. `coverage.unknown` lists the records that this version only counts, so read those in the journal.
+- The answer is private. Text that looks like a secret is withheld, but read the summary before you share it.
+- It describes the past. Use `mission status` for the next action and `mission handoff` to pass the mission to another session.
+
 ## Check the size of the context
 
 `mission context --mission ID` measures what each open agent task would send, before the call. `mission plan`, `mission autonomy` and `mission advance` show the same alerts as `context`. `mission advance --execute` also prints them as one line on the standard error before its first step. In `CONTINUOUS`, later steps are not announced one by one.
