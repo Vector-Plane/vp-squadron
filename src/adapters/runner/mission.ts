@@ -78,22 +78,28 @@ class ProjectRuns {
       plan: { ...plan, wallMs },
     };
   }
-  // The exact accepted bytes, read once and kept for the whole run, so a later
-  // change of a file has no effect. Refused before anything is reserved.
-  start({ inputs, baseRevision }: RunRequest, protect: string[]) {
-    if (!inputs.length) return { diffs: [] };
+  // The exact accepted bytes, or the reason to refuse.
+  accepted({ inputs }: RunRequest) {
     const accepted: { run: string; bytes: Buffer }[] = [];
     for (const { run, diffDigest } of inputs) {
       const diff = this.diff(run, diffDigest);
-      if (!diff) return { refusal: "INPUT_DIFF_UNAVAILABLE_OR_CHANGED:" + run };
+      if (!diff) return "INPUT_DIFF_UNAVAILABLE_OR_CHANGED:" + run;
       accepted.push({ run, bytes: diff.bytes });
     }
+    return accepted;
+  }
+  // Read once and kept for the whole run, so a later change of a file has no
+  // effect. Refused before anything is reserved.
+  start(request: RunRequest, protect: string[]) {
+    const accepted = this.accepted(request);
+    if (typeof accepted === "string") return { refusal: accepted };
+    if (!accepted.length) return { diffs: [] };
     try {
       const { db, home } = this;
       const start = composed(
         db.root,
         home.data,
-        baseRevision,
+        request.baseRevision,
         accepted,
         protect,
       );
@@ -195,17 +201,31 @@ class RunnerTasks implements AgentTasks {
       ? []
       : Object.keys(limits.agents);
   }
-  async prepare(request: RunRequest, signal: AbortSignal) {
+  #admitted(request: RunRequest) {
     const { runs } = this;
     const { task, provider, run } = request;
     const resolved = runs.resolve(task, provider, run);
-    if (typeof resolved === "string") return { refusal: resolved };
-    const { program, launch, blockers, plan, limits } = resolved;
-    if (blockers.length || !launch) return { refusal: String(blockers[0]) };
+    if (typeof resolved === "string") return resolved;
+    const { launch, blockers, plan } = resolved;
+    if (blockers.length || !launch) return String(blockers[0]);
     const over = runs.exceeded(request, plan.ceilingMicroUsd);
-    if (over) return { refusal: over };
-    if (Worktree.inspect(runs.db.root) !== request.baseRevision)
-      return { refusal: "BASE_REVISION_CHANGED" };
+    if (over) return over;
+    return Worktree.inspect(runs.db.root) === request.baseRevision
+      ? { ...resolved, launch }
+      : "BASE_REVISION_CHANGED";
+  }
+  refusal(request: RunRequest) {
+    const resolved = this.#admitted(request);
+    if (typeof resolved === "string") return resolved;
+    const inputs = this.runs.accepted(request);
+    return typeof inputs === "string" ? inputs : null;
+  }
+  async prepare(request: RunRequest, signal: AbortSignal) {
+    const { runs } = this;
+    const { task } = request;
+    const resolved = this.#admitted(request);
+    if (typeof resolved === "string") return { refusal: resolved };
+    const { program, launch, plan, limits } = resolved;
     const start = runs.start(request, limits.protect);
     if ("refusal" in start) return { refusal: String(start.refusal) };
     let context: Selection | null;

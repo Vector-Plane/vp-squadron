@@ -82,6 +82,9 @@ cd into the approved workspace first. --target must be an existing descendant or
     Show or answer what a held task waits for. Then use mission resume.
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
+  mission drift --mission ID [--execute]
+    Compare an open mission with its source, locks, policy, checkpoint and time
+    budget. Changes no mission. Exit 2 on any alert. --execute records a new result.
   decision status --mission ID         counts only, latest 100 local requests
   decision inbox --mission ID          local advisory requests only, no mail or approval
   decision inspect --mission ID --id HASH

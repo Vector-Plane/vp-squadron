@@ -144,6 +144,28 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 
 `mission pause` needs the live executor of that mission and refuses otherwise. A refused pause does not stop a restarted supervisor from recovering a mission that it had claimed. A request left by an executor that died does not stop an explicit `mission resume`, which removes it once admission succeeds. It does stop automatic recovery. A supervisor that had claimed the mission stays `BLOCKED` and holds its queue, and `maestro doctor` reports `LEFTOVER_PAUSE_REQUEST`. Run `mission resume --mission ID --execute`, then `maestro stop --offline --execute`, and start the service again. A request made while the mission is starting stops that start. Each transition to running, paused, blocked or finished is committed together with its checkpoint. Taking over a crashed session is the one step that still precedes its checkpoint. After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
 
+### Mission drift alerts
+
+`mission drift --mission ID` tells you, before you run or resume, whether an open mission still matches its plan. It reads the source again, so run it when you need an answer rather than in a tight loop. It covers missions in `PLANNING`, `RUNNING`, `SUSPENDED` and `VERIFYING`. Any other state returns `ENDED` without alerts.
+
+| Alert | What moved |
+| --- | --- |
+| `SOURCE_CHANGED` | The source revision or fingerprint, or the recorded inventory, differs from the plan. |
+| `LOCKS_CHANGED` | A pinned skill, plugin or requirement changed. |
+| `POLICY_CHANGED` | The policy or active profile changed, or no longer allows the mission to run or resume. |
+| `CHECKPOINT_UNSETTLED` | A started mission has no consistent checkpoint. |
+| `BUDGET_AT_RISK` | Less than 20% of the time budget is left with tasks pending, or none is left. |
+| `TASK_BLOCKED` | A task is blocked, so the mission cannot resume. |
+| `PAUSE_PENDING` | A leftover pause request stops a planned mission. |
+| `COMMAND_UNRESOLVED` | An earlier request has no proven result. |
+| `SETTINGS_INVALID` | The documentation policy file is invalid. |
+| `IMPORT_CUSTODY` | The project is a restored or imported copy in quarantine. |
+| `AGENT_TASKS` | An agent call is still active in another process, or a prompt, agent setting or the agent opt-in changed after the plan. As a `WARNING`, `held` names each agent task that would wait and why, such as missing consent, an exposed login, an open cost or a ceiling. Programs, logins, file selection and whether several accepted diffs apply together are only checked at the start of a call. |
+
+Each alert gives the expected and observed values and a next step. `BLOCKING` means that a run or resume would refuse now. `WARNING` means that it can go on. The result is `ALIGNED`, `DRIFTED`, or `UNKNOWN` when something could not be read. Any alert exits with 2.
+
+Without `--execute` the command only reads. With it, the result is written to `operations/drift/ID.yaml` only when it differs from the last one, so the record date shows when the result last changed, not when it was last checked. Recording is refused while a writer is active. An alert is information. It never pauses, replans or authorizes a mission, and `ALIGNED` does not replace the checks made at admission.
+
 ### Command receipts
 
 `mission status` also shows `resumeRefusal`. It is `null` when the recorded mission can continue, or names the first obstacle: `MISSION_STATE`, `CHECKPOINT` or `TASK_BLOCKED`. A resume still checks the lease, open receipts, policy, workspace and budget.

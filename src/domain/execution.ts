@@ -155,6 +155,8 @@ export interface AgentTasks {
     // Only for a selection: how many files are offered, and why others are not.
     offered?: { files: number; omitted: Record<string, number> };
   };
+  // The part of prepare that starts no agent program and writes nothing.
+  refusal(run: RunRequest): string | null;
   prepare(
     run: RunRequest,
     signal: AbortSignal,

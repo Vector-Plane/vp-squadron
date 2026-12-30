@@ -26,6 +26,7 @@ import { agentSupport } from "../adapters/runner/mission.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
 import { scheduleCommand } from "../maestro/schedules.js";
+import { missionDrift } from "../maestro/drift.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
@@ -133,6 +134,7 @@ export async function projectCommand({
     ) &&
       !execute) ||
     (command.startsWith("schedule ") && !execute) ||
+    (command === "mission drift" && !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && importCustody(root) !== null);
   const db = new Journal(root, false, readOnly);
@@ -327,6 +329,11 @@ export async function projectCommand({
         };
         check(inspect() === policy, "Stale mission policy");
         db.current();
+        return result;
+      }
+      case "mission drift": {
+        const result = missionDrift(db, mission, execute, agents);
+        if (result.alerts.length) process.exitCode = 2;
         return result;
       }
       case "checkpoint list":

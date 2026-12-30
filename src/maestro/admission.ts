@@ -51,10 +51,13 @@ export interface Admitted extends Execution {
 
 const inventory = "discovery/inventory.yaml";
 
-function permit({ db, records: { name }, resume }: Execution, mission: Data) {
-  const refusal = resume ? continuityView(db)(name).resumeRefusal : null;
+type Subject = Pick<Execution, "db" | "records" | "resume" | "agents">;
+
+function permit({ db, records: { name }, resume }: Subject, mission: Data) {
   check(
-    resume ? refusal !== "MISSION_STATE" : mission.state === "PLANNING",
+    resume
+      ? continuityView(db)(name).resumeRefusal !== "MISSION_STATE"
+      : mission.state === "PLANNING",
     "Check mission state or use resume",
   );
   const scope = { mission: name };
@@ -66,38 +69,46 @@ function permit({ db, records: { name }, resume }: Execution, mission: Data) {
   );
   enforce(db, "inventory", name, scope);
   enforce(db, "docs.read", name, scope);
-  if (resume) {
-    check(
-      refusal !== "TASK_BLOCKED",
-      "Escalated. Review the blocker and create a new mission ID",
-    );
-    check(
-      !refusal,
-      "Checkpoint missing, stale or incomplete. Reconcile before resume",
-    );
-  }
   return decision;
 }
 
-function checkRequests(
-  { db, records: { name }, pause, resume }: Execution,
-  receipt?: Entry,
-) {
+function checkProgress({ db, records: { name }, resume }: Subject) {
+  if (!resume) return;
+  const refusal = continuityView(db)(name).resumeRefusal;
+  check(
+    refusal !== "TASK_BLOCKED",
+    "Escalated. Review the blocker and create a new mission ID",
+  );
+  check(
+    !refusal,
+    "Checkpoint missing, stale or incomplete. Reconcile before resume",
+  );
+}
+
+function checkPause({ resume }: Subject, pause: PauseSignal) {
   check(
     !pause.pending(),
     resume
       ? "Pause requested while the mission was starting. Nothing ran. Use mission resume to continue"
       : "Pending pause requires reconciliation",
   );
-  if (receipt)
-    check(
-      receipt === db.events.at(-1)?.spec.record &&
-        receipt.spec.category === "control-command" &&
-        receipt.spec.status === "PENDING" &&
-        receipt.spec.mission === name &&
-        receipt.spec.action === (resume ? "resume" : "run"),
-      "Mismatched command receipt",
-    );
+}
+
+function checkReceipt(
+  { db, records: { name }, resume }: Subject,
+  receipt: Entry,
+) {
+  check(
+    receipt === db.events.at(-1)?.spec.record &&
+      receipt.spec.category === "control-command" &&
+      receipt.spec.status === "PENDING" &&
+      receipt.spec.mission === name &&
+      receipt.spec.action === (resume ? "resume" : "run"),
+    "Mismatched command receipt",
+  );
+}
+
+function checkCommands({ db, records: { name } }: Subject, receipt?: Entry) {
   check(
     unresolvedCommands(db.records, name, receipt) === 0,
     "Unresolved command. Check mission status. Use mission resume to take over an interrupted run, or restart the supervisor or Control Center that issued it. Use recovery settle for a receipt from an imported copy",
@@ -105,10 +116,7 @@ function checkRequests(
 }
 
 // Every refusal here keeps the mission as it is.
-function checkAgents(
-  { records: { name }, agents }: Execution,
-  { tasks }: Graph,
-) {
+function checkAgents({ records: { name }, agents }: Subject, { tasks }: Graph) {
   if (!tasks.some(isAgentTask)) return;
   check(
     agents,
@@ -132,6 +140,20 @@ function checkAgents(
   );
 }
 
+function checkFunds(funds: Execution["funds"]) {
+  check(
+    funds.remaining() > 0,
+    "Mission wall budget exhausted. Review scope and replan.",
+  );
+}
+
+function checkPins(pins: Data, live: ReturnType<typeof lock>) {
+  check(
+    live.status === "RESOLVED" && pins.digest === live.digest,
+    "Locked skill, plugin or policy changed. Reconcile and replan.",
+  );
+}
+
 function pinCheck(
   { db, records: { name } }: Execution,
   graph: Graph,
@@ -140,12 +162,23 @@ function pinCheck(
   return () => {
     enforce(db, "inventory", name, { mission: name });
     enforce(db, "docs.read", name, { mission: name });
-    const live = lock(db, graph, name);
-    check(
-      live.status === "RESOLVED" && pins.digest === live.digest,
-      "Locked skill, plugin or policy changed. Reconcile and replan.",
-    );
+    checkPins(pins, lock(db, graph, name));
   };
+}
+
+function checkWorkspace(
+  mission: Data,
+  prior: Data | undefined,
+  { current }: ReturnType<typeof collect>,
+): asserts prior is Data {
+  check(
+    prior &&
+      prior.revision === mission.revision &&
+      current.revision === mission.revision &&
+      current.fingerprint === mission.fingerprint &&
+      prior.fingerprint === mission.fingerprint,
+    "Workspace drift. Reconcile and plan a new mission",
+  );
 }
 
 // Reads the workspace again and compares it with the plan and the inventory.
@@ -154,15 +187,60 @@ function observeWorkspace({ db, lease }: Execution, mission: Data) {
   const registry = collect(db.root, db.records);
   const maxPackItems = settings(db.root).maxPackItems;
   db.heartbeat(lease, 30000);
-  check(
-    prior &&
-      prior.revision === mission.revision &&
-      registry.current.revision === mission.revision &&
-      registry.current.fingerprint === mission.fingerprint &&
-      prior.fingerprint === mission.fingerprint,
-    "Workspace drift. Reconcile and plan a new mission",
-  );
+  checkWorkspace(mission, prior, registry);
   return { prior, registry, maxPackItems };
+}
+
+export type Gate =
+  | "PERMIT"
+  | "PROGRESS"
+  | "PAUSE"
+  | "COMMANDS"
+  | "AGENTS"
+  | "BUDGET"
+  | "LOCKS"
+  | "SETTINGS"
+  | "WORKSPACE";
+
+// Runs the checks of admit without a lease or a write, and reports every
+// refusal instead of the first. A new check in admit belongs here too.
+export function examine(
+  subject: Subject,
+  funds: Execution["funds"],
+  pause: PauseSignal,
+) {
+  const { db, records } = subject;
+  const mission = records.get("mission");
+  const refusals = new Map<Gate, string>();
+  const probe = <T>(gate: Gate, run: () => T): T | null => {
+    try {
+      return run();
+    } catch (error) {
+      refusals.set(gate, error instanceof Error ? error.message : gate);
+      return null;
+    }
+  };
+  probe("PERMIT", () => permit(subject, mission));
+  probe("PROGRESS", () => checkProgress(subject));
+  probe("PAUSE", () => checkPause(subject, pause));
+  probe("COMMANDS", () => checkCommands(subject));
+  const graph = records.get("dag") as Graph;
+  probe("AGENTS", () => checkAgents(subject, graph));
+  probe("BUDGET", () => checkFunds(funds));
+  const locks = probe("LOCKS", () => lock(db, graph, records.name));
+  if (locks) probe("LOCKS", () => checkPins(records.get("locks"), locks));
+  probe("SETTINGS", () => settings(db.root));
+  // A denied inventory also denies reading the source.
+  const registry = probe("WORKSPACE", () => {
+    enforce(db, "inventory", records.name, { mission: records.name });
+    return collect(db.root, db.records);
+  });
+  const prior = db.records.get(inventory)?.spec;
+  if (registry)
+    probe("WORKSPACE", () => {
+      checkWorkspace(mission, prior, registry);
+    });
+  return { refusals, locks, source: registry?.current ?? null, prior };
 }
 
 // Every refusal happens before the first commit of this execution. The order of
@@ -179,12 +257,12 @@ export function admit(
     graph = records.get("dag") as Graph,
     loop = records.get("loop") as Loop;
   const decision = permit(execution, mission);
-  checkRequests(execution, receipt);
+  checkProgress(execution);
+  checkPause(execution, pause);
+  if (receipt) checkReceipt(execution, receipt);
+  checkCommands(execution, receipt);
   checkAgents(execution, graph);
-  check(
-    funds.remaining() > 0,
-    "Mission wall budget exhausted. Review scope and replan.",
-  );
+  checkFunds(funds);
   const pins = records.get("locks");
   const recheck = pinCheck(execution, graph, pins);
   recheck();

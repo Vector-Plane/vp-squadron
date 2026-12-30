@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   agentMarginMs,
   isAgentTask,
@@ -6,50 +5,37 @@ import {
   type AgentSupport,
   type AgentTask,
   type PreparedRun,
-  type RunRequest,
   type RunResult,
   type TaskExecutor,
 } from "../domain/execution.js";
 import type { Data } from "../domain/record.js";
 import type { Task } from "../graph/index.js";
-import { check, digest } from "../policies/files.js";
+import { check } from "../policies/files.js";
 import type { Admitted } from "./admission.js";
-import { answerTo, pending } from "./decision.js";
-import {
-  afterRefusal,
-  exhausted,
-  firstProvider,
-  following,
-  type Choices,
-} from "./failover.js";
-import { acceptedInputs } from "./inputs.js";
+import { AgentStart, type Unchained } from "./agent-start.js";
+import { answerTo } from "./decision.js";
+import { afterRefusal, following } from "./failover.js";
 import type { MissionSession } from "./session.js";
 
 const accepted = "REVIEW_ACCEPTED";
-const micro = (usd: number | undefined) =>
-  usd === undefined ? null : Math.round(usd * 1e6);
-
-// The accepted diffs are looked up at the last moment before a start.
-type Unchained = Omit<RunRequest, "inputs">;
-
-export const runId = (attemptId: string, leg: number) =>
-  "run-" + digest(attemptId + "/" + leg).slice(0, 24);
 
 // Runs one agent task. Dispatch decides how many run together. The runs in the
 // journal decide what may start: a crash and a normal return continue from the
 // same records.
 export class AgentExecutor implements TaskExecutor {
   private readonly run: Admitted;
+  private readonly start: AgentStart;
   constructor(
     private readonly session: MissionSession,
     private readonly agents: AgentSupport,
   ) {
     this.run = session.admitted;
+    this.start = new AgentStart(this.run, agents, session.owner);
   }
   get limits(): AgentLimits {
     // No stated limits: one call at a time, whatever its provider.
     const stated = this.agents.limits ?? { exclusive: () => true };
-    return { ...stated, needsCall: (t) => this.needsCall(t) };
+    return { ...stated, needsCall: (t) => this.start.needsCall(t) };
   }
   async execute(t: Task) {
     check(isAgentTask(t), "Agent task expected");
@@ -59,64 +45,17 @@ export class AgentExecutor implements TaskExecutor {
     await this.recover(t);
     for (;;) {
       this.present(t);
-      const waits = this.pending(t);
+      const waits = this.start.pending(t);
       const given = waits && answerTo(this.run.db.records, waits);
       if (given && given.answer !== "retry" && this.state(t) !== "READY")
         this.apply(t, given.subject, given.answer);
       this.finish(t);
-      if (this.run.pause.present() || !this.needsCall(t)) return;
+      if (this.run.pause.present() || !this.start.needsCall(t)) return;
       if (!(await this.attempt(t, given?.subject ?? null))) return;
     }
   }
   private state(t: Task): string {
     return this.session.task(t).state;
-  }
-  private pending(t: Task) {
-    return pending(this.run.db.records, this.run.records.name, t.id);
-  }
-  // Whether the task goes on to a provider now, or is there already. An answer
-  // that only closes the task needs none, and neither does a missing one.
-  private needsCall(t: Task) {
-    const { state, hold } = this.session.task(t);
-    const waits = this.pending(t);
-    const answer = waits && answerTo(this.run.db.records, waits)?.answer;
-    switch (state) {
-      case "PENDING":
-        return !t.decide;
-      case "READY":
-        return !hold || (!!answer && answer !== "reject");
-      // A task held before its reservation tries again on every resume.
-      case "ASSIGNED":
-        return answer !== "reject";
-      case "IN_PROGRESS":
-      case "REMEDIATING":
-        return true;
-      case "RETRYING":
-        return !hold || answer === "retry";
-      case "IMPLEMENTED":
-      case "REVIEWING":
-        return answer === "retry";
-      default:
-        return false;
-    }
-  }
-  private runs(): Data[] {
-    const { db, records } = this.run;
-    return [...db.records]
-      .filter(([path]) => path.startsWith("operations/agent-runs/"))
-      .map(([, { spec }]) => spec)
-      .filter((spec) => spec.mission === records.name);
-  }
-  private choices(t: AgentTask): Choices {
-    const { attempts } = this.run.funds.current();
-    const own = this.runs().filter(
-      (run) => attempts[run.attemptId]?.session === this.session.owner,
-    );
-    return {
-      providers: t.agent.providers,
-      consented: this.agents.tasks.consented(),
-      exhausted: exhausted(own),
-    };
   }
   private attemptsLeft(t: Task) {
     const { maxAttempts, costBudget } = this.run.loop;
@@ -195,7 +134,7 @@ export class AgentExecutor implements TaskExecutor {
   ): Promise<boolean> {
     const { session, run, agents } = this;
     if (run.pause.present()) return false;
-    const { request, assignment } = this.next(t, decision, other);
+    const { request, assignment } = this.start.next(t, decision, other);
     const prepared = await this.supervised((signal) =>
       this.prepare(request, signal),
     );
@@ -203,7 +142,11 @@ export class AgentExecutor implements TaskExecutor {
     if (run.pause.present()) return false;
     if (prepared.refusal !== null) {
       const { provider } = request;
-      const next = afterRefusal(prepared.refusal, provider, this.choices(t));
+      const next = afterRefusal(
+        prepared.refusal,
+        provider,
+        this.start.choices(t),
+      );
       // An assigned attempt keeps the provider that its record names.
       return next.decision === "SWITCH" && this.state(t) !== "ASSIGNED"
         ? this.attempt(t, decision, next.provider)
@@ -245,67 +188,11 @@ export class AgentExecutor implements TaskExecutor {
     }
     return true;
   }
-  private next(t: AgentTask, decision: string | null, other?: string) {
-    const { run } = this;
-    const task = this.session.task(t);
-    // An assigned attempt that reserved nothing continues under its own ID.
-    const continued = task.state === "ASSIGNED";
-    const again = task.state === "RETRYING" && !task.hold;
-    const attemptId: string = continued ? task.attemptId : randomUUID();
-    // Without a hold, the last result already named the next provider.
-    const leg: number = continued ? task.leg : again ? task.leg + 1 : 1;
-    const provider: string =
-      other ??
-      (continued
-        ? task.provider
-        : again
-          ? task.nextProvider
-          : (firstProvider(this.choices(t)) ?? t.agent.providers[0]));
-    const causedBy = continued
-      ? task.causedBy
-      : (decision ?? (again ? (task.run ?? null) : null));
-    const request: Unchained = {
-      run: runId(attemptId, leg),
-      mission: run.records.name,
-      task: t,
-      ...{ attemptId, leg, provider, causedBy },
-      baseRevision: run.mission.revision,
-      ceilings: {
-        taskMicroUsd: micro(t.agent.totalUsd),
-        missionMicroUsd: micro(run.graph.budgetUsd),
-      },
-    };
-    const assignment: Data = {
-      ...{ attemptId, leg, provider, causedBy },
-      attempt: continued ? task.attempt : task.attempt + 1,
-      lockDigest: run.pins.digest,
-      idempotencyKey: run.records.name + "/" + t.id,
-      tool: "agent/" + provider,
-      effort: "UNKNOWN",
-      risk: "agent call in an isolated copy; its diff is never applied",
-      ...(decision && !continued ? { decision } : {}),
-    };
-    return { request, assignment };
-  }
-  // Every condition of a start that costs nothing to check.
   private async prepare(request: Unchained, signal: AbortSignal) {
-    const { run, agents } = this;
-    const { agent } = request.task;
-    const ready = agents.readiness?.(run.db, request.mission);
-    if (ready && ready.status !== "APPROVED")
-      return { refusal: ready.reason ?? "REQUEST_NOT_READY" };
-    if (this.choices(request.task).exhausted.includes(request.provider))
-      return { refusal: "NO_PROVIDER_LEFT" };
-    if (
-      !run.funds.available(request.attemptId) ||
-      run.funds.remaining() < agent.wallMs + agentMarginMs
-    )
-      return { refusal: "MISSION_BUDGET_EXHAUSTED" };
-    const { db, records, graph } = run;
-    const inputs = acceptedInputs(db, records.name, graph, request.task);
-    return typeof inputs === "string"
-      ? { refusal: inputs }
-      : agents.tasks.prepare({ ...request, inputs }, signal);
+    const complete = this.start.complete(request);
+    return typeof complete === "string"
+      ? { refusal: complete }
+      : this.agents.tasks.prepare(complete, signal);
   }
   // The task keeps its place and the mission can continue without it. Only a
   // policy denial ends the task.
@@ -392,7 +279,7 @@ export class AgentExecutor implements TaskExecutor {
     const next = following(
       { ...result.observed, ...result },
       this.session.task(t).provider,
-      this.choices(t),
+      this.start.choices(t),
       this.attemptsLeft(t),
     );
     const hold = next.decision === "HOLD" ? next.hold : null;

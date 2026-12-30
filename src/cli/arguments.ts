@@ -11,6 +11,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission decide", ["task", "answer", "digest", "execute"]],
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
+  ["mission drift", ["execute"]],
   ["mission passport", []],
   ["mission validation-plan", []],
   ["checkpoint list", []],
