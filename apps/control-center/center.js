@@ -353,7 +353,14 @@ function render() {
   const missions = s.missions,
     active = missions.filter((m) => m.state === "RUNNING"),
     detected = s.runtimes.filter((r) => r.installation === "DETECTED"),
-    blocked = s.quality.filter((g) => g.status === "BLOCKED");
+    blocked = s.quality.filter((g) => g.status === "BLOCKED"),
+    failures = missions.filter(unseen),
+    waiting = [
+      ...failures.map((m) => row(m.id, "Mission failure", badge(m.state))),
+      ...blocked.map((g) =>
+        row(human(g.name), "Review required", badge(g.status)),
+      ),
+    ];
   const parts = [];
   switch (p) {
     case "overview":
@@ -393,16 +400,17 @@ function render() {
           "<div>" +
           section(
             "Needs attention",
-            [
-              ...missions
-                .filter(unseen)
-                .map((m) => row(m.id, "Mission failure", badge(m.state))),
-              ...blocked.map((g) =>
-                row(human(g.name), "Review required", badge(g.status)),
-              ),
-            ]
-              .slice(0, 3)
-              .join("") || empty("No blocked gates or unseen failures"),
+            (waiting.slice(0, 3).join("") ||
+              empty("No blocked gates or unseen failures")) +
+              // Failures come first, so hidden ones are all on Missions.
+              (waiting.length > 3
+                ? '<p class="empty">' +
+                  link(
+                    failures.length > 3 ? "missions" : "evidence",
+                    waiting.length - 3 + " more",
+                  ) +
+                  "</p>"
+                : ""),
             link("evidence", "All gates"),
           ) +
           section(

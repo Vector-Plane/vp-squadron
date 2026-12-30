@@ -40,7 +40,8 @@ function words(value: unknown): string[] {
 function state(spec: Data) {
   const recorded = String(spec.status ?? spec.state ?? "RECORDED");
   const ended = ["REVOKED", "REJECTED", "SUPERSEDED"].includes(recorded);
-  if (ended || spec.expiresAt === undefined) return recorded;
+  // An absent or null date means that the record does not expire.
+  if (ended || spec.expiresAt == null) return recorded;
   return Date.parse(spec.expiresAt) > Date.now() ? recorded : "EXPIRED";
 }
 
