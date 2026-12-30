@@ -50,7 +50,13 @@ export function files(
   const found = new Map<string, Item>();
   let bytes = 0;
   const walk = (dir: string) => {
-    for (const entry of readdirSync(join(root, dir))) {
+    for (const name of readdirSync(join(root, dir), "buffer")) {
+      const entry = name.toString();
+      // The decoded form of an invalid name can open a different file.
+      check(
+        Buffer.from(entry).equals(name),
+        "Worktree has a name that is not valid UTF-8",
+      );
       const path = dir + entry;
       if (path === ".git") continue;
       check(found.size < maxFiles, "Worktree exceeds the file limit");

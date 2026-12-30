@@ -160,7 +160,7 @@ Nothing removes a leftover copy by itself. `agents clean` without `--execute` li
 
 Names are shown in ASCII with `\u{...}` for other characters. `withheld` replaces them when one contains the current login of that agent, or when that login cannot be read. An older login is not recognized, and the content of the files is not searched for a login here.
 
-A run that ends normally removes its copy after the diff is saved. If its changes are in no diff, for example because it left a symbolic link, the copy stays and `worktreeRemoved` is `false`. When the run ends, a copy in which the login was found is always removed. So is one that could not be searched to the end, because the login may be in it: a hard link, a nested repository, or a tree that is too deep or too large. Its changes are lost, the run says so in `notice`, and its record and `mission decide` show `copyRemoved: NOT_VERIFIABLE`.
+A run that ends normally removes its copy after the diff is saved. If its changes are in no diff, for example because it left a symbolic link, the copy stays and `worktreeRemoved` is `false`. When the run ends, a copy in which the login was found is always removed. So is one that could not be searched to the end, because the login may be in it: a hard link, a nested repository, a name that is not valid UTF-8, or a tree that is too deep or too large. Its changes are lost, the run says so in `notice`, and its record and `mission decide` show `copyRemoved: NOT_VERIFIABLE`.
 
 The copy of an interrupted run has not been searched. It can hold the login of the agent in plain text until you remove it with `agents clean`, so do not share or back up that directory. The same limits of the search apply to a copy that stays after a normal end.
 
