@@ -60,6 +60,9 @@ export const limits = {
 };
 export type Loop = typeof limits;
 
+const startingRefusal =
+  "Another writer is active. If this mission is starting, retry the pause in a moment";
+
 export class Maestro implements MissionRecords {
   readonly base: string;
   readonly flag: string;
@@ -216,23 +219,34 @@ export class Maestro implements MissionRecords {
     const advancing = this.advance.request(kind);
     // Only the live executor of this mission can record the request.
     const writer = this.db.writerStatus();
+    const live = !!writer && writer.expires > Date.now();
     const owned =
-      running &&
-      !!writer &&
-      writer.expires > Date.now() &&
-      writer.owner === this.get("mission").session;
-    if (advancing && !owned) return requested;
+      running && live && writer.owner === this.get("mission").session;
+    if (advancing && !owned) {
+      check(!live || this.knows(String(writer.owner)), startingRefusal);
+      return requested;
+    }
     check(running, "Mission is not running");
     check(
       writer && writer.expires > Date.now(),
       "No live executor to pause. The mission stays stopped until you use mission resume, unless a restarted supervisor recovers one that it had claimed",
     );
-    check(
-      writer.owner === this.get("mission").session,
-      "Another writer is active. If this mission is starting, retry the pause in a moment",
-    );
+    check(writer.owner === this.get("mission").session, startingRefusal);
     atomic(this.flag, kind);
     return requested;
+  }
+  // Whether this lease cannot be a run of this mission that is still starting
+  // in another process. Such a run would not read the request.
+  private knows(owner: string) {
+    if (this.get("mission").state === "FINISHED") return true;
+    if (this.advance.claimed(owner)) return true;
+    // The record of this mission names a run that took over before it is RUNNING.
+    return [...this.db.records].some(
+      ([path, { kind, spec }]) =>
+        kind === "Mission" &&
+        path !== this.base + "mission.yaml" &&
+        spec.session === owner,
+    );
   }
   private host(session: MissionSession): DispatchHost {
     const native = new NativeExecutor(session);
@@ -262,7 +276,9 @@ export class Maestro implements MissionRecords {
     const funds = budget(db, this.name);
     db.project();
     const pause = new PauseSignal(this.flag, resume, this.advance);
-    const lease = db.lease(randomUUID(), 30000, admission);
+    const owner = randomUUID();
+    this.advance.claim(owner);
+    const lease = db.lease(owner, 30000, admission);
     try {
       const admitted = admit(
         { db, records: this, lease, funds, pause, resume, agents: this.agents },

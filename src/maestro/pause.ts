@@ -52,6 +52,14 @@ export class AdvanceSignal {
   live() {
     return this.advancing().length > 0;
   }
+  // Names the lease that a step of this process is about to take.
+  claim(owner: string) {
+    const own = identity(process.pid);
+    if (this.advancing().includes(own)) this.add(`lease ${owner} ${own}`);
+  }
+  claimed(owner: string) {
+    return this.lines().some((line) => line.startsWith(`lease ${owner} `));
+  }
   // False when no advance is alive to read it.
   request(kind: StopRequest) {
     const names = this.advancing();
