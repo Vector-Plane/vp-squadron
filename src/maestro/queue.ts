@@ -23,8 +23,8 @@ import { admitWriter } from "../storage/quarantine.js";
 import { audit, enforce } from "../governance/index.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
-import type { Lease, LeaseAdmission } from "../domain/journal.js";
-import type { Entry } from "../domain/record.js";
+import type { Change, Lease, LeaseAdmission } from "../domain/journal.js";
+import type { Data, Entry } from "../domain/record.js";
 
 import {
   describeWindow,
@@ -343,84 +343,8 @@ export class MissionQueue {
     latest?: string,
   ) {
     this.guard(db);
-    if (verb === "drain") {
-      db.current();
-      this.draining = true;
-      if (!this.active) this.cancel.abort();
-      clearTimeout(this.wake);
-      clearTimeout(this.reviewing);
-      if (!this.busy) this.closed();
-      return { status: "DRAINING", cancelled: 0 };
-    }
-    if (verb === "status" || verb === "doctor") {
-      enforce(db, "mission.inspect", "journal");
-      const observation = observeStatus(db);
-      const writer = db.writerStatus();
-      if (this.active)
-        check(
-          writer?.owner === this.active.lease.owner &&
-            writer.expires > Date.now(),
-          "Stale worker",
-        );
-      const now = Date.now();
-      const windows = this.jobs.flatMap((j) =>
-        j.window
-          ? [
-              {
-                ...describeWindow(j.window),
-                state: j.claimed
-                  ? "CLAIMED"
-                  : j.window.missed
-                    ? "MISSED"
-                    : now >= j.window.latest
-                      ? "OVERDUE"
-                      : now >= j.window.due
-                        ? "DUE"
-                        : "SCHEDULED",
-              },
-            ]
-          : [],
-      );
-      this.guard(db);
-      db.current();
-      return {
-        status: "OBSERVED",
-        observedAt: new Date(now).toISOString(),
-        writerRefusals: this.writerRefusals,
-        nextWriterCheck: this.writerCheckAt
-          ? new Date(this.writerCheckAt).toISOString()
-          : null,
-        windows,
-        instance: this.instance,
-        started: this.started,
-        phase: this.stalled
-          ? "BLOCKED"
-          : this.active
-            ? "RUNNING"
-            : this.writerCheckAt !== null
-              ? "WAITING_WRITER"
-              : this.busy
-                ? "RECOVERING"
-                : this.jobs.some((j) => !j.window?.missed)
-                  ? "WAITING"
-                  : this.jobs.length
-                    ? "REVIEW_REQUIRED"
-                    : "IDLE",
-        queueDepth:
-          this.jobs.length -
-          (this.busy && !this.stalled && this.writerCheckAt === null ? 1 : 0),
-        // Automatic recovery never overrides a pause left by a dead execution.
-        heldByPause:
-          this.stalled &&
-          this.jobs.some(
-            (j) => j.claimed && existsSync(new Maestro(db, j.mission).flag),
-          ),
-        activeTasks: this.active ? observation.tasks.active : 0,
-        executor: "native-local",
-        agents: "UNKNOWN",
-        last: this.last,
-      };
-    }
+    if (verb === "drain") return this.drain(db);
+    if (verb === "status" || verb === "doctor") return this.report(db);
     check(!this.stalled, "Reconciliation required");
     if (verb === "pause") {
       check(this.active, "No active work");
@@ -428,6 +352,85 @@ export class MissionQueue {
       return this.pause(this.active);
     }
     check(verb === "submit" || verb === "resume", "Unknown command");
+    return this.enqueue(db, verb, mission, due, latest);
+  }
+  private drain(db: Journal) {
+    db.current();
+    this.draining = true;
+    if (!this.active) this.cancel.abort();
+    clearTimeout(this.wake);
+    clearTimeout(this.reviewing);
+    if (!this.busy) this.closed();
+    return { status: "DRAINING", cancelled: 0 };
+  }
+  private phase() {
+    if (this.stalled) return "BLOCKED";
+    if (this.active) return "RUNNING";
+    if (this.writerCheckAt !== null) return "WAITING_WRITER";
+    if (this.busy) return "RECOVERING";
+    if (this.jobs.some((j) => !j.window?.missed)) return "WAITING";
+    return this.jobs.length ? "REVIEW_REQUIRED" : "IDLE";
+  }
+  private windows(now: number) {
+    const state = (j: Job, window: StartWindow) => {
+      if (j.claimed) return "CLAIMED";
+      if (window.missed) return "MISSED";
+      if (now >= window.latest) return "OVERDUE";
+      return now >= window.due ? "DUE" : "SCHEDULED";
+    };
+    return this.jobs.flatMap((j) =>
+      j.window
+        ? [{ ...describeWindow(j.window), state: state(j, j.window) }]
+        : [],
+    );
+  }
+  private report(db: Journal) {
+    enforce(db, "mission.inspect", "journal");
+    const observation = observeStatus(db);
+    const writer = db.writerStatus();
+    if (this.active)
+      check(
+        writer?.owner === this.active.lease.owner &&
+          writer.expires > Date.now(),
+        "Stale worker",
+      );
+    const now = Date.now();
+    const windows = this.windows(now);
+    this.guard(db);
+    db.current();
+    return {
+      status: "OBSERVED",
+      observedAt: new Date(now).toISOString(),
+      writerRefusals: this.writerRefusals,
+      nextWriterCheck: this.writerCheckAt
+        ? new Date(this.writerCheckAt).toISOString()
+        : null,
+      windows,
+      instance: this.instance,
+      started: this.started,
+      phase: this.phase(),
+      queueDepth:
+        this.jobs.length -
+        (this.busy && !this.stalled && this.writerCheckAt === null ? 1 : 0),
+      // Automatic recovery never overrides a pause left by a dead execution.
+      heldByPause:
+        this.stalled &&
+        this.jobs.some(
+          (j) => j.claimed && existsSync(new Maestro(db, j.mission).flag),
+        ),
+      activeTasks: this.active ? observation.tasks.active : 0,
+      executor: "native-local",
+      agents: "UNKNOWN",
+      last: this.last,
+    };
+  }
+  private enqueue(
+    db: Journal,
+    verb: Job["action"],
+    mission: string,
+    due?: string,
+    latest?: string,
+  ) {
     const queued = this.jobs.find((j) => j.mission === mission);
     const { plan, binding } = admission(
       db,
@@ -750,8 +753,7 @@ export class MissionQueue {
       this.guard(db);
       // A crash can separate a committed event from its YAML view.
       if (j.claimed) db.project(true);
-      const key = receiptKey(j);
-      const path = commandPath(key);
+      const path = commandPath(receiptKey(j));
       if (db.records.has(path)) {
         settleCommands(db, { mission: j.mission });
         const settled = settledResult(db, path);
@@ -761,132 +763,159 @@ export class MissionQueue {
         }
       }
       check(!this.stalled && Date.now() < j.expires, "Stale intent");
-      const { plan, motor, binding, policy } = admission(
+      const admitted = admission(
         db,
         j.mission,
         j.action,
         this.custody,
         db.records.get(path),
       );
-      check(j.binding === scheduleBinding(binding, j.window), "Plan changed");
-      if (
-        j.claimed &&
-        plan.session === j.claimed &&
-        ["FINISHED", "SUSPENDED", "BLOCKED"].includes(plan.state)
-      ) {
-        // Earlier builds commit a terminal transition before its checkpoint.
-        // Retain an interrupted claim for reconciliation until both agree.
-        check(
-          continuityView(db)(j.mission).checkpoint.status === "CONSISTENT",
-          "Unsettled terminal checkpoint",
-        );
-        return { state: String(plan.state), sequence: db.seq };
-      }
-      const recovering = j.claimed !== null;
-      const resume = recovering || j.action === "resume";
-      if (recovering) {
-        check(
-          !j.window &&
-            !j.recovered &&
-            plan.session === j.claimed &&
-            ["RUNNING", "VERIFYING"].includes(plan.state),
-          "Unknown or exhausted claim",
-        );
-      } else {
-        check(
-          (plan.session ?? null) === j.session &&
-            plan.state === (resume ? "SUSPENDED" : "PLANNING"),
-          "Stale session",
-        );
-      }
-      if (resume)
-        check(
-          !continuityView(db)(j.mission).resumeRefusal,
-          "Checkpoint requires review",
-        );
-      const receipt = () => [
-        audit(db, policy),
-        command(
-          db,
-          key,
-          {
-            requestHash: requestHash(j.action, j.binding, j.session),
-            decision: policy.id,
-            action: resume ? "resume" : "run",
-            mission: j.mission,
-            origin: "supervisor",
-            ...(recovering ? { recovers: j.claimed } : {}),
-          },
-          "PENDING",
-        ),
-      ];
-      // Maestro admits only the open receipt it is handed.
-      if (recovering) db.commit(receipt());
-      // Maestro honors a pause aimed at a new execution by itself.
-      const pausing = () => recovering && existsSync(motor.flag);
-      const run = motor.run(
-        resume,
-        (lease) => {
-          db.current();
-          this.guard(db);
-          check(Date.now() < j.expires && !pausing(), "Expired or pausing");
-          enforce(db, "inventory", j.mission, { mission: j.mission });
-          enforce(db, "git.read", "repository", { mission: j.mission });
-          const observed = discover(this.root);
-          check(
-            observed.revision === plan.revision &&
-              observed.fingerprint === plan.fingerprint,
-            "Drift",
-          );
-          db.heartbeat(lease, 30000);
-          this.guard(db);
-          check(Date.now() < j.expires && !pausing(), "Stale claim");
-          const now = Date.now();
-          check(this.jobs.includes(j), "Intent changed");
-          check(
-            !j.window ||
-              (!j.window.missed &&
-                now >= j.window.due &&
-                now < j.window.latest),
-            "Outside start window",
-          );
-          if (!recovering) db.commit(receipt(), lease);
-          this.save(
-            this.jobs.map((other) =>
-              other === j
-                ? { ...j, claimed: lease.owner, recovered: recovering }
-                : other,
-            ),
-          );
-          this.active = { db, motor, lease };
-        },
-        gate,
-        recovering ? db.records.get(path) : undefined,
+      check(
+        j.binding === scheduleBinding(admitted.binding, j.window),
+        "Plan changed",
       );
-      let result;
-      try {
-        result = await run;
-      } catch (error) {
-        try {
-          failCommand(db, path);
-        } catch {
-          // An open receipt keeps blocking dispatch until it is reconciled.
-        }
-        const settled = settledResult(db, path);
-        if (settled) return settled;
-        throw error;
-      }
-      try {
-        finishCommand(db, path, String(result.state));
-      } catch {
-        // Another writer won the lease. The journal still proves the result
-        // for the next settlement.
-        this.review();
-      }
-      return { state: String(result.state), sequence: db.seq };
+      return (
+        this.concluded(db, j, admitted.plan) ??
+        (await this.execute(db, j, admitted, gate))
+      );
     } finally {
       this.active = undefined;
       db.close();
     }
+  }
+  // A claim whose mission already ended has nothing left to run.
+  private concluded(db: Journal, j: Job, plan: Data) {
+    if (
+      !j.claimed ||
+      plan.session !== j.claimed ||
+      !["FINISHED", "SUSPENDED", "BLOCKED"].includes(plan.state)
+    )
+      return null;
+    // Earlier builds commit a terminal transition before its checkpoint.
+    // Retain an interrupted claim for reconciliation until both agree.
+    check(
+      continuityView(db)(j.mission).checkpoint.status === "CONSISTENT",
+      "Unsettled terminal checkpoint",
+    );
+    return { state: String(plan.state), sequence: db.seq };
+  }
+  // Refuses an intent that no longer matches its mission.
+  private checkIntent(db: Journal, j: Job, plan: Data, resume: boolean) {
+    if (j.claimed !== null)
+      check(
+        !j.window &&
+          !j.recovered &&
+          plan.session === j.claimed &&
+          ["RUNNING", "VERIFYING"].includes(plan.state),
+        "Unknown or exhausted claim",
+      );
+    else
+      check(
+        (plan.session ?? null) === j.session &&
+          plan.state === (resume ? "SUSPENDED" : "PLANNING"),
+        "Stale session",
+      );
+    if (resume)
+      check(
+        !continuityView(db)(j.mission).resumeRefusal,
+        "Checkpoint requires review",
+      );
+  }
+  // Runs under the lease of the new execution, before its first commit.
+  private claim(
+    { db, motor, lease }: NonNullable<MissionQueue["active"]>,
+    j: Job,
+    plan: Data,
+    receipt: () => Change[],
+  ) {
+    const recovering = j.claimed !== null;
+    // Maestro honors a pause aimed at a new execution by itself.
+    const pausing = () => recovering && existsSync(motor.flag);
+    db.current();
+    this.guard(db);
+    check(Date.now() < j.expires && !pausing(), "Expired or pausing");
+    enforce(db, "inventory", j.mission, { mission: j.mission });
+    enforce(db, "git.read", "repository", { mission: j.mission });
+    const observed = discover(this.root);
+    check(
+      observed.revision === plan.revision &&
+        observed.fingerprint === plan.fingerprint,
+      "Drift",
+    );
+    db.heartbeat(lease, 30000);
+    this.guard(db);
+    check(Date.now() < j.expires && !pausing(), "Stale claim");
+    const now = Date.now();
+    check(this.jobs.includes(j), "Intent changed");
+    check(
+      !j.window ||
+        (!j.window.missed && now >= j.window.due && now < j.window.latest),
+      "Outside start window",
+    );
+    if (!recovering) db.commit(receipt(), lease);
+    this.save(
+      this.jobs.map((other) =>
+        other === j
+          ? { ...j, claimed: lease.owner, recovered: recovering }
+          : other,
+      ),
+    );
+    this.active = { db, motor, lease };
+  }
+  private async execute(
+    db: Journal,
+    j: Job,
+    { plan, motor, policy }: ReturnType<typeof admission>,
+    gate?: LeaseAdmission,
+  ) {
+    const recovering = j.claimed !== null;
+    const resume = recovering || j.action === "resume";
+    this.checkIntent(db, j, plan, resume);
+    const key = receiptKey(j);
+    const path = commandPath(key);
+    const receipt = () => [
+      audit(db, policy),
+      command(
+        db,
+        key,
+        {
+          requestHash: requestHash(j.action, j.binding, j.session),
+          decision: policy.id,
+          action: resume ? "resume" : "run",
+          mission: j.mission,
+          origin: "supervisor",
+          ...(recovering ? { recovers: j.claimed } : {}),
+        },
+        "PENDING",
+      ),
+    ];
+    // Maestro admits only the open receipt it is handed.
+    if (recovering) db.commit(receipt());
+    let result;
+    try {
+      result = await motor.run(
+        resume,
+        (lease) => this.claim({ db, motor, lease }, j, plan, receipt),
+        gate,
+        recovering ? db.records.get(path) : undefined,
+      );
+    } catch (error) {
+      try {
+        failCommand(db, path);
+      } catch {
+        // An open receipt keeps blocking dispatch until it is reconciled.
+      }
+      const settled = settledResult(db, path);
+      if (settled) return settled;
+      throw error;
+    }
+    try {
+      finishCommand(db, path, String(result.state));
+    } catch {
+      // Another writer won the lease. The journal still proves the result
+      // for the next settlement.
+      this.review();
+    }
+    return { state: String(result.state), sequence: db.seq };
   }
 }
