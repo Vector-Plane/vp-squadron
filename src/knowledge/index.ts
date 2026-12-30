@@ -4,6 +4,14 @@ import {
   projections,
   usable,
 } from "../intelligence/registry.js";
+import { check } from "../policies/files.js";
+import {
+  kinds,
+  recordPassages,
+  search,
+  sourcePassages,
+  type Kind,
+} from "./search.js";
 import { discover } from "../discovery/index.js";
 import { snapshot } from "../runbook/index.js";
 import type { Journal } from "../storage/journal.js";
@@ -36,6 +44,24 @@ export function recognize(db: Journal, incremental: boolean) {
     gate,
     stack: registry.stack.coverage,
   };
+}
+export function find(
+  db: Pick<Journal, "root" | "records">,
+  query: string,
+  kind?: string,
+) {
+  check(
+    kind === undefined || kinds.includes(kind as Kind),
+    "Use --kind with one of " + kinds.join(", "),
+  );
+  const passages = recordPassages(db.records);
+  // Recheck the installed references. A recorded verification may have expired.
+  if (kind === undefined || kind === "Documentation")
+    passages.push(...sourcePassages(collect(db.root, db.records).sources));
+  return search(
+    kind === undefined ? passages : passages.filter((p) => p.kind === kind),
+    query,
+  );
 }
 export function recall(db: Journal, scope: string) {
   const c = collect(db.root, db.records);

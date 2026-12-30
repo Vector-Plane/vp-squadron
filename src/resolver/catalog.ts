@@ -18,12 +18,15 @@ export interface Resource {
   fetch?: boolean;
   markers?: string[];
   note?: string;
+  reviewedAt?: string;
+  // Why this package has no API to look up. It never counts as verified.
+  exempt?: string;
 }
 // The catalog is part of the reviewed runtime. No target-local YAML or command
 // parameter is allowed to introduce a fetch destination or signature path.
 const path = safe(pkg, "config/technologies/catalog.yaml");
 export const revision =
-  "791c9e4dd0ec3e8668496f7581275e600ab3e776648e56a38457ab49c9b87e1f";
+  "386d29f15c057f1d8b27e741c3884c49bfeb8ad39176422ac3c3224214a75336";
 check(
   digest(readFileSync(path, "utf8").replaceAll("\r\n", "\n")) === revision,
   "Documentation catalog changed. Review its provenance and update the resolver pin",

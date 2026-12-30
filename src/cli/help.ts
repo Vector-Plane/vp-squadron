@@ -29,6 +29,8 @@ const usage = `Squadron ${version} | JSON output | Node 24
 cd into the approved workspace first. --target must be an existing descendant or .
   init --target PATH [--dry-run]        doctor --target PATH
   discover [--incremental]             knowledge query [--scope project]
+  knowledge query --text "WORDS" [--kind ADR|Spec|Evidence|Documentation...]
+    Read-only local text search over records and documentation sources.
   kernel status [--offline]             journal head and projection consistency
   recovery inspect --offline --json     read-only local journal diagnosis
   recovery watch --offline --json [--for SECONDS]
@@ -84,6 +86,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   docs discover | resolve | refresh | status | export [--execute]
   docs project --file public.yaml [--execute]
   docs query --component DIR --technology NAME --topic TOPIC [--task ID] [--version RELEASE]
+  docs rate --id CONSULTATION --useful yes|no [--dry-run]
   Registry commands default offline. Explicit --online --technology NAME for resolve/refresh only.
   docs build [--sample]                docs preview --port 4318
   skills list|inspect|validate|discover|resolve|lock|evaluate|run|resume|export|install|approve|revoke|deprecate|plan-update|propose

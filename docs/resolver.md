@@ -34,6 +34,26 @@ Local npm package checks read only bounded, catalog-specified reference files. T
 
 The lexical lookup selects matching symbols and topics and returns bounded original notes. If there is no lexical hit it reports the remaining source scope. It does not answer arbitrary questions or establish that all relevant sources agree. Compare multiple component versions explicitly. Keep the original task, version, retrieval time, hash, gaps and evidence locator with the reviewer.
 
+## Coverage counts
+
+`docs status` places every source in one group. Verified, unresolved and not applicable add up to the total. Stale sources stay in the unresolved group. Platform constraints, font packages marked `exempt` in the catalog and private packages of the same project linked by path are not applicable. They never count as verified and a mission task that names one stays blocked. `directVerified` over `directApplicable` leaves out transitive packages, which remain unresolved until a task needs one reviewed.
+
+## Search the local text
+
+```sh
+squadron knowledge query --text "backup restore"
+squadron knowledge query --text "quarantine" --kind ADR
+squadron knowledge query --text "createSourceFile" --kind Documentation
+```
+
+The search covers decisions, specifications, findings, changes, plans, milestones, evidence, owner lessons and documentation source metadata. It does not read Markdown files, prompts, events or records classified as RESTRICTED. Every word must match. Accents and case are ignored and a joined term such as `read-only` matches adjacent words. A query takes one to eight words, always as plain text. At most 20 results appear, with the total.
+
+Each result shows its origin, version, state and validity. Installed references are rechecked on every search. Only a current verified source reads VERIFIED. The index lives in memory for one command and nothing is written. A match shows where a text is, not that it is right.
+
+## Mark a consultation
+
+`docs query` returns the `id` of the recorded pack. `docs rate --id ID --useful yes|no` stores your mark in that record and `docs status` counts the marks. The last mark counts and earlier ones stay in the history. A mark changes no source status or gate. Text searches are not recorded, so they take no mark.
+
 ## Network and cache boundaries
 
 Only the package-pinned catalog can enable a network destination. No URL, search term, project identifier, path, private package name or source code is interpolated into a request. TLS requests use a vetted public IPv4 answer and the publisher hostname for certificate validation. Non-public answers, redirects, unsupported media, oversized bodies, credentials and unreviewed paths fail closed. These controls assume a trusted runtime, network and certificate store. Use operating-system egress controls as defense in depth.

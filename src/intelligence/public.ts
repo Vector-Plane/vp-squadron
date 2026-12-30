@@ -58,7 +58,7 @@ export function project(
     summaries.push(key + " · " + [...new Set(labels)].join(" / "));
   }
   const { coverage, edges } = c.stack,
-    stats = metrics(c.sources);
+    stats = metrics(c.sources, c.stack.items);
   const count = (kind: string) =>
     [...db.records.values()].filter((r) => r.kind === kind).length;
   const pages = [

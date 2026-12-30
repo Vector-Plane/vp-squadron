@@ -25,6 +25,29 @@ function read(root: string, file: string) {
   if (statSync(f).size > 2_000_000) throw Error("Signature exceeds budget");
   return readFileSync(f, "utf8");
 }
+// A dependency declared by path that points at a private package of this same
+// project. Its documentation is the source already in the repository.
+export function ownPackage(root: string, item: Candidate) {
+  if (item.ecosystem !== "npm" || item.declared || item.resolved) return false;
+  try {
+    const manifest = JSON.parse(
+      read(root, join(item.component, "package.json")),
+    );
+    const spec = [
+      manifest.dependencies,
+      manifest.devDependencies,
+      manifest.optionalDependencies,
+    ]
+      .map((group) => group?.[item.name])
+      .find((value) => value !== undefined);
+    if (typeof spec !== "string" || !/^(?:file|link):/.test(spec)) return false;
+    const folder = join(item.component, spec.slice(5));
+    const target = JSON.parse(read(root, join(folder, "package.json")));
+    return target.name === item.name && target.private === true;
+  } catch {
+    return false;
+  }
+}
 export function firstFlutter() {
   const executable = process.platform === "win32" ? "flutter.bat" : "flutter";
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {

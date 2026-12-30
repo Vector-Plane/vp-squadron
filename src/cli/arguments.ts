@@ -137,6 +137,8 @@ for (const k of [
   "identity",
   "output",
   "run-id",
+  "text",
+  "useful",
 ])
   options[k] = { type: "string" };
 
@@ -275,6 +277,27 @@ export function parseInvocation(argv: string[]) {
     return rejectArguments(
       "Use --encrypt with backup create, --identity FILE with backup verify, restore or drill, and --output FILE with backup key create.",
     );
+  const local = ["target", "offline", "json", "non-interactive"];
+  if (
+    v.text !== undefined &&
+    (raw !== "knowledge query" ||
+      duplicateOption ||
+      Object.keys(v).some((k) => ![...local, "text", "kind"].includes(k)))
+  )
+    return rejectArguments(
+      "Use knowledge query --text WORDS with an optional --kind, once each.",
+    );
+  if (
+    (raw === "docs rate" || v.useful !== undefined) &&
+    (raw !== "docs rate" ||
+      duplicateOption ||
+      !v.id ||
+      !["yes", "no"].includes(String(v.useful)) ||
+      Object.keys(v).some(
+        (k) => ![...local, "id", "useful", "dry-run"].includes(k),
+      ))
+  )
+    return rejectArguments("Use docs rate --id CONSULTATION --useful yes|no.");
   if (/^decision\b/.test(raw)) {
     try {
       if (duplicateOption || positionals.length !== 2) throw Error();

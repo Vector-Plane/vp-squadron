@@ -1,7 +1,12 @@
 import { valid, validRange, satisfies } from "semver";
 import { digest } from "../policies/files.js";
 import { resource, reviewedAt, revision, type Resource } from "./catalog.js";
-import { observe, type Candidate, type Observation } from "./local.js";
+import {
+  observe,
+  ownPackage,
+  type Candidate,
+  type Observation,
+} from "./local.js";
 import {
   Blocked,
   fetchOfficial,
@@ -201,9 +206,14 @@ export function publicWeb(source: Source) {
     contentHash: w.contentHash,
   };
 }
-function metadata(item: Candidate, r?: Resource): Source {
+function metadata(item: Candidate, r?: Resource, own = false): Source {
   const version = item.resolved ?? item.observed ?? null;
-  const excluded = item.scope === "platform";
+  const exempt =
+    item.scope === "platform"
+      ? "Platform constraint evaluated in the compatibility graph"
+      : own
+        ? "Private package from this project. Read its source."
+        : r?.exempt;
   return {
     id: item.id,
     technology: item.name,
@@ -212,7 +222,7 @@ function metadata(item: Candidate, r?: Resource): Source {
     version,
     url: r?.url ?? null,
     publisher: r?.publisher ?? null,
-    status: excluded ? "EXCLUDED" : r ? "DISCOVERED" : "UNAVAILABLE",
+    status: exempt ? "EXCLUDED" : r ? "DISCOVERED" : "UNAVAILABLE",
     match: r ? match(r, version) : "UNKNOWN",
     method: "METADATA",
     contentHash: null,
@@ -220,11 +230,11 @@ function metadata(item: Candidate, r?: Resource): Source {
     expiresAt: null,
     freshness: "UNKNOWN",
     cacheHit: false,
-    reason: excluded
-      ? "Platform constraint evaluated in the compatibility graph"
-      : r
+    reason:
+      exempt ??
+      (r
         ? "Metadata only. No verified local reference or cached page."
-        : "No reviewed source for this ecosystem identity",
+        : "No reviewed source for this ecosystem identity"),
     topics: r?.topics ?? [],
     symbols: [],
     locator: null,
@@ -238,7 +248,7 @@ function metadata(item: Candidate, r?: Resource): Source {
             ? "explicit HTTPS, no redirects, metadata and original notes only"
             : "link only",
           ...(r.range ? { range: r.range } : {}),
-          reviewedAt,
+          reviewedAt: r.reviewedAt ?? reviewedAt,
           ...(r.repository ? { repository: r.repository } : {}),
           ...(r.release ? { release: r.release } : {}),
         }
@@ -311,7 +321,7 @@ export function offlineSource(
   previous?: Source,
 ): Source {
   const r = resource(item.ecosystem, item.name);
-  let s = metadata(item, r);
+  let s = metadata(item, r, !r && ownPackage(root, item));
   if (!r || s.status === "EXCLUDED") return s;
   const local = observe(root, item, r);
   const version = s.version ?? local?.version ?? null;

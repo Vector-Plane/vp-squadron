@@ -183,8 +183,12 @@ entries:
     kind: framework
     publisher: React
     url: https://react.dev/
-    authority: React documentation entry point, version unverified
-    topics: [ui, components]
+    authority: React documentation entry point and installed package metadata
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/react/react
+    topics: [ui, components, hooks]
+    signature: cjs/react.production.js
+    symbols: [useState, useEffect, useMemo, useRef, createContext, Suspense]
   - ecosystem: pypi
     name: python
     kind: runtime
@@ -206,3 +210,100 @@ entries:
     url: https://go.dev/doc/
     authority: Go documentation entry point, version unverified
     topics: [language, sdk, runtime]
+  - ecosystem: npm
+    name: tweetnacl
+    kind: library
+    publisher: TweetNaCl.js
+    url: https://tweetnacl.js.org
+    authority: Homepage and repository in the installed package metadata
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/dchest/tweetnacl-js
+    topics: [cryptography, encryption, signature, security]
+    signature: nacl.d.ts
+    symbols: [secretbox, box, sign, hash, randomBytes]
+  - ecosystem: npm
+    name: next
+    kind: framework
+    publisher: Vercel
+    url: https://nextjs.org
+    authority: Homepage and repository in the installed package metadata
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/vercel/next.js
+    topics: [ui, web, app, build, metadata]
+    signature: dist/types.d.ts
+    symbols: [NextConfig, Metadata, Viewport, NextPage]
+  - ecosystem: npm
+    name: react-dom
+    kind: library
+    publisher: React
+    url: https://react.dev/
+    authority: Homepage and repository in the installed package metadata
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/react/react
+    topics: [ui, dom, rendering]
+    signature: cjs/react-dom-client.production.js
+    symbols: [createRoot, hydrateRoot]
+  - ecosystem: npm
+    name: three
+    kind: library
+    publisher: three.js
+    url: https://threejs.org/
+    authority: Homepage and repository in the installed package metadata
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/mrdoob/three.js
+    topics: [graphics, webgl, scene, 3d]
+    signature: src/Three.Core.js
+    symbols: [Scene, Mesh, PerspectiveCamera, BufferGeometry, Vector3]
+  - ecosystem: npm
+    name: '@types/react'
+    kind: declarations
+    publisher: DefinitelyTyped
+    url: https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react
+    authority: Declaration package repository, independent of the runtime
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/DefinitelyTyped/DefinitelyTyped
+    topics: [declarations, ui, components, hooks]
+    signature: index.d.ts
+    symbols: [useState, useEffect, ReactNode, FunctionComponent]
+  - ecosystem: npm
+    name: '@types/react-dom'
+    kind: declarations
+    publisher: DefinitelyTyped
+    url: https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react-dom
+    authority: Declaration package repository, independent of the runtime
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/DefinitelyTyped/DefinitelyTyped
+    topics: [declarations, ui, dom]
+    signature: client.d.ts
+    symbols: [createRoot, hydrateRoot, RootOptions]
+  - ecosystem: npm
+    name: '@types/three'
+    kind: declarations
+    publisher: DefinitelyTyped
+    url: https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/three
+    authority: Declaration package repository, independent of the runtime
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/DefinitelyTyped/DefinitelyTyped
+    topics: [declarations, graphics, webgl]
+    signature: src/Three.Core.d.ts
+    symbols: [Scene, Mesh, PerspectiveCamera, BufferGeometry]
+  - ecosystem: npm
+    name: '@fontsource-variable/dm-sans'
+    kind: asset
+    publisher: Fontsource
+    url: https://github.com/fontsource/font-files
+    authority: Repository in the installed package metadata
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/fontsource/font-files
+    topics: [font, typography]
+    exempt: Font files and generated styles. No API to look up.
+  - ecosystem: npm
+    name: '@fontsource-variable/manrope'
+    kind: asset
+    publisher: Fontsource
+    url: https://github.com/fontsource/font-files
+    authority: Repository in the installed package metadata
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/fontsource/font-files
+    topics: [font, typography]
+    exempt: Font files and generated styles. No API to look up.

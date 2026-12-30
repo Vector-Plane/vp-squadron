@@ -32,6 +32,26 @@ export function blueprint(command: string, key: string, version?: string) {
   return found;
 }
 
+// Feedback on a recorded lookup. It changes no source status and no gate.
+export function rate(db: Journal, key: string, useful: boolean, dry: boolean) {
+  const path = "documentation/consultations/" + id(key) + ".yaml";
+  const record = db.records.get(path);
+  check(record?.kind === "Consultation", "Unknown consultation ID");
+  const result = { id: key, useful, topic: record.spec.topic };
+  if (dry) return { status: "DRY_RUN", ...result };
+  if (record.spec.useful !== useful)
+    db.commit([
+      db.change(
+        path,
+        "Consultation",
+        key,
+        { ...record.spec, useful, ratedAt: new Date().toISOString() },
+        "CONSULTATION_RATED",
+      ),
+    ]);
+  return { status: "RECORDED", ...result };
+}
+
 export async function intelligence(
   db: Journal,
   command: string,
@@ -57,7 +77,7 @@ export async function intelligence(
     await refresh(db, c, o);
   }
   const sources = selected();
-  const statistics = metrics(sources);
+  const statistics = metrics(sources, items);
   const batch = projections(db.root, db.records, c);
   const consultations = [...db.records.values()].filter(
     (r) => r.kind === "Consultation",
@@ -65,6 +85,8 @@ export async function intelligence(
   const stats = {
     ...statistics,
     consultations: consultations.length,
+    useful: consultations.filter((r) => r.spec.useful === true).length,
+    notUseful: consultations.filter((r) => r.spec.useful === false).length,
     cacheHits: consultations
       .flatMap((r) => r.spec.items)
       .filter((row) => row.cacheHit).length,
@@ -139,7 +161,8 @@ export async function intelligence(
       if (!items.length) pack.status = "BLOCKED";
       else if (o.topic && !pack.lexicalHit && pack.status === "VERIFIED")
         pack.status = "PARTIALLY_VERIFIED";
-      batch.push(packChange(db, pack));
+      const consulted = packChange(db, pack);
+      batch.push(consulted);
       if (command === "docs export" && o.execute && !o.dry) {
         const path = safe(
           db.root,
@@ -150,7 +173,8 @@ export async function intelligence(
         atomic(path, yaml(pack));
         return { path, status: pack.status };
       }
-      result = pack;
+      // The ID accepts feedback only once the pack is recorded.
+      result = o.dry ? pack : { id: consulted.record.metadata.id, ...pack };
       break;
     }
     default:

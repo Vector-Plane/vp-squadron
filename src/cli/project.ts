@@ -8,7 +8,7 @@ import { live } from "../live/index.js";
 import { replay } from "../control-api/state.js";
 import { startCenter } from "../control-api/index.js";
 import { enforce } from "../governance/index.js";
-import { intelligence } from "../intelligence/commands.js";
+import { intelligence, rate } from "../intelligence/commands.js";
 import { check, id, safe, pkg } from "../policies/files.js";
 import { load, valid } from "../domain/record.js";
 import { evaluate, route, recommend } from "../agents/index.js";
@@ -16,7 +16,7 @@ import { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
 import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
-import { recognize, recall } from "../knowledge/index.js";
+import { recognize, recall, find } from "../knowledge/index.js";
 import { Maestro } from "../maestro/index.js";
 import { settleCommands } from "../maestro/commands.js";
 import { serve } from "../api/index.js";
@@ -38,7 +38,7 @@ export function routeGroup(command: string) {
       command,
     );
   const extension =
-    /^(foundry|stack|blueprint) |^docs (query|status|export|discover|resolve|refresh|project)$/.test(
+    /^(foundry|stack|blueprint) |^docs (query|rate|status|export|discover|resolve|refresh|project)$/.test(
       command,
     );
 
@@ -113,6 +113,7 @@ export async function projectCommand({
   const execute = args.execute && !args.dry;
   const readOnly =
     queries.has(command) ||
+    v.text !== undefined ||
     (command === "mission plan" && args.dry) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && importCustody(root) !== null);
@@ -177,6 +178,10 @@ export async function projectCommand({
         enforce(db, "docs.project", "public-summaries");
       if (command.startsWith("docs "))
         enforce(db, "docs.read", "documentation");
+      if (command === "docs rate") {
+        enforce(db, "report.write", "consultation-feedback");
+        return rate(db, opt("id"), v.useful === "yes", !!args.dry);
+      }
 
       const options = {
         ...args,
@@ -201,6 +206,10 @@ export async function projectCommand({
         return recognize(db, !!v.incremental);
       case "knowledge query":
         enforce(db, "inventory", "project");
+        if (v.text !== undefined) {
+          enforce(db, "docs.read", "knowledge");
+          return find(db, opt("text"), v.kind as string | undefined);
+        }
         return recall(db, opt("scope", "project"));
       case "capabilities evaluate":
       case "route explain": {

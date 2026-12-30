@@ -76,6 +76,14 @@ export function usable(s: Source) {
     !!s.contentHash
   );
 }
+// The only label a reader should show. A recorded VERIFIED is not enough.
+export function standing(s: Source) {
+  if (usable(s)) return "VERIFIED";
+  if (stale(s)) return "STALE";
+  return s.status === "VERIFIED" ? "UNVERIFIED" : s.status;
+}
+const excluded = (s: Source) => s.status === "EXCLUDED";
+const open = (s: Source) => !excluded(s) && !usable(s);
 export function settings(root: string) {
   const file = safe(root, ".squadron/config/documentation-policy.yaml");
   const p = load(
@@ -220,12 +228,21 @@ function prioritize(t: Technology) {
     (t.scope === "toolchain" ? 3 : 0)
   );
 }
-export function metrics(sources: Source[]) {
+export function metrics(sources: Source[], items: Technology[]) {
+  const secondary = new Set(
+    items
+      .filter((t) => ["transitive", "platform"].includes(t.scope))
+      .map((t) => t.id),
+  );
+  const direct = sources.filter((s) => !secondary.has(s.id) && !excluded(s));
   return {
     total: sources.length,
     verified: sources.filter(usable).length,
     stale: sources.filter(stale).length,
-    unresolved: sources.filter((s) => !usable(s)).length,
+    unresolved: sources.filter(open).length,
+    notApplicable: sources.filter(excluded).length,
+    directApplicable: direct.length,
+    directVerified: direct.filter(usable).length,
     exact: sources.filter((s) => usable(s) && s.match === "EXACT").length,
   };
 }
@@ -346,7 +363,7 @@ export function projections(
     fingerprint,
     locks,
   });
-  const statistics = metrics(sources);
+  const statistics = metrics(sources, items);
   add(paths.index, "DocumentationIndex", "documentation-index", {
     fingerprint,
     topics: sources
@@ -356,7 +373,8 @@ export function projections(
   });
   add("documentation/coverage.yaml", "Coverage", "documentation-coverage", {
     covered: sources.filter(usable).map((s) => s.id),
-    gaps: sources.filter((s) => !usable(s)).map((s) => s.id),
+    gaps: sources.filter(open).map((s) => s.id),
+    notApplicable: sources.filter(excluded).map((s) => s.id),
     statistics,
   });
   add(
