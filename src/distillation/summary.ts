@@ -37,7 +37,7 @@ import { eventsOf, folderOf, headerEvents } from "./sources.js";
 // A change to a function needs a new version. A change to the declared part
 // moves the digest by itself.
 const version = "mission-summary/2";
-const rules = {
+export const rules = {
   version,
   digest: digest(
     JSON.stringify([
@@ -280,9 +280,10 @@ function headerOf(
   };
 }
 
-// The mission, its plan or a call is restricted, or the required lines do not
-// fit even in short form.
+// Nothing is recorded about it, its plan or a call is restricted, or the
+// required lines do not fit even in short form.
 export type Refused =
+  | { refused: "UNKNOWN_MISSION" }
   | { refused: "RESTRICTED_CORE_RECORD" }
   | { refused: "MANDATORY_LINES_EXCEED_LIMIT"; neededBytes: number };
 
@@ -304,11 +305,11 @@ export function summarize(
   const history = restrictedAsIn(recorded.records, recorded);
   const events = eventsOf(history, mission);
   // A released import alone says nothing about this name.
-  check(
-    events.some((e) => e.spec.action !== "CUSTODY_RELEASED") &&
-      events.some((e) => e.spec.path !== "discovery/inventory.yaml"),
-    "Unknown mission " + mission,
-  );
+  if (
+    !events.some((e) => e.spec.action !== "CUSTODY_RELEASED") ||
+    !events.some((e) => e.spec.path !== "discovery/inventory.yaml")
+  )
+    return { refused: "UNKNOWN_MISSION" };
   const hidden = events.filter(restrictedEvent);
   if (hidden.some((e) => core(e.spec.path, mission)))
     return { refused: "RESTRICTED_CORE_RECORD" };

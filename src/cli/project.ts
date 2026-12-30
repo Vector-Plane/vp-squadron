@@ -483,16 +483,23 @@ export async function projectCommand({
         return result;
       }
       case "mission summary": {
-        const { missionSummary } = await import("../distillation/index.js");
+        const { checkSummary, missionSummary } =
+          await import("../distillation/index.js");
         const { sensitive } = await import("../adapters/ask.js");
-        const size = v["max-bytes"];
-        const result = missionSummary(
-          db,
-          mission,
-          (text) => sensitive.test(text),
-          size === undefined ? undefined : Number(size),
-        );
-        if (result.status === "PARTIAL") process.exitCode = 2;
+        const withhold = (text: string) => sensitive.test(text);
+        if (v.file) {
+          const result = checkSummary(db, mission, input(), withhold);
+          if (result.status !== "CURRENT") process.exitCode = 2;
+          return result;
+        }
+        const number = (key: string) =>
+          v[key] === undefined ? undefined : Number(v[key]);
+        const result = missionSummary(db, mission, withhold, {
+          limit: number("max-bytes"),
+          at: number("at"),
+        });
+        const status = "summary" in result ? result.summary.status : "PARTIAL";
+        if (status === "PARTIAL") process.exitCode = 2;
         return result;
       }
       case "mission drift": {

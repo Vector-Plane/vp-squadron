@@ -13,7 +13,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission advance", ["file", "wait", "execute"]],
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
-  ["mission summary", ["max-bytes"]],
+  ["mission summary", ["max-bytes", "at", "file"]],
   ["mission context", []],
   ["mission handoff", ["execute"]],
   ["mission drift", ["execute"]],
@@ -38,6 +38,15 @@ const summaryLimit = (value: string | boolean) =>
   Number(value) >= 4096 &&
   Number(value) <= 65536;
 
+// A saved copy is checked with its own limit, at its own sequence.
+const validSummaryArgs = (
+  flags: Record<string, string | boolean | undefined>,
+) =>
+  (flags["max-bytes"] === undefined || summaryLimit(flags["max-bytes"])) &&
+  (flags.at === undefined || /^[1-9]\d{0,8}$/.test(String(flags.at))) &&
+  (flags.file === undefined ||
+    (flags["max-bytes"] === undefined && flags.at === undefined));
+
 function validMissionArgs(
   raw: string,
   flags: Record<string, string | boolean | undefined>,
@@ -57,9 +66,7 @@ function validMissionArgs(
         (!flags.execute && flags.confirm !== undefined))) ||
     (raw === "mission acknowledge" &&
       (!flags.mission || !!flags.execute !== (flags.confirm !== undefined))) ||
-    (raw === "mission summary" &&
-      flags["max-bytes"] !== undefined &&
-      !summaryLimit(flags["max-bytes"])) ||
+    (raw === "mission summary" && !validSummaryArgs(flags)) ||
     (flags.plan && flags["dry-run"]) ||
     (flags.execute && (flags.plan || flags["dry-run"]))
   )
@@ -183,6 +190,7 @@ const reserved: Record<string, string[]> = {
   external: ["approval revoke"],
   wait: ["mission advance"],
   "max-bytes": ["mission summary"],
+  at: ["mission summary"],
 };
 const scheduleOptions: Record<string, string[]> = {
   "schedule list": [],
@@ -294,6 +302,7 @@ for (const k of [
   "calls",
   "wait",
   "max-bytes",
+  "at",
   "answer",
   "decision",
   "reach",

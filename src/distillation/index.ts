@@ -4,6 +4,8 @@ import type { Sensitive } from "../domain/excerpt.js";
 import type { MissionJournal } from "../domain/journal.js";
 import { decide, enforce } from "../governance/index.js";
 import { check } from "../policies/files.js";
+import { pastOf, validity, type Validity } from "./check.js";
+import type { History } from "./family.js";
 import { summarize } from "./summary.js";
 
 export const limits = { least: 4_096, usual: 16_384, most: 65_536 };
@@ -24,53 +26,98 @@ const next = {
     "Restricted records exist and are not described here. Read them in the journal.",
 };
 
-// Read-only. It shows recorded facts and allows nothing.
-export function missionSummary(
+const stale = "This copy is out of date. Make a new one with mission summary.";
+const foreign =
+  "This copy does not come from this history as it is. Do not use it.";
+const advice: Record<Validity, string | null> = {
+  CURRENT: null,
+  CHANGED: stale,
+  RULES_CHANGED: stale,
+  ALTERED: foreign,
+  OTHER_PROJECT: foreign,
+  AHEAD: foreign,
+  DIVERGED: foreign,
+};
+
+const blocked = (mission: string, reason: keyof typeof next, details = {}) => ({
+  ...{ version: 1, status: "BLOCKED", mission, reason, ...details },
+  next: next[reason],
+});
+
+// Reads under one policy and one state of the journal, or refuses.
+function reading<T>(
   db: MissionJournal,
   mission: string,
-  sensitive: Sensitive,
-  limit = limits.usual,
+  read: (history: History) => T,
 ) {
   const inspect = () =>
     enforce(db, "mission.inspect", mission, { mission }).policyHash;
   const policy = inspect();
-  const blocked = (reason: keyof typeof next, details = {}) => ({
-    ...{ version: 1, status: "BLOCKED", mission, reason, ...details },
-    next: next[reason],
-  });
   const boundary = importBoundary(db);
-  if (!boundary.known) return blocked("IMPORT_CUSTODY_UNREADABLE");
+  if (!boundary.known) return blocked(mission, "IMPORT_CUSTODY_UNREADABLE");
   const { records, events } = db;
-  const summary = summarize(
-    { records, events, boundary },
-    mission,
-    limit,
-    sensitive,
-    (name) =>
-      decide(db, "mission.inspect", name, { mission: name }).decision ===
-      "ALLOW",
-  );
+  const result = read({ records, events, boundary });
   check(inspect() === policy, "Stale mission policy");
   db.current();
-  if ("refused" in summary) {
-    const { refused, ...details } = summary;
-    const answer = blocked(refused, details);
-    if (!("neededBytes" in details)) return answer;
-    // The limit is inside the summary, and a longer number takes one byte more.
-    const enough = details.neededBytes + 1;
-    return enough > limits.most
-      ? answer
-      : { ...answer, next: `Repeat with --max-bytes ${enough}.` };
-  }
-  return {
-    version: 1,
-    status: summary.status === "COMPLETE" ? "OBSERVED" : "PARTIAL",
-    ...{ mission, bytes: measured(summary), summary },
-    next:
-      [
-        ...summary.partial.map((gap) => next[gap]),
-        ...(summary.form === "COMPACT" ? [shortened] : []),
-        ...(summary.omitted.open ? [openLeftOut] : []),
-      ].join(" ") || null,
-  };
+  return result;
 }
+
+export interface SummaryOptions {
+  limit?: number;
+  // An earlier point of this journal.
+  at?: number;
+}
+
+// Read-only. It shows recorded facts and allows nothing.
+export const missionSummary = (
+  db: MissionJournal,
+  mission: string,
+  sensitive: Sensitive,
+  { limit = limits.usual, at }: SummaryOptions = {},
+) =>
+  reading(db, mission, (now) => {
+    check(
+      at === undefined || at <= now.events.length,
+      "This journal has no such sequence yet",
+    );
+    const history = at === undefined ? now : pastOf(now, at);
+    const visible = (name: string) =>
+      decide(db, "mission.inspect", name, { mission: name }).decision ===
+      "ALLOW";
+    const summary = summarize(history, mission, limit, sensitive, visible);
+    if ("refused" in summary) {
+      const { refused, ...details } = summary;
+      check(refused !== "UNKNOWN_MISSION", "Unknown mission " + mission);
+      const answer = blocked(mission, refused, details);
+      if (!("neededBytes" in details)) return answer;
+      // The limit is inside the summary, and a longer number takes one byte more.
+      const enough = details.neededBytes + 1;
+      return enough > limits.most
+        ? answer
+        : { ...answer, next: `Repeat with --max-bytes ${enough}.` };
+    }
+    const complete = summary.status === "COMPLETE" ? "OBSERVED" : "PARTIAL";
+    return {
+      version: 1,
+      status: at === undefined ? complete : "HISTORICAL",
+      ...{ mission, bytes: measured(summary), summary },
+      next:
+        [
+          ...summary.partial.map((gap) => next[gap]),
+          ...(summary.form === "COMPACT" ? [shortened] : []),
+          ...(summary.omitted.open ? [openLeftOut] : []),
+        ].join(" ") || null,
+    };
+  });
+
+// Whether a saved copy still says what this journal says.
+export const checkSummary = (
+  db: MissionJournal,
+  mission: string,
+  copy: unknown,
+  sensitive: Sensitive,
+) =>
+  reading(db, mission, (now) => {
+    const { status, ...details } = validity(copy, now, mission, sensitive);
+    return { version: 1, status, mission, ...details, next: advice[status] };
+  });
