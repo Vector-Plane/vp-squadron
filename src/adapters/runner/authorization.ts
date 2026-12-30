@@ -60,6 +60,8 @@ interface Request {
   program: AgentProgram;
   choice: { model: string; allowUncapped?: boolean };
   options: Data;
+  // Written by Squadron. Without it, the operator names a file.
+  text?: string;
 }
 
 // Decides whether one run may start: policy, opt-in, consent and ceilings.
@@ -71,12 +73,13 @@ export class Authorization {
     private readonly ledger: RunLedger,
   ) {}
   // Collects every reason to refuse. It starts and writes nothing.
-  plan({ root, run, directory, program, choice, options }: Request) {
+  plan(request: Request) {
+    const { root, run, directory, program, choice, options } = request;
     const { db, limits, consent, ledger } = this;
     const bounds = policy(db) as ReturnType<typeof policy> & {
       profile?: string;
     };
-    const text = prompt(root, String(options.file ?? ""));
+    const text = request.text ?? prompt(root, String(options.file ?? ""));
     const asked =
       options.budget === undefined
         ? limits.perCallMicroUsd

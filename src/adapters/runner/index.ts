@@ -15,6 +15,7 @@ import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
 import { holder, keptCopies, listCopies, uncommitted } from "./copies.js";
 import { escaped, execute, loginSecrets, prepare } from "./execution.js";
+import { findingsOf, inspection, inspectionCost } from "./inspection.js";
 import { active, labels, RunLedger } from "./ledger.js";
 import {
   blocked,
@@ -25,7 +26,7 @@ import {
   usageReport,
 } from "./operator.js";
 import { lessonsFor } from "./lessons.js";
-import { optIn, type OptIn } from "./opt-in.js";
+import { noJournalText, optIn, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { assemblePrompt } from "./prompt.js";
 import { started } from "./sandbox.js";
@@ -113,29 +114,74 @@ function adviceFor(
   return () => lessonsFor(db, limits, sources, { offered });
 }
 
-export async function runAgent(root: string, options: Data, home: Homes) {
+export const runAgent = (root: string, options: Data, home: Homes) =>
+  callAgent(root, options, home);
+
+// One advisory review of the diff that a finished run left.
+export const inspectRun = (
+  root: string,
+  { id: inspects, file: _, ...options }: Data,
+  home: Homes,
+) => callAgent(root, options, home, id(String(inspects ?? "")));
+
+export async function runFindings(root: string, options: Data, home: Homes) {
+  const run = id(String(options.id ?? ""));
+  return withJournal(root, false, projected, async (db) => {
+    const ledger = new RunLedger(db, root, new Consent(home.config, root));
+    return ledger.find(run)
+      ? {
+          version: 1,
+          status: "REPORTED",
+          run,
+          ...findingsOf(ledger.specs(), run),
+        }
+      : blocked("UNKNOWN_RUN");
+  });
+}
+
+async function callAgent(
+  root: string,
+  options: Data,
+  home: Homes,
+  inspects?: string,
+) {
   const program = Object.hasOwn(programs, options.agent)
     ? programs[options.agent as AgentProgram["id"]]
     : null;
   if (!program) return blocked("UNKNOWN_AGENT");
   if (options.offline) return blocked("OFFLINE");
-  const limits = optIn(root);
-  if (typeof limits === "string") return blocked(limits);
+  const stated = optIn(root);
+  if (typeof stated === "string") return blocked(stated);
+  // A reviewer gets the change and nothing else that could steer it.
+  const limits =
+    inspects === undefined ? stated : { ...stated, context: noJournalText };
   const choice = limits.agents[program.id];
   if (!choice) return blocked("AGENT_NOT_IN_OPT_IN");
 
   const consent = new Consent(home.config, root);
-  const run = id(String(options.id ?? "run-" + randomUUID().slice(0, 8)));
+  const kind = inspects === undefined ? "run-" : "inspect-";
+  const run = id(String(options.id ?? kind + randomUUID().slice(0, 8)));
   return withJournal(root, options.execute === true, projected, async (db) => {
     const ledger = new RunLedger(db, root, consent);
     const work = labels(options);
     const admission = new Authorization(db, limits, consent, ledger);
-    const directory = runDirectory(home.data, root, run);
-    const request = { root, run, directory, program, choice, options };
+    const place = (name: string) => runDirectory(home.data, root, name);
+    const directory = place(run);
+    const find = (name: string) => ledger.find(name);
+    const review =
+      inspects === undefined
+        ? null
+        : inspection(root, home.data, limits, find, place, inspects);
+    if (review && "refusal" in review)
+      return blocked(review.refusal, { inspects });
+    const request = {
+      ...{ root, run, directory, program, choice, options },
+      ...(review ? { text: review.text } : {}),
+    };
     const { blockers, launch, text, plan: limited } = admission.plan(request);
     if (blockers.length || !launch || text === null)
       return blocked(String(blockers[0]), { blockers, ...limited });
-    const offered = offer(root, home.data, options);
+    const offered = review ?? offer(root, home.data, options);
     if ("refusal" in offered) {
       const { refusal, omitted } = offered;
       const details = { blockers: [refusal], ...limited };
@@ -144,12 +190,13 @@ export async function runAgent(root: string, options: Data, home: Homes) {
     const { context, selection } = offered;
     const advice = adviceFor(db, limits, home.data, context.base, selection);
     const lessons = advice();
-    const plan = {
+    const plan: typeof limited & Data = {
       ...limited,
       context: {
         ...context,
         ...(lessons ? { lessons: lessonsRecord(lessons) } : {}),
       },
+      ...(review ? { paths: review.paths, ...review.record } : {}),
     };
     if (options.execute !== true)
       return {
@@ -161,6 +208,7 @@ export async function runAgent(root: string, options: Data, home: Homes) {
         ...plan,
         // The exact text. Repeat its digest with --lessons to send it.
         ...(lessons ? { lessons } : {}),
+        ...(review ? { changes: review.changes, cost: inspectionCost } : {}),
       };
     // Nothing to send needs no digest, unless the operator expected something.
     if (
@@ -172,7 +220,9 @@ export async function runAgent(root: string, options: Data, home: Homes) {
     const ready = await prepare(program, launch, plan.wallMs);
     if (ready.refusal !== null)
       return blocked(ready.refusal, { ...plan, ...ready.details });
-    const base = Worktree.inspect(root);
+    const head = Worktree.inspect(root);
+    // A review reads one exact diff, whatever the project has committed since.
+    const base = review?.base ?? head;
     if (context.base !== base) return blocked("BASE_REVISION_CHANGED", plan);
     const programDigest = digest(readFileSync(launch.entry));
     const ceiling = plan.ceilingMicroUsd;
@@ -220,6 +270,7 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       prompt: assemblePrompt(limits, text, selection, lessons?.sent),
       proposals: limits.context.proposals,
       ...(selection ? { selected: selection.files.map((f) => f.path) } : {}),
+      ...(review ? { accepted: review.accepted, collect: review.collect } : {}),
       root,
       directory,
       base,

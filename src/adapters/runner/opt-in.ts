@@ -105,6 +105,12 @@ export interface OptIn {
   delivery: CheckSettings | null;
   digest: string;
 }
+// For a call that must not receive or ask for any text of the journal.
+export const noJournalText = {
+  decisions: false,
+  lessons: false,
+  proposals: false,
+};
 export const micro = (value: number) => Math.round(value * 1e6);
 
 // Returns the limits that the project states, or the reason to refuse them.
@@ -154,7 +160,7 @@ export function optIn(root: string): OptIn | string {
       "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
     >),
     context: {
-      ...{ decisions: false, lessons: false, proposals: false },
+      ...noJournalText,
       ...v.context,
     },
     protect: v.protect ?? [],

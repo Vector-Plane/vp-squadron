@@ -166,6 +166,36 @@ The copy of an interrupted run has not been searched. It can hold the login of t
 
 `doctor` and `mission status` show `keptCopies` with the number of copies that nobody works in and the disk space of their directories. A value is `null` if it could not be read. `mission status` counts only its own mission. There is no limit on the number or the total size of these copies, and they do not stop new runs. Remove them with `agents clean`. The cost of a run does not depend on its copy, so settle it separately.
 
+### Advice on a finished diff
+
+Before you decide on a diff, you can ask for another agent call that reads it and records findings.
+
+```sh
+squadron agents inspect --id RUN --agent claude --budget 0.25
+squadron agents inspect --id RUN --agent claude --budget 0.25 --execute
+squadron agents findings --id RUN
+```
+
+`RUN` is a run in `REVIEW_REQUIRED` with a diff, in a mission or outside one. The reviewer gets the exact diff in its prompt and a separate copy with the changed files after that diff. The diff goes to the provider that you name, with the lines that the change removed and the whole text of a deleted file. Squadron therefore checks each changed file as it was before and after the change, with the exclusions and protection of today, and refuses the review with `FILES_NOT_OFFERED` if one of the two could not be offered. The preview lists every file of the diff under `changes`, deleted ones included. Without `--execute` nothing starts. The opt-in, consent, policy, ceilings and sandbox of `agents run` apply unchanged. A reviewer receives no [lessons](#lessons-for-agents), so its call needs no `--lessons`. It is never asked to [suggest a lesson](../resolver.md#consider-a-suggestion-from-an-agent) either.
+The cost of a review counts in the project total and the operator limit, never in the budget of a mission, even when the diff comes from a mission task. The preview states this under `cost`. `agents usage --mission ID` leaves it out, and `agents usage` lists it under `withoutMission`. A review can still use up the project total that the mission needs for its next call, and a review with an open cost blocks that call until `agents settle`.
+
+Each finding has a file and line of the change, a severity (`LOW`, `MEDIUM`, `HIGH` or `CRITICAL`) and a reason. Squadron checks the whole result before it records it:
+
+| Reason                                            | Meaning                                                                                                                        |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `FINDINGS_RECORDED`                               | The findings are in the run record. An empty list is valid and is not an approval.                                             |
+| `FINDINGS_MISSING`, `FINDINGS_INVALID`            | The reviewer left no result, or not in the exact form. Unknown fields and control characters are refused.                      |
+| `FINDINGS_EXCESSIVE`                              | More than 50 findings or 32 KB.                                                                                                |
+| `FINDINGS_OUTSIDE_CHANGE`                         | A finding names a file outside the change or a line that the file does not have.                                               |
+| `PATH_OUTSIDE_SCOPE`                              | The reviewer changed or created another file.                                                                                  |
+| `NO_FINISHED_DIFF`, `DIFF_UNAVAILABLE_OR_CHANGED` | There is nothing to review, or the kept file differs from the recorded digest. Nothing starts.                                 |
+| `DIFF_TOO_LARGE`, `DIFF_UNSUPPORTED_OR_SENSITIVE` | The diff has more than 64 KB, is not UTF-8 or holds a known credential format. Nothing starts.                                 |
+| `FILES_NOT_OFFERED`, `PROTECTED_PATH`             | A changed or deleted file is excluded or protected now, before or after the change, or there are more than 40. Nothing starts. |
+
+A refused result keeps its cost and none of its text. A reason that looks like it quotes a credential is stored as `WITHHELD`. If the program gives no price, the findings are recorded and the cost waits for `agents settle`.
+
+This is advice. It accepts or rejects nothing, changes neither the reviewed run nor its task, and is not an independent review. No diff of the reviewer is kept. Text in the change can still mislead a model, so a short or empty list proves nothing. Read the diff and answer with `mission decide` yourself.
+
 ### Agent tasks in a mission
 
 A `handoff` task with an `agent` section runs one isolated call. The opt-in, consent, ceilings and boundaries above apply unchanged.

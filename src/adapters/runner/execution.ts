@@ -6,6 +6,7 @@ import { storable, type Data } from "../../domain/record.js";
 import { check, digest } from "../../policies/files.js";
 import { isProtectedFile } from "../../policies/protected.js";
 import { Egress } from "./egress.js";
+import type { Collected } from "./inspection.js";
 import type { AgentProgram, Report } from "./programs.js";
 import { keepProposal } from "./proposals.js";
 import {
@@ -221,6 +222,30 @@ function unsaved(
   );
 }
 
+// The result of a run that only advises. A valid one still changes nothing, and
+// a refused one leaves only its reason.
+function advised(
+  result: Execution["result"],
+  read: () => Collected,
+): Execution["result"] {
+  const { status, reason } = result;
+  const finished = status === "REVIEW_REQUIRED";
+  const kept = {
+    ...result,
+    ...{ changedPaths: null, diffDigest: null, diffBytes: null },
+  };
+  // Without a price the cost waits for the operator, but the advice is there.
+  if (!finished && reason !== "COST_UNKNOWN") return kept;
+  const found = read();
+  if ("findings" in found)
+    return finished
+      ? { ...kept, ...found, reason: "FINDINGS_RECORDED" }
+      : { ...kept, ...found };
+  return finished
+    ? { ...kept, status: "REJECTED", reason: found.refused }
+    : { ...kept, findingsRefused: found.refused };
+}
+
 interface Call {
   run: string;
   model: string;
@@ -240,6 +265,9 @@ interface Call {
   accepted?: Buffer[];
   // Files of the revision to give to the agent. Without it, all of them.
   selected?: string[];
+  // For a run whose result is not a change of the project. It reads the result
+  // from the copy, and no diff is kept.
+  collect?: (workspace: string) => Collected;
   signal?: AbortSignal;
   limits?: Limits;
 }
@@ -326,7 +354,7 @@ export async function execute(
     } catch {
       // Reported as an unreadable worktree and an incomplete scan.
     }
-  const { files, diff, ...result } = evaluate(
+  const { files, diff, ...seen } = evaluate(
     outcome,
     report,
     review,
@@ -334,9 +362,12 @@ export async function execute(
     call.ceiling,
     leaked,
   );
+  const { collect } = call;
+  const result = collect ? advised(seen, () => collect(tree.path)) : seen;
   const artifact = join(directory, "changes.diff");
-  if (diff)
-    writeFileSync(artifact, diff, { flag: "wx", mode: 0o600, flush: true });
+  const kept = collect ? null : diff;
+  if (kept)
+    writeFileSync(artifact, kept, { flag: "wx", mode: 0o600, flush: true });
   // Only from a run that the operator will review.
   const lessonProposal =
     call.proposals && result.status === "REVIEW_REQUIRED"
@@ -344,7 +375,7 @@ export async function execute(
       : null;
   const cleaned =
     finished &&
-    !unsaved(outcome, review, diff, leaked) &&
+    (collect || !unsaved(outcome, review, diff, leaked)) &&
     Worktree.discard(root, directory);
   const unverified =
     cleaned && !review?.scanned && outcome.ended !== "NOT_STARTED";
@@ -359,7 +390,7 @@ export async function execute(
     shown: {
       // File names come from the agent. Treat them as untrusted data.
       files: files?.slice(0, 200) ?? null,
-      diff: diff && artifact,
+      diff: kept && artifact,
       nextCall:
         result.costMicroUsd === null
           ? "BLOCKED_UNTIL_SETTLED"

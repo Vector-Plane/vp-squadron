@@ -318,7 +318,7 @@ export function parseInvocation(argv: string[]) {
   const v = single as Record<string, string | boolean | undefined>;
   const asking = positionals[0] === "ask";
   const agentRun =
-    /^agents (run|allow|settle|clean|copies|review|limit|usage)$/.test(
+    /^agents (run|inspect|findings|allow|settle|clean|copies|review|limit|usage)$/.test(
       positionals.join(" "),
     );
   if (
@@ -364,6 +364,8 @@ export function parseInvocation(argv: string[]) {
         ...["agent", "file", "files", "reach", "path", "budget", "id"],
         ...["base", "lessons", "offline", "dry-run"],
       ],
+      inspect: ["id", "agent", "budget", "offline", "dry-run"],
+      findings: ["id"],
       allow: ["digest"],
       settle: ["id", "budget", "confirm", "agent"],
       clean: ["id", "digest", "confirm"],
@@ -374,6 +376,8 @@ export function parseInvocation(argv: string[]) {
     };
     const required: Record<string, string[]> = {
       run: ["agent", "file"],
+      inspect: ["id", "agent"],
+      findings: ["id"],
       allow: v.execute ? ["digest"] : [],
       settle: ["id", "budget"],
       clean: ["id"],
@@ -394,7 +398,7 @@ export function parseInvocation(argv: string[]) {
       required[action].some((k) => v[k] === undefined) ||
       Object.keys(v).some((k) => !allowed.includes(k)) ||
       Object.values(v).some((x) => typeof x === "string" && !x.trim()) ||
-      (["usage", "copies"].includes(action) && v.execute) ||
+      (["usage", "copies", "findings"].includes(action) && v.execute) ||
       (action === "limit" && v.calls !== undefined && v.budget !== undefined)
     )
       return rejectArguments("Use the documented agent run arguments once.");

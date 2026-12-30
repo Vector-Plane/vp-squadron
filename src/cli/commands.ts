@@ -203,7 +203,9 @@ export async function main() {
   if (readerCommand || exchangeRead)
     return (await import("./readers.js")).readCommand(root, invocation);
   const agentAction =
-    /^agents (run|allow|settle|clean|copies|limit|usage)$/.exec(command)?.[1];
+    /^agents (run|inspect|findings|allow|settle|clean|copies|limit|usage)$/.exec(
+      command,
+    )?.[1];
   if (agentAction) {
     const runner = await import("../adapters/runner/index.js");
     const actions: Record<
@@ -211,6 +213,8 @@ export async function main() {
       (...args: Parameters<typeof runner.runAgent>) => Promise<unknown>
     > = {
       run: runner.runAgent,
+      inspect: runner.inspectRun,
+      findings: runner.runFindings,
       allow: runner.allowProject,
       settle: runner.settleRun,
       clean: runner.cleanRun,

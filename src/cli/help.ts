@@ -60,6 +60,10 @@ cd into the approved workspace first. --target must be an existing descendant or
     Experimental, Linux with bubblewrap. Needs .squadron/policies/agent-runner.yaml
     and agents allow.
     Works in a detached worktree and returns a diff for review. Nothing is applied.
+  agents inspect --id RUN --agent claude|codex [--budget USD] [--execute]
+    Another call reads the finished diff of RUN and records findings. Advice only.
+    Its cost counts in the project total, never in the budget of a mission.
+  agents findings --id RUN             recorded findings about the diff of RUN
   agents allow [--digest SHA256 --execute]
     Record operator consent for the reviewed opt-in, outside the project.
   agents settle --id NAME --budget USD [--confirm NAME] [--execute]
@@ -186,7 +190,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   observe timeline|trace   budget status|forecast    conformance catalog|run|report
   Use --execute only for reviewed operations. It cannot grant restricted authority.
 --target defaults to . after adoption. Input files relative to target. Handoff import reads from workspace.
-Run traffic using node dist/cli.js run in the reviewed sibling. Only agents run --execute can call a provider.
+Run traffic using node dist/cli.js run in the reviewed sibling. Only agents run, agents inspect and a mission can call a provider.
 Only delivery commit can add a commit to your project, after you type its code. No push or deployment.`;
 
 export function help(columns: number) {
