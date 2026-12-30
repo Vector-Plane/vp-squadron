@@ -89,8 +89,8 @@ You can use any of these tools independently. No native integration is required.
 
 | Skills | Governance | Specialists |
 | --- | --- | --- |
-| 🟡 Skill discovery | 🟡 Skill version locks | 🟡 Specialist profiles |
-| 🟡 Skill resolution | 🟡 Skill revocation | 🟡 Competency assessment |
+| ✅ Skill discovery | ✅ Skill version locks | ✅ Specialist profiles |
+| ✅ Skill resolution | ✅ Skill revocation | 🟡 Competency assessment |
 | 🟡 Skill updates | 🟡 Skill approval | ⬜ Specialist graduation |
 
 ### Multi-Harness & Model Routing
@@ -198,9 +198,9 @@ You can use any of these tools independently. No native integration is required.
 | Planning | Editors | Integration |
 | --- | --- | --- |
 | ✅ IDE impact planning | 🟡 VS Code extension | ⬜ IDE controls |
-| 🟡 Editor discovery | ⬜ Cursor extension | ⬜ Agent plugin bridge |
+| ✅ Editor discovery | ⬜ Cursor extension | ⬜ Agent plugin bridge |
 | 🟡 Compatibility reports | ⬜ JetBrains plugin | ⬜ IDE marketplace publishing |
-| 🟡 Extension manifest checks | ⬜ Antigravity plugin | ⬜ IDE workspace handoff |
+| ✅ Extension manifest checks | ⬜ Antigravity plugin | ⬜ IDE workspace handoff |
 
 ### SCM & CI/CD
 
@@ -214,17 +214,17 @@ You can use any of these tools independently. No native integration is required.
 
 | Development | Lifecycle | Runtime |
 | --- | --- | --- |
-| 🟡 Plugin SDK | 🟡 Plugin discovery | 🟡 Declarative operators |
-| 🟡 Plugin scaffolding | 🟡 Plugin updates | 🟡 Plugin health |
+| ✅ Plugin SDK | ✅ Plugin discovery | 🟡 Declarative operators |
+| ✅ Plugin scaffolding | 🟡 Plugin updates | ✅ Plugin health |
 | ⬜ Community Harness SDK | 🟡 Plugin rollback | 🟡 Conformance checks |
-| ⬜ Licensed service adapters | 🟡 Plugin revocation | 🟡 Plugin audit log |
+| ⬜ Licensed service adapters | ✅ Plugin revocation | 🟡 Plugin audit log |
 
 ### Marketplace & Exchange
 
 | Catalog | Trust | Distribution |
 | --- | --- | --- |
-| 🟡 Exchange catalog | ✅ Extension quarantine | 🟡 Extension pack export |
-| 🟡 Offline search | 🟡 Signed indexes | 🟡 Private registries |
+| ✅ Exchange catalog | ✅ Extension quarantine | 🟡 Extension pack export |
+| ✅ Offline search | ✅ Signed indexes | ✅ Private registries |
 | ⬜ Hosted marketplace | ⬜ Signed blueprints | ⬜ Publisher portal |
 
 </details>
