@@ -220,6 +220,10 @@ export const openRun = ({ status, costBasis }: Data) =>
   !["REVIEW_REQUIRED", "REJECTED", "FAILED", "INCONCLUSIVE"].includes(status) ||
   !["MEASURED", "DECLARED", "NOT_STARTED"].includes(costBasis);
 
+// Whether the plan allows one more attempt after the current one.
+export const attemptsLeft = (task: Data, { maxAttempts, costBudget }: Data) =>
+  task.attempt < Math.min(maxAttempts, costBudget);
+
 // Everything an answer applies to. A different revision, plan, attempt or
 // content is a different subject and refuses an earlier answer.
 export interface Subject {

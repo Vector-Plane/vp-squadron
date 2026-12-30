@@ -15,6 +15,7 @@ import { AgentStart } from "./agent-start.js";
 import { examine, type Gate } from "./admission.js";
 import { Maestro } from "./index.js";
 import { PauseSignal } from "./pause.js";
+import { reviewLoops, type ReviewLoop } from "./review-loop.js";
 
 // Warns that a mission or its source moved away from the plan. It reports what
 // admission would refuse, but it authorizes, pauses and replans nothing.
@@ -33,7 +34,8 @@ export type DriftKind =
   | "DELIVERY_UNRESOLVED"
   | "SETTINGS_INVALID"
   | "IMPORT_CUSTODY"
-  | "AGENT_TASKS";
+  | "AGENT_TASKS"
+  | "REVIEW_LOOP";
 export interface Alert {
   kind: DriftKind;
   // BLOCKING: a run or resume refuses now. UNKNOWN: it could not be observed.
@@ -79,6 +81,7 @@ interface Observed {
   // Quarantine status of a restored or imported copy.
   custody: string | null;
   agents: AgentState;
+  loops: ReviewLoop[];
 }
 
 const watched = new Set(["PLANNING", "RUNNING", "SUSPENDED", "VERIFYING"]);
@@ -313,6 +316,16 @@ function agentAlerts({ agents, refusals }: Observed): Alert[] {
   ];
 }
 
+// The plan already says how often a result may repeat.
+const loopAlerts = ({ loops }: Observed): Alert[] =>
+  loops.map(({ nextAction, threshold, ...observed }) => ({
+    kind: "REVIEW_LOOP",
+    severity: "WARNING",
+    expected: { equalResultsBelow: threshold },
+    observed,
+    nextAction,
+  }));
+
 export function compare(expected: Expected, observed: Observed): Alert[] {
   return [
     ...sourceAlerts(expected.source, observed),
@@ -322,6 +335,7 @@ export function compare(expected: Expected, observed: Observed): Alert[] {
     ...budgetAlerts(observed),
     ...refusalAlerts(observed),
     ...agentAlerts(observed),
+    ...loopAlerts(observed),
   ];
 }
 
@@ -408,6 +422,7 @@ function observe(
     refusals,
     taskBlocked: resume && resumeRefusal === "TASK_BLOCKED",
     custody: importCustody(db.root)?.status ?? null,
+    loops: reviewLoops(db.records, name),
     agents: agentState(records, locks, () =>
       new AgentStart(
         {

@@ -1,5 +1,6 @@
 import {
   agentMarginMs,
+  attemptsLeft,
   isAgentTask,
   type AgentLimits,
   type AgentSupport,
@@ -56,10 +57,6 @@ export class AgentExecutor implements TaskExecutor {
   }
   private state(t: Task): string {
     return this.session.task(t).state;
-  }
-  private attemptsLeft(t: Task) {
-    const { maxAttempts, costBudget } = this.run.loop;
-    return this.session.task(t).attempt < Math.min(maxAttempts, costBudget);
   }
 
   // A dead owner left the task between its reservation and its result.
@@ -288,7 +285,7 @@ export class AgentExecutor implements TaskExecutor {
       { ...result.observed, ...result },
       this.session.task(t).provider,
       this.start.choices(t),
-      this.attemptsLeft(t),
+      attemptsLeft(this.session.task(t), this.run.loop),
     );
     const hold = next.decision === "HOLD" ? next.hold : null;
     const remediated = this.state(t) === "REMEDIATING";

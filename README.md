@@ -36,7 +36,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Mission planning | ✅ Pause and resume | ✅ Review coverage summary |
 | ✅ Dependency graphs | ✅ Parallel task dispatch | 🟡 Independent review gates |
-| ✅ Mission simulation | ✅ Automatic capacity refill | ⬜ Review loop detection |
+| ✅ Mission simulation | ✅ Automatic capacity refill | ✅ Review loop detection |
 | ⬜ Free Flow mode | ✅ Autonomy controls | ✅ Mission drift alerts |
 | ✅ Agent tasks in missions | ✅ Operator answers for held tasks | ✅ Protected paths in agent results |
 | ✅ Agent tasks from accepted code | ✅ Local commit delivery | ✅ Local commit revert |

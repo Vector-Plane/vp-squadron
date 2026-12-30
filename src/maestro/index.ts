@@ -25,6 +25,7 @@ import { dispatch, type DispatchHost } from "./dispatch.js";
 import { NativeExecutor } from "./native.js";
 import { AdvanceSignal, PauseSignal } from "./pause.js";
 import { summarize, type Wait } from "./refill.js";
+import { reviewLoops } from "./review-loop.js";
 import { MissionSession, starts } from "./session.js";
 
 export const demo: Graph = {
@@ -200,6 +201,7 @@ export class Maestro implements MissionRecords {
     const mission = this.get("mission"),
       dag = this.get("dag"),
       held = waiting(this.db.records, this.name, dag as Graph),
+      loops = reviewLoops(this.db.records, this.name),
       // A changed project stops the mission, so the plan still describes it.
       agentTasks = this.db.records.get(this.base + "simulation.yaml")?.spec
         .agentTasks;
@@ -216,6 +218,7 @@ export class Maestro implements MissionRecords {
         ? { agentTasks: agentTasks.map((t: Data) => this.called(t)) }
         : {}),
       ...(held.length ? { waiting: held } : {}),
+      ...(loops.length ? { loops } : {}),
     };
   }
   // Cancelling ends a running agent call, and its cost can stay unknown. An

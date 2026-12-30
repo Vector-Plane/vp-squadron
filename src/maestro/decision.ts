@@ -1,4 +1,5 @@
 import {
+  attemptsLeft,
   decisionPath,
   lessonsReceived,
   openRun,
@@ -13,6 +14,7 @@ import type { Data, Entry } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
 import type { Graph } from "../graph/index.js";
 import { digest } from "../policies/files.js";
+import { reviewLoops } from "./review-loop.js";
 
 type Records = ReadonlyMap<string, Entry>;
 
@@ -72,14 +74,14 @@ export function pending(
     return on("RETRY", hash(task.reason), ["reject"]);
   if (!spec) return on("RETRY", hash(null), [], "RUN_MISSING");
   if (task.hold === "REVIEW") {
-    const again = task.attempt < Math.min(loop.maxAttempts, loop.costBudget);
+    const again = attemptsLeft(task, loop);
     const answers = ["accept", "reject", ...(again ? ["retry"] : [])];
     return on("DIFF", spec.diffDigest ?? digest(""), answers);
   }
   const { run, status, reason, costBasis, costMicroUsd } = spec;
   const content = hash([run, status, reason, costBasis, costMicroUsd]);
   if (openRun(spec)) return on("RETRY", content, [], "SETTLE_COST_FIRST");
-  const again = task.attempt < Math.min(loop.maxAttempts, loop.costBudget);
+  const again = attemptsLeft(task, loop);
   return on("RETRY", content, [...(again ? ["retry"] : []), "reject"]);
 }
 
@@ -169,8 +171,10 @@ export function decideTask(
       ? agents.tasks.diff(waits.run!, content)
       : null;
   const lessons = spec && lessonsReceived(spec);
+  const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
+    ...(loop ? { loop } : {}),
     ...{ digest: subject, answers: waits.answers, run: waits.run },
     ...(waits.reason.startsWith("INPUT_IMPORTED:")
       ? {

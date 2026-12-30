@@ -228,10 +228,35 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 | `SETTINGS_INVALID` | The documentation policy file is invalid. |
 | `IMPORT_CUSTODY` | The project is a restored or imported copy in quarantine. |
 | `AGENT_TASKS` | An agent call is still active in another process, or a prompt, agent setting or the agent opt-in changed after the plan. As a `WARNING`, `held` names each agent task that would wait and why, such as a request without a decision, missing consent, an exposed login, an open cost or a ceiling. Programs, logins, file selection and whether several accepted diffs apply together are only checked at the start of a call. |
+| `REVIEW_LOOP` | As a `WARNING`, a task or check repeats a result. See [Repeated results](#repeated-results). |
 
 Each alert gives the expected and observed values and a next step. `BLOCKING` means that a run or resume would refuse now. `WARNING` means that it can go on. The result is `ALIGNED`, `DRIFTED`, or `UNKNOWN` when something could not be read. Any alert exits with 2.
 
 Without `--execute` the command only reads. With it, the result is written to `operations/drift/ID.yaml` only when it differs from the last one, so the record date shows when the result last changed, not when it was last checked. Recording is refused while a writer is active. An alert is information. It never pauses, replans or authorizes a mission, and `ALIGNED` does not replace the checks made at admission.
+
+### Repeated results
+
+`mission status` lists under `loops` the work that keeps ending in the same way. `mission drift` shows the same as `REVIEW_LOOP` while the mission is open. For a finished or blocked mission it answers `ENDED` without alerts, so read `mission status` there. The preview of `mission decide` shows it for the task before you answer.
+
+| Kind | What repeats |
+| --- | --- |
+| `SAME_DIFF` | The last attempt of an agent task returned a diff that an earlier attempt already returned, or again no change. |
+| `SAME_REFUSAL` | Consecutive attempts of an agent task ended with the same status, reason and failure. |
+| `SAME_OBSERVATION` | Consecutive attempts of a local task observed the same unexpected value. |
+| `SAME_CHECK` | The same check, with the same command, failed for the same reason in consecutive deliveries of the mission. |
+
+It is reported when the number of equal results reaches `maxNoProgress` in the `loop` of the plan, and never below 2. The default is 2. `evidence` names the runs with their diff digest and your answers, the values or the deliveries. For `SAME_REFUSAL`, `filesDigest` covers the names of the changed files and how each one changed. Different digests under the same reason, such as `PATH_OUTSIDE_SCOPE`, come from different files. For `SAME_CHECK`, `deliveries` names the latest 10 and `repeats` counts all of them.
+
+A request that went on by itself, for example with another provider, counts once, by its last call. A call that you cancelled, that a crash interrupted, that is still open or that has an unknown cost does not count, and nothing is listed for the task while it is the last one. A task whose last result you already accepted, rejected or sent back is not listed until it has a new result. `nextAction` mentions another retry only while you can still answer `retry`.
+
+Limits of the comparison:
+
+- Refusals and failed checks have to repeat in a row. A, B and then A again gives no warning. Only an equal diff is also found after a different one in between.
+- A `maxNoProgress` above the number of attempts that the plan allows turns the warning off for tasks. It still applies to checks.
+- Different diffs are not judged, even if you sent all of them back, because the journal does not say whether they are closer to what you want.
+- Work repeated under another mission ID is not linked.
+
+The report compares recorded results only. It never accepts, retries or stops a task and never changes a limit.
 
 ### Command receipts
 
