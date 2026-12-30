@@ -80,6 +80,11 @@ cd into the approved workspace first. --target must be an existing descendant or
   mission pause --cancel-agents        end a running agent call. Its cost can stay unknown
   mission decide --mission ID --task TASK [--answer KEY --digest SHA256 --execute]
     Show or answer what a held task waits for. Then use mission resume.
+  mission autonomy --mission ID [--mode ASSISTED|CONTINUOUS] [--execute] [--confirm DIGEST]
+    Show or change who takes the next approved step. No mode accepts a diff or confirms a commit.
+  mission advance --mission ID [--execute [--file message.txt]]
+    Take the next approved step. CONTINUOUS repeats until something needs you.
+    With your commit message it also prepares and checks the delivery. You commit.
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
   mission drift --mission ID [--execute]

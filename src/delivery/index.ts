@@ -80,7 +80,7 @@ const reviewFile = (directory: string) => join(directory, "review.json");
 const reviewText = ({ notices, limits }: Review) =>
   JSON.stringify({ notices, limits });
 
-const running = ({ runner }: Delivery) =>
+export const running = ({ runner }: Delivery) =>
   !!runner && started(runner.pid) === runner.start;
 
 // Puts the delivery in CHECKING, so that no second run starts.

@@ -8,6 +8,8 @@ squadron delivery check --id web-1a2b3c4d --execute
 squadron delivery commit --id web-1a2b3c4d --execute
 ```
 
+`mission advance --file message.txt --execute` can take the first two steps for you. It never takes the third.
+
 Every command without `--execute` is a preview. `delivery status` lists deliveries and their receipts.
 
 1. `prepare` needs a finished mission, an approved request with no undecided change, current `agents allow` consent and at least one check in the opt-in. It applies each accepted diff in dependency order in a private repository and requires the same bytes back. It then creates the commit there, with your name, email and message. Your project stays unchanged.

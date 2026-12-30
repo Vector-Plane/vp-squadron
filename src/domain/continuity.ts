@@ -82,6 +82,14 @@ export const openRuns = (records: Records, mission: string): string[] =>
     .filter(openRun)
     .map((spec) => String(spec.run));
 
+// Whether a suspended mission waits for a decision or was paused on request.
+// Null when the last run left no suspension. Earlier builds recorded every
+// suspension as a pause, and it still reads as one.
+export function suspension(checkpoint: Data | undefined) {
+  if (checkpoint?.reason !== "PAUSED") return null;
+  return checkpoint.suspension === "WAITING" ? "WAITING" : "PAUSED";
+}
+
 // The journal has already checked predecessor, sequence, digest and parent.
 // Compare against the prefix immediately before publication, never the moving tip.
 export function checkpointIntegrity(records: Records, cp: Data): Integrity {

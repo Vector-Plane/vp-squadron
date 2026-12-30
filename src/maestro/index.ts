@@ -18,7 +18,7 @@ import { agentRefusal } from "./capacity.js";
 import { waiting } from "./decision.js";
 import { dispatch, type DispatchHost } from "./dispatch.js";
 import { NativeExecutor } from "./native.js";
-import { PauseSignal } from "./pause.js";
+import { AdvanceSignal, PauseSignal } from "./pause.js";
 import { summarize, type Wait } from "./refill.js";
 import { MissionSession, starts } from "./session.js";
 
@@ -63,6 +63,7 @@ export type Loop = typeof limits;
 export class Maestro implements MissionRecords {
   readonly base: string;
   readonly flag: string;
+  readonly advance: AdvanceSignal;
   constructor(
     private readonly db: MissionJournal,
     readonly name: string,
@@ -71,6 +72,9 @@ export class Maestro implements MissionRecords {
     check(id(name).length <= 32, "Mission ID exceeds 32 characters");
     this.base = "missions/" + name + "/";
     this.flag = safe(db.root, ".squadron/pause-" + name);
+    this.advance = new AdvanceSignal(
+      safe(db.root, ".squadron/advance-" + name),
+    );
   }
   get(key: string) {
     const v = this.db.records.get(this.base + key + ".yaml");
@@ -199,10 +203,26 @@ export class Maestro implements MissionRecords {
   // Cancelling ends a running agent call, and its cost can stay unknown. An
   // ordinary pause waits for it.
   pause(cancelAgents = false) {
-    check(this.get("mission").state === "RUNNING", "Mission is not running");
+    const running = this.get("mission").state === "RUNNING";
+    check(running || this.advance.live(), "Mission is not running");
     enforce(this.db, "mission.pause", this.name, { mission: this.name });
+    const kind = cancelAgents ? "cancel" : "pause";
+    const requested = {
+      status: "PAUSE_REQUESTED",
+      ...(cancelAgents ? { agentCalls: "CANCELLING" } : {}),
+    };
+    // It reads the request during its current step and before the next one. The
+    // mission can run in another process, so that one gets the request too.
+    const advancing = this.advance.request(kind);
     // Only the live executor of this mission can record the request.
     const writer = this.db.writerStatus();
+    const owned =
+      running &&
+      !!writer &&
+      writer.expires > Date.now() &&
+      writer.owner === this.get("mission").session;
+    if (advancing && !owned) return requested;
+    check(running, "Mission is not running");
     check(
       writer && writer.expires > Date.now(),
       "No live executor to pause. The mission stays stopped until you use mission resume, unless a restarted supervisor recovers one that it had claimed",
@@ -211,11 +231,8 @@ export class Maestro implements MissionRecords {
       writer.owner === this.get("mission").session,
       "Another writer is active. If this mission is starting, retry the pause in a moment",
     );
-    atomic(this.flag, cancelAgents ? "cancel" : "pause");
-    return {
-      status: "PAUSE_REQUESTED",
-      ...(cancelAgents ? { agentCalls: "CANCELLING" } : {}),
-    };
+    atomic(this.flag, kind);
+    return requested;
   }
   private host(session: MissionSession): DispatchHost {
     const native = new NativeExecutor(session);
@@ -244,7 +261,7 @@ export class Maestro implements MissionRecords {
     const db = this.db;
     const funds = budget(db, this.name);
     db.project();
-    const pause = new PauseSignal(this.flag, resume);
+    const pause = new PauseSignal(this.flag, resume, this.advance);
     const lease = db.lease(randomUUID(), 30000, admission);
     try {
       const admitted = admit(

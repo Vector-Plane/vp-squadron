@@ -45,7 +45,7 @@ The observer is a separate process that uses only Node built-ins. It reads the j
 | State | Meaning | Operator action |
 | --- | --- | --- |
 | `IDLE` | The journal and queue were read and hold no pending work. | None. |
-| `PAUSED` | An operator paused the mission. | Resume it only when you decide to. |
+| `PAUSED` | `MISSION_PAUSED`: an operator paused the mission. `MISSION_WAITING`: the mission waits for a decision or for a limit to change. | Resume a paused mission only when you decide to. For a waiting one, read `waiting` and `vacancy` in `mission status`. |
 | `SCHEDULED` | Queued work is waiting to start. | Keep the supervisor running. |
 | `WAITING_WRITER` | Work is waiting for another writer, or a restarted supervisor is waiting for an interrupted lease to expire. | Wait. Do not clear the lease. |
 | `PROGRESSING` | The mission has a current lease and is within its deadline. | None. |
@@ -125,6 +125,47 @@ The supervisor holds the schedule after `OCCURRENCE_BLOCKED`, `OUTCOME_UNKNOWN`,
 
 `schedule hold` pauses a schedule and `schedule end` retires it. History stays in the journal, so a name cannot be used again. Once either is recorded, nothing of that schedule starts, not even an occurrence that was already queued. Both are refused while a mission is running. To stop at once, use `maestro stop`, wait for it to end and repeat the command. It pauses the current mission and cancels all queued work. An interrupted occurrence follows the same review as any queued mission with a start window: the supervisor holds its queue and does not repeat it.
 
+## Choose who takes the next step
+
+`mission autonomy --mission ID` shows the mode of a mission and the next allowed step or the reason to stop. It writes nothing. `mission advance --mission ID --execute` takes that step, in the foreground.
+
+| | `ASSISTED`, the default | `CONTINUOUS` |
+| --- | --- | --- |
+| Steps taken by one `mission advance` | One. A complete run or resume of the mission is one step | Repeats until something stops it |
+| Accept a diff, settle a cost, take a decision | You | You |
+| Raise a budget, a deadline, a scope or a permission | Never by the mode | Never by the mode |
+
+A step starts or resumes the mission, prepares its [delivery](../delivery/README.md) or runs the checks of that delivery. No step puts a commit in your branch, in either mode. You do that with `delivery commit` and the code that you type.
+
+A finished mission has a delivery step when it has agent tasks and the opt-in names checks. The commit message is yours, so `mission advance --mission ID --file message.txt --execute` is needed for the preparation. A resume refuses a project that changed after the plan. Write the file before the plan, or after the mission finishes. The prepared commit stays in a private repository outside the project.
+
+ A mission with agent tasks needs an approved request.
+
+An unanswered diff or question holds its own task, the tasks that depend on it and later writers of the same resources. The others continue. An answered one counts as ready, and the next step applies your answer.
+
+Preview the change with `--mode CONTINUOUS`. Then repeat with `--execute --confirm DIGEST`. The code is valid for that change only, and the mode lasts 24 hours at most. `--mode ASSISTED --execute` returns to the default without a code. `CONTINUOUS` needs a stopped mission, so use `mission pause` first. `ASSISTED` is accepted at any time, also while this or another mission runs or when the agent limits cannot be read. It applies before the next step. `REQUESTED` means that the journal could not record it yet. The request stays valid.
+
+Both modes stop for the same reasons. The mode, the state and the limits are read again before each step.
+
+| Reason to stop | What to do |
+| --- | --- |
+| `PAUSE_REQUESTED` | You used `mission pause` while `mission advance` was between two steps. Nothing else started. The request ends with that command, so use `mission advance` again to continue. |
+| `MISSION_PAUSED` | You asked for the pause. Use `mission resume`. An earlier build recorded every suspension this way. |
+| `MISSION_INTERRUPTED` | The last run ended without a result. Follow [Check a mission before resuming](#check-a-mission-before-resuming). |
+| `INTENT_NOT_APPROVED`, `INTENT_CHANGED` | Read `intent history --mission ID` and decide the request or its change. |
+| `POLICY_CHANGED`, `LOCK_CHANGED` | Plan a new mission under the current policy, agent limits, skills and plugins. |
+| `UNRESOLVED_COST`, `LOGIN_LEAKED`, `CONSENT_MISSING`, `POLICY_DENIED` | The whole mission stops. `refused` names each task and reason. Use `agents settle` or `agents allow`. No mode does it for you. |
+| `REVIEW_DIFF`, `DECIDE` | Nothing else can run. Answer with `mission decide`, then use `mission advance` again. |
+| `COST_CEILING`, `OUT_OF_SCOPE`, `AGENT_UNAVAILABLE` | Only the tasks in `refused` are stopped, and nothing else can run. |
+| `MESSAGE_NEEDED` | Repeat `mission advance` with `--file` and your commit message. |
+| `CONFIRM_COMMIT` | The checks passed. Read the change and type its code in `delivery commit --id ID --execute`. |
+| `CHECKS_FAILED`, `DELIVERY_STALE`, `DELIVERY_DISCARDED` | The last delivery ended without a commit. Use `delivery prepare` when a new one makes sense. |
+| `RESOLVE_CONFLICT`, `DELIVERY_REFUSED` | Nothing was prepared or checked. `refusal` has the reason. See [Delivery refusals](../delivery/README.md#refusals). |
+| `DELIVERY_BUSY`, `RECONCILE_COMMIT` | Checks still run, or a commit was interrupted. Use `delivery status`, then `delivery reconcile` for the commit. |
+| `NO_PROGRESS` | The last step changed no task, so a limit still holds the work. Read `refusals`, or `vacancy` in `mission status`. |
+
+The mission falls back to `ASSISTED` when the mode expires, and when the policy, the request, a skill, a plugin or the agent limits of the project change. A mode in a restored copy or in a project directory that moved does not apply there. `current.reason` shows which case applies. Record the mode again to use it.
+
 ## Check a mission before resuming
 
 From the authorized project directory, replace `demo` with the mission ID.
@@ -146,7 +187,7 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 | `INTERRUPTED` | The writer stopped between a recorded transition and its checkpoint, and nothing else changed since. Confirm that no writer is active, reconcile the projections and resume explicitly. The supervisor keeps its claim held. |
 | `CONSISTENT` | Check current permissions, source revision and outstanding receipts. The authority checks the live workspace again when admitting the command. |
 
-`mission pause` needs the live executor of that mission and refuses otherwise. A refused pause does not stop a restarted supervisor from recovering a mission that it had claimed. A request left by an executor that died does not stop an explicit `mission resume`, which removes it once admission succeeds. It does stop automatic recovery. A supervisor that had claimed the mission stays `BLOCKED` and holds its queue, and `maestro doctor` reports `LEFTOVER_PAUSE_REQUEST`. Run `mission resume --mission ID --execute`, then `maestro stop --offline --execute`, and start the service again. A request made while the mission is starting stops that start. Each transition to running, paused, blocked or finished is committed together with its checkpoint. Taking over a crashed session is the one step that still precedes its checkpoint. After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
+`mission pause` needs the live executor of that mission and refuses otherwise. A refused pause does not stop a restarted supervisor from recovering a mission that it had claimed. A request left by an executor that died does not stop an explicit `mission resume`, which removes it once admission succeeds. It does stop automatic recovery. A supervisor that had claimed the mission stays `BLOCKED` and holds its queue, and `maestro doctor` reports `LEFTOVER_PAUSE_REQUEST`. Run `mission resume --mission ID --execute`, then `maestro stop --offline --execute`, and start the service again. A request made while the mission is starting stops that start. There is one exception. If a separate `mission run` is starting while a `mission advance` of the same mission is alive, the reply is `PAUSE_REQUESTED` but only `mission advance` receives it, so check `mission status` and repeat the pause. The Control Center and the supervisor pause only a mission that they run themselves. They refuse any other, and they show no Pause button between two steps of `mission advance`. Use `mission pause --mission ID` in a terminal, which reaches it there. Each transition to running, paused, blocked or finished is committed together with its checkpoint. Taking over a crashed session is the one step that still precedes its checkpoint. After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
 
 ### Mission drift alerts
 

@@ -9,6 +9,8 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission resume", ["execute"]],
   ["mission pause", ["execute", "cancel-agents"]],
   ["mission decide", ["task", "answer", "digest", "execute"]],
+  ["mission autonomy", ["mode", "execute", "confirm"]],
+  ["mission advance", ["file", "execute"]],
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
   ["mission drift", ["execute"]],
@@ -31,6 +33,12 @@ function validMissionArgs(
   if (
     !extra ||
     (assuranceReader(raw) && !flags.mission) ||
+    (raw === "mission advance" &&
+      (!flags.mission || (flags.file !== undefined && !flags.execute))) ||
+    (raw === "mission autonomy" &&
+      (!flags.mission ||
+        (!flags.mode && !!flags.execute) ||
+        (!flags.execute && flags.confirm !== undefined))) ||
     (raw === "mission acknowledge" &&
       (!flags.mission || !!flags.execute !== (flags.confirm !== undefined))) ||
     (flags.plan && flags["dry-run"]) ||
@@ -243,6 +251,7 @@ for (const k of [
   "runs",
   "id",
   "mission",
+  "mode",
   "provider",
   "role",
   "scope",
@@ -476,6 +485,8 @@ export function parseInvocation(argv: string[]) {
       ))
   )
     return rejectArguments("Use docs rate --id CONSULTATION --useful yes|no.");
+  if (v.mode !== undefined && raw !== "mission autonomy")
+    return rejectArguments("Use --mode with mission autonomy.");
   if (v.reason !== undefined && raw !== "mission acknowledge")
     return rejectArguments("Use --reason with mission acknowledge.");
   if (/^lesson\b/.test(raw) && (duplicateOption || !validLessonArgs(raw, v)))

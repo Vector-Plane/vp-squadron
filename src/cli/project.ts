@@ -20,9 +20,12 @@ import { trace } from "../specs/index.js";
 import { lessonCommand } from "../knowledge/lessons.js";
 import { recognize, recall, find } from "../knowledge/index.js";
 import { acknowledgeCommand } from "../maestro/acknowledge.js";
+import { messageFile } from "../skills/git.js";
+import { autonomyCommand, MissionAutonomy } from "../maestro/autonomy.js";
 import { Maestro } from "../maestro/index.js";
 import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
+import { optIn } from "../adapters/runner/opt-in.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
 import { scheduleCommand } from "../maestro/schedules.js";
@@ -30,7 +33,7 @@ import { missionDrift } from "../maestro/drift.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
-import { deliveryCommand } from "./delivery.js";
+import { deliveryCommand, deliverySteps } from "./delivery.js";
 import { historyText } from "./intent.js";
 import { portal } from "./portal.js";
 import { verifyRun } from "./evidence.js";
@@ -130,7 +133,7 @@ export async function projectCommand({
     (command.startsWith("lesson ") && !execute) ||
     (command === "mission plan" && args.dry) ||
     (/^(intent (approve|reject)|delivery \w+)$/.test(command) && !execute) ||
-    (["mission acknowledge", "mission decide", "agents review"].includes(
+    (/^(mission (acknowledge|decide|autonomy|advance)|agents review)$/.test(
       command,
     ) &&
       !execute) ||
@@ -165,7 +168,8 @@ export async function projectCommand({
     }
     if (command === "mission pause")
       return new Maestro(db, mission).pause(!!v["cancel-agents"]);
-    if (!["mission run", "mission resume"].includes(command)) db.project();
+    // These check the files themselves, once they know that no mission runs.
+    if (!/^mission (run|resume|autonomy|advance)$/.test(command)) db.project();
     // Before the reference check, so a missing link shows as a gap.
     if (command === "intent history") {
       const view = intentHistory(db, mission);
@@ -177,6 +181,15 @@ export async function projectCommand({
     if (command.startsWith("delivery "))
       return await deliveryCommand(db, homes(), command, v);
     const agents = agentSupport(db, homes());
+    const runMission = async (resume: boolean) => {
+      enforce(db, resume ? "mission.resume" : "mission.run", mission, {
+        mission,
+      });
+      // An explicit resume takes over an execution that ended without a
+      // result. Nothing settles while a writer lease is live.
+      settleCommands(db, { mission, takeover: () => resume });
+      return await new Maestro(db, mission, agents).run(resume);
+    };
     const summary = trace(records);
     const by = (kind: string) => records.filter((r) => r.kind === kind);
     if (assuranceRoute || (command === "mission plan" && args.dry))
@@ -306,15 +319,34 @@ export async function projectCommand({
           agents,
         );
       case "mission run":
-      case "mission resume": {
-        const resume = command === "mission resume";
-        enforce(db, resume ? "mission.resume" : "mission.run", mission, {
-          mission,
+      case "mission resume":
+        return await runMission(command === "mission resume");
+      case "mission autonomy":
+      case "mission advance": {
+        enforce(db, "mission.inspect", mission, { mission });
+        const file = v.file as string | undefined;
+        // An unusable file stops here, before any step.
+        if (file !== undefined) messageFile(root, file);
+        const delivery = deliverySteps(db, homes(), { mission, file });
+        const autonomy = new MissionAutonomy(db, mission, {
+          delivery: delivery.view,
+          optInDigest: () => {
+            const found = optIn(root);
+            return typeof found === "string" ? null : found.digest;
+          },
+          agents,
         });
-        // An explicit resume takes over an execution that ended without a
-        // result. Nothing settles while a writer lease is live.
-        settleCommands(db, { mission, takeover: () => resume });
-        return await new Maestro(db, mission, agents).run(resume);
+        if (command === "mission advance" && execute)
+          return await autonomy.advance({
+            START_TASK: () => runMission(false),
+            RESUME: () => runMission(true),
+            ...delivery.steps,
+          });
+        return autonomyCommand(autonomy, {
+          mode: v.mode as string | undefined,
+          execute: !!execute,
+          confirm: v.confirm as string | undefined,
+        });
       }
       case "mission acknowledge":
         return acknowledgeCommand(db, mission, {

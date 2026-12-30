@@ -151,7 +151,12 @@ export class MissionSession {
   }
   // Publish a transition and its checkpoint together. A separate commit
   // would leave a window where a crash strands the mission.
-  checkpoint(reason: string, changes: Change[] = [], waveIndex?: number) {
+  checkpoint(
+    reason: string,
+    changes: Change[] = [],
+    waveIndex?: number,
+    extra: Data = {},
+  ) {
     const { records: own, graph, mission, lease, loop, pins } = this.admitted;
     const unanswered = waiting(this.db.records, own.name, graph);
     const prior = this.db.events.findLast((e) =>
@@ -176,6 +181,7 @@ export class MissionSession {
           parent: prior?.spec.record.metadata.id ?? null,
           reason,
           ...(waveIndex === undefined ? {} : { waveIndex }),
+          ...extra,
           fingerprint: mission.fingerprint,
           revision: mission.revision,
           head,
@@ -265,21 +271,29 @@ export class MissionSession {
       this.conclude(this.id, "COMPLETED"),
     ]);
   }
-  private suspend() {
-    this.checkpoint("PAUSED", [
-      this.move("SUSPENDED"),
-      this.track("PAUSED"),
-      this.admitted.funds.update("SUSPENDED"),
-    ]);
+  // WAITING means that nothing could continue without the operator or a changed
+  // limit. A new reason would make earlier builds refuse the whole journal, so
+  // both share one reason and a field that those builds ignore.
+  private suspend(suspension: "PAUSED" | "WAITING") {
+    this.checkpoint(
+      "PAUSED",
+      [
+        this.move("SUSPENDED"),
+        this.track("PAUSED"),
+        this.admitted.funds.update("SUSPENDED"),
+      ],
+      undefined,
+      { suspension },
+    );
   }
   close(outcome: Outcome) {
     const { mission, funds, pause, recheck } = this.admitted;
     if (pause.present()) {
-      this.suspend();
+      this.suspend("PAUSED");
       return pause.clear();
     }
     // Suspended, because only that state stops the clock of the mission budget.
-    if (outcome === "WAITING") return this.suspend();
+    if (outcome === "WAITING") return this.suspend("WAITING");
     if (outcome === "STOPPED") return this.fail("ESCALATED");
     recheck();
     this.write(this.move("VERIFYING"));

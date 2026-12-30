@@ -55,6 +55,11 @@ const outcomes = {
     "AWAIT_OPERATOR_RESUME",
     "The mission was paused on request. It stays paused until you resume it.",
   ],
+  MISSION_WAITING: [
+    "PAUSED",
+    "REVIEW_WAITING_TASKS",
+    "The mission waits for a decision or for a limit to change. Read waiting and vacancy in mission status.",
+  ],
   START_WINDOW_PENDING: [
     "SCHEDULED",
     "WAIT_FOR_START",
@@ -293,6 +298,7 @@ const calm = new Set<string>([
 // Reasons whose next step can be a resume.
 const resumable = new Set<string>([
   "MISSION_PAUSED",
+  "MISSION_WAITING",
   "RECOVERY_INTERRUPTED",
   "LEASE_EXPIRED",
   "LEASE_RELEASED",
@@ -759,6 +765,15 @@ function awaitingSettle({ records, imported }: Journal) {
   return missions;
 }
 
+function lastCheckpoint(journal: Journal, mission: string) {
+  const base = "missions/" + mission + "/checkpoints/";
+  let last: Spec | undefined;
+  for (const [path, { spec }] of journal.records)
+    if (path.startsWith(base) && !(spec.sequence <= last?.sequence))
+      last = spec;
+  return last;
+}
+
 function missionsOf(journal: Journal) {
   const found: { name: string; state: string; session: string }[] = [];
   for (const [path, { kind, spec }] of journal.records) {
@@ -928,7 +943,12 @@ function assessMissions(
       const recorded = journal.records.get(
         "missions/" + name + "/sessions/" + session + ".yaml",
       )?.spec.state;
-      if (recorded === "PAUSED") add("MISSION_PAUSED");
+      if (recorded === "PAUSED")
+        add(
+          lastCheckpoint(journal, name)?.suspension === "WAITING"
+            ? "MISSION_WAITING"
+            : "MISSION_PAUSED",
+        );
       else if (claimed && held) add("ADMISSION");
       else add("RECOVERY_INTERRUPTED");
     } else if (state === "RUNNING" || state === "VERIFYING") {

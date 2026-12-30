@@ -15,6 +15,7 @@ import {
   type DeliveryPreview,
 } from "../delivery/index.js";
 import type { FileStatus } from "../delivery/owner.js";
+import { deliveryProgress } from "../delivery/progress.js";
 import type { homes } from "../config/local.js";
 import type { Journal } from "../storage/journal.js";
 import { jsonOutput } from "./output.js";
@@ -171,6 +172,44 @@ const succeeded = new Set([
   "REPORTED",
 ]);
 
+const nameFor = (mission: unknown) => mission + "-" + randomUUID().slice(0, 8);
+// An interrupted check says nothing about the change and can start again.
+async function check(db: Journal, home: ReturnType<typeof homes>, id: string) {
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  process.once("SIGINT", abort).once("SIGTERM", abort);
+  try {
+    return await checkDelivery(db, home, { id, execute: true }, stop.signal);
+  } finally {
+    process.off("SIGINT", abort).off("SIGTERM", abort);
+  }
+}
+
+// What mission advance can do for a delivery. The commit is not here, because
+// only a code typed for it can confirm one.
+export function deliverySteps(
+  db: Journal,
+  home: ReturnType<typeof homes>,
+  { mission, file }: { mission: string; file?: string },
+) {
+  const view = () => deliveryProgress(db, home, mission);
+  const prepare = async () => {
+    db.project();
+    const id = nameFor(mission);
+    return prepareDelivery(db, home, { id, mission, file, execute: true });
+  };
+  return {
+    view,
+    steps: {
+      ...(file === undefined ? {} : { PREPARE_DELIVERY: prepare }),
+      CHECK_DELIVERY: async () => {
+        db.project();
+        return check(db, home, String(view()?.id));
+      },
+    },
+  };
+}
+
 export async function deliveryCommand(
   db: Journal,
   home: ReturnType<typeof homes>,
@@ -178,7 +217,7 @@ export async function deliveryCommand(
   v: Data,
 ) {
   const execute = v.execute === true;
-  const name = String(v.id ?? v.mission + "-" + randomUUID().slice(0, 8));
+  const name = String(v.id ?? nameFor(v.mission));
   const request = { id: name, execute };
   const act = async () => {
     switch (command) {
@@ -191,16 +230,10 @@ export async function deliveryCommand(
           id: "revert-" + randomUUID().slice(0, 8),
           ...{ reverts: name, file: v.file, execute },
         });
-      case "delivery check": {
-        const stop = new AbortController();
-        const abort = () => stop.abort();
-        process.once("SIGINT", abort).once("SIGTERM", abort);
-        try {
-          return await checkDelivery(db, home, request, stop.signal);
-        } finally {
-          process.off("SIGINT", abort).off("SIGTERM", abort);
-        }
-      }
+      case "delivery check":
+        return execute
+          ? check(db, home, name)
+          : checkDelivery(db, home, request);
       case "delivery commit":
         return commit(db, home, name, {
           execute,

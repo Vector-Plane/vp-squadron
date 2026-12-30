@@ -198,6 +198,12 @@ export class AgentStart {
     const history = { records: known, events: db.events };
     return acceptedInputs(history, records.name, graph, { ...t, depends });
   }
+  // Every blocker of the next call, also while the task needs none. `held` names
+  // the first one only, and that can hide one that concerns the whole mission.
+  blockers(t: AgentTask): readonly string[] {
+    const { provider } = this.next(t, null).request;
+    return this.agents.tasks.plan(t, provider).blockers;
+  }
   private waits(t: AgentTask, live: boolean): string | null {
     const { state, run } = this.task(t);
     if (["IN_PROGRESS", "REMEDIATING"].includes(state)) {
