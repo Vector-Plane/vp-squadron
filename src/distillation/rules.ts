@@ -1,8 +1,24 @@
 import type { Counted } from "../domain/distillation.js";
+import { answer, run } from "./calls.js";
 import type { Family } from "./family.js";
+import { graph, lock, loop, refusedPlan } from "./limits.js";
 import { mission, task } from "./progress.js";
+import { adr, request, requestChange, requestDecision } from "./request.js";
 
-export const families: readonly Family[] = [mission, task];
+export const families: readonly Family[] = [
+  mission,
+  task,
+  run,
+  answer,
+  request,
+  requestDecision,
+  requestChange,
+  adr,
+  loop,
+  lock,
+  graph,
+  refusedPlan,
+];
 
 // Declared records that are counted and give no line. A record that names the
 // mission and is not here is unknown.

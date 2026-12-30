@@ -123,6 +123,27 @@ export const sentences: Readonly<Record<string, string>> = {
   "manual intervention required": "MANUAL_WORK",
   "unmet observation": "UNMET_OBSERVATION",
 };
+// Why a plan was refused. Some end in the name of a task.
+export const blockers: Readonly<Record<string, string>> = {
+  "Unresolved high-risk intent": "UNRESOLVED_INTENT",
+  "Missing required task": "REQUIRED_TASK_MISSING",
+  "Loop exceeds runtime limits": "LOOP_LIMITS",
+  "No eligible inventory executor": "NO_INVENTORY_EXECUTOR",
+  "Missing capability or denied task": "TASK_NOT_ALLOWED",
+  "Minimum workload exceeds budget": "WORKLOAD_ABOVE_BUDGET",
+  "Missing scoped version evidence": "VERSION_EVIDENCE_REQUIRED",
+  "Unresolved skill or plugin lock": "LOCK_UNRESOLVED",
+  INVALID_MISSION_BUDGET: "INVALID_MISSION_BUDGET",
+  INVALID_QUESTION: "INVALID_QUESTION",
+  INVALID_AGENT_TASK: "INVALID_AGENT_TASK",
+  AGENT_TASKS_UNAVAILABLE: "AGENT_TASKS_UNAVAILABLE",
+};
+export const planned = [
+  "mission.plan",
+  "inventory",
+  "mission.run",
+  "docs.read",
+];
 const listed = new Set<string>(Object.values(reasons).flat());
 
 // What a reason of this mission may name after its colon.
@@ -143,4 +164,22 @@ export function reasonOf(value: unknown, named: Named): Reason {
       ? boundaries.some((name) => name === suffix)
       : named(suffix);
   return { reason: code, detail: known ? suffix : "UNLISTED" };
+}
+
+export function planBlocker(
+  value: unknown,
+  known: Named,
+): Reason & { task?: string; action?: string } {
+  const text = String(value);
+  const action = planned.find((name) => text === name + " denied by policy");
+  if (action) return { reason: "PLAN_ACTION_DENIED", action };
+  // The last one, because a listed text never contains it.
+  const at = text.lastIndexOf(" for ");
+  const cause = at < 0 ? text : text.slice(0, at);
+  const task = at < 0 ? undefined : text.slice(at + " for ".length);
+  const found = Object.hasOwn(blockers, cause)
+    ? { reason: blockers[cause] }
+    : reasonOf(cause, known);
+  if (task === undefined || found.reason === "UNLISTED_REASON") return found;
+  return known(task) ? { ...found, task } : { ...found, detail: "UNLISTED" };
 }

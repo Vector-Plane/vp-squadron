@@ -26,6 +26,8 @@ export interface About {
   leg?: number;
   // Null when the recorded name does not have the form of one.
   run?: string | null;
+  // Tells apart several lines of one event.
+  item?: string;
 }
 export interface Line {
   // The same fact keeps this value while the journal grows.

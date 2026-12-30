@@ -89,12 +89,26 @@ export interface Decision {
   spec: Data;
   local: boolean;
 }
-export function decisionsOn(
-  db: Ledger,
+// The journal with the import boundary already read. The boundary comes from a
+// marker outside the journal, so nothing below looks for it.
+export interface Bounded {
+  readonly records: Records;
+  readonly events: readonly Entry[];
+  readonly boundary: ReturnType<typeof importBoundary>;
+}
+const bounded = (db: Ledger): Bounded => ({
+  records: db.records,
+  events: db.events,
+  boundary: importBoundary(db),
+});
+export const decisionsOn = (db: Ledger, target: string, fingerprint: string) =>
+  decisionsWithin(bounded(db), target, fingerprint);
+export function decisionsWithin(
+  db: Bounded,
   target: string,
   fingerprint: string,
 ): Decision[] {
-  const { through } = importBoundary(db);
+  const { through } = db.boundary;
   return [...db.records]
     .filter(
       ([path, { kind, spec }]) =>
@@ -112,13 +126,19 @@ export function decisionsOn(
     }));
 }
 // Approving a change also approves the exact successor request it created.
-export function requestDecisions(db: Ledger, request: Data) {
-  const own = decisionsOn(db, requestId(request.mission), request.fingerprint);
+export const requestDecisions = (db: Ledger, request: Data) =>
+  requestDecisionsWithin(bounded(db), request);
+export function requestDecisionsWithin(db: Bounded, request: Data) {
+  const own = decisionsWithin(
+    db,
+    requestId(request.mission),
+    request.fingerprint,
+  );
   const origin = request.supersedes;
   if (!origin) return own;
   return [
     ...own,
-    ...decisionsOn(db, origin.change, origin.fingerprint).filter(
+    ...decisionsWithin(db, origin.change, origin.fingerprint).filter(
       ({ spec }) =>
         spec.status === "APPROVED" &&
         spec.successor?.mission === request.mission &&
@@ -151,7 +171,7 @@ export function successors(records: Records, mission: string): string[] {
 }
 
 // A plan made before the request, or for another text, never covered it.
-function planBound(records: Records, mission: string, request: Data) {
+export function planBound(records: Records, mission: string, request: Data) {
   const base = "missions/" + mission + "/";
   const lock = records.get(base + "locks.yaml")?.spec;
   return lock

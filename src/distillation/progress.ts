@@ -1,6 +1,7 @@
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
 import { answerTo, pending } from "../maestro/decision.js";
+import { answerOf, toldByRun } from "./calls.js";
 import {
   aboutTask,
   began,
@@ -121,7 +122,10 @@ function openTask(versions: Entry[], context: Context): Draft | null {
     origin: began(versions, (s) => s.state === spec.state),
   };
   if (spec.state === "COMPLETED")
-    return { ...base, code: "TASK_COMPLETED", facts: {} };
+    // The accepted diff already tells it.
+    return answerOf(context, spec)?.kind === "DIFF"
+      ? null
+      : { ...base, code: "TASK_COMPLETED", facts: {} };
   if (spec.state === "BLOCKED")
     return {
       ...base,
@@ -175,7 +179,7 @@ export const task: Family = {
         // A pause sends an attempt back without a reason of its own, and an
         // answer of the operator is no failure of the task.
         const copied = wrote(versions, versions.indexOf(source)) !== source;
-        return copied || why.reason === rejected
+        return copied || why.reason === rejected || toldByRun(context, spec)
           ? []
           : [
               {

@@ -1,14 +1,10 @@
-import type { importBoundary } from "../assurance/history.js";
+import type { Bounded } from "../assurance/history.js";
 import type { About, Fact, Section } from "../domain/distillation.js";
-import type { MissionJournal } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Named } from "./reasons.js";
 
-// All that the extraction reads. The import boundary comes from a marker
-// outside the journal, so the caller resolves it and passes it as data.
-export interface History extends Pick<MissionJournal, "records" | "events"> {
-  readonly boundary: ReturnType<typeof importBoundary>;
-}
+// All that the extraction reads.
+export type History = Bounded;
 
 export interface Draft {
   code: string;
@@ -71,7 +67,8 @@ export const forms = {
   revision: /^(?:[0-9a-f]{40}|[0-9a-f]{64}|UNVERSIONED)$/,
   digest: /^[0-9a-f]{64}$/,
   run: /^run-[0-9a-f]{24}$/,
-  mission: /^[A-Za-z0-9][\w.-]{0,79}$/,
+  // A mission, or a call that the operator named.
+  name: /^[A-Za-z0-9][\w.-]{0,79}$/,
 };
 export const formed = (value: unknown, form: keyof typeof forms) =>
   typeof value === "string" && forms[form].test(value) ? value : null;

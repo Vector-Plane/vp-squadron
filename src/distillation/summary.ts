@@ -15,7 +15,14 @@ import {
 import { excerpt, type Sensitive } from "../domain/excerpt.js";
 import type { Data, Entry } from "../domain/record.js";
 import { check, digest } from "../policies/files.js";
-import { interrupted, reasonOf, reasons, sentences } from "./reasons.js";
+import {
+  blockers,
+  interrupted,
+  planned,
+  reasonOf,
+  reasons,
+  sentences,
+} from "./reasons.js";
 import {
   formed,
   type Context,
@@ -39,7 +46,7 @@ const rules = {
       counted,
       reasons,
       sentences,
-      ...[boundaries, interrupted],
+      ...[boundaries, interrupted, blockers, planned],
     ]),
   ),
 };
@@ -47,13 +54,15 @@ const rules = {
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function matcher(path: string, mission: string) {
   const parts = path
-    .split(/(\{mission\}|\{item\})/)
+    .split(/(\{mission\}|\{item\}|\{any\})/)
     .map((part) =>
       part === "{mission}"
         ? escape(mission)
         : part === "{item}"
           ? "[^/]+"
-          : escape(part),
+          : part === "{any}"
+            ? ".+"
+            : escape(part),
     );
   return new RegExp("^" + parts.join("") + "$");
 }
@@ -73,6 +82,29 @@ interface Fold {
 }
 const restrictedEvent = ({ spec }: Entry) =>
   spec.record.metadata.classification === "RESTRICTED";
+// A record that is restricted now is restricted in every earlier version too.
+export function restrictedAsIn(
+  records: History["records"],
+  history: History,
+): History {
+  const hidden = new Set(
+    [...records]
+      .filter(([, r]) => r.metadata.classification === "RESTRICTED")
+      .map(([path]) => path),
+  );
+  if (!hidden.size) return history;
+  const events = history.events.map((event): Entry => {
+    const { path, record } = event.spec;
+    if (!hidden.has(path)) return event;
+    const metadata = { ...record.metadata, classification: "RESTRICTED" };
+    return {
+      ...event,
+      spec: { ...event.spec, record: { ...record, metadata } },
+    };
+  });
+  const latest = events.map(({ spec }) => [spec.path, spec.record] as const);
+  return { ...history, events, records: new Map(latest) };
+}
 // What the families and the header may read. A restricted record is only
 // counted, whatever part of it a line would use.
 const readable = ({ records, events, boundary }: History): History => ({
@@ -218,7 +250,7 @@ function headerOf(
   const linked = [...after, ...(before === undefined ? [] : [before])];
   const suspended = plan?.state === "SUSPENDED";
   const shown = (name: unknown): name is string =>
-    formed(name, "mission") !== null && visible(name as string);
+    formed(name, "name") !== null && visible(name as string);
   const cut = last && restrictedEvent(last) ? undefined : last;
   const checkpoint = cut === last ? view?.checkpoint : undefined;
   return {
@@ -253,12 +285,13 @@ function custodyOf({ through, importId }: History["boundary"]) {
 
 // Null when the mission, its plan or one of its calls is restricted.
 export function summarize(
-  history: History,
+  recorded: History,
   mission: string,
   limit: number,
   sensitive: Sensitive,
   visible: Visible,
 ): MissionSummary | null {
+  const history = restrictedAsIn(recorded.records, recorded);
   const events = eventsOf(history, mission);
   // A released import alone says nothing about this name.
   check(
