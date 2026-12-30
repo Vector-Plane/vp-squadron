@@ -116,6 +116,8 @@ export class NativeExecutor implements TaskExecutor {
     const attempt =
       continued || state === "ASSIGNED" ? attemptId : randomUUID();
     const verdict = decide(run.db, t.action, t.id, this.scope(t, attempt));
+    // A denial that came with other rules stops the mission, not this task.
+    if (verdict.decision !== "ALLOW") run.recheck();
     if (!run.funds.available(attempt) || verdict.decision !== "ALLOW") {
       session.write(
         audit(run.db, verdict),

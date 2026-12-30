@@ -201,6 +201,8 @@ export class AgentExecutor implements TaskExecutor {
     const { state, hold } = session.task(t);
     session.refusals.push({ task: t.id, reason });
     const denied = reason === "POLICY_DENY";
+    // A denial that came with other rules stops the mission, not this task.
+    if (denied) session.admitted.recheck();
     const waits = {
       reason,
       hold: reason === "UNRESOLVED_COST" ? "SETTLE_COST" : "DECIDE",

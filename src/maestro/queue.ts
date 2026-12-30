@@ -30,6 +30,7 @@ import type { Change, Lease, LeaseAdmission } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 
 import { summarize, type Sample } from "./refill.js";
+import { rulesChanged } from "./session.js";
 import {
   describeWindow,
   lifetime,
@@ -470,6 +471,12 @@ export class MissionQueue {
           (j) => j.claimed && existsSync(new Maestro(db, j.mission).flag),
         ),
       orphanedQueues: this.orphans(db),
+      rulesChanged: [...db.records.values()].some(
+        ({ kind, spec }) =>
+          kind === "Mission" &&
+          spec.state === "SUSPENDED" &&
+          spec.reason === rulesChanged,
+      ),
       activeTasks: this.active ? observation.tasks.active : 0,
       executor: "native-local",
       agents: "UNKNOWN",

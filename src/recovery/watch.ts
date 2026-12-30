@@ -60,6 +60,11 @@ const outcomes = {
     "REVIEW_WAITING_TASKS",
     "The mission waits for a decision or for a limit to change. Read waiting and vacancy in mission status.",
   ],
+  PLAN_RULES_CHANGED: [
+    "PAUSED",
+    "REVIEW_MISSION_DRIFT",
+    "The mission stopped because the rules of its plan changed or could not be read. Use mission drift to see the difference. Restore the planned version before you resume, or plan a new mission.",
+  ],
   START_WINDOW_PENDING: [
     "SCHEDULED",
     "WAIT_FOR_START",
@@ -299,6 +304,7 @@ const calm = new Set<string>([
 const resumable = new Set<string>([
   "MISSION_PAUSED",
   "MISSION_WAITING",
+  "PLAN_RULES_CHANGED",
   "RECOVERY_INTERRUPTED",
   "LEASE_EXPIRED",
   "LEASE_RELEASED",
@@ -775,11 +781,20 @@ function lastCheckpoint(journal: Journal, mission: string) {
 }
 
 function missionsOf(journal: Journal) {
-  const found: { name: string; state: string; session: string }[] = [];
+  type Found = {
+    name: string;
+    state: string;
+    session: string;
+    reason: unknown;
+  };
+  const found: Found[] = [];
   for (const [path, { kind, spec }] of journal.records) {
     const name = /^missions\/([^/]+)\/mission\.yaml$/.exec(path)?.[1];
     if (kind === "Mission" && name)
-      found.push({ name, state: spec.state, session: spec.session });
+      found.push({
+        ...{ name, state: spec.state },
+        ...{ session: spec.session, reason: spec.reason },
+      });
   }
   return found;
 }
@@ -952,7 +967,7 @@ function assessMissions(
   const unsettled = awaitingSettle(journal);
   const findings: Finding[] = [];
   if (held && !identified) findings.push({ reason: "UNIDENTIFIED_WRITER" });
-  for (const { name, state, session } of missions) {
+  for (const { name, state, session, reason } of missions) {
     const mission = missionId.test(name) ? name : undefined;
     const add = (reason: Reason, deadline?: number, idleSince?: number) =>
       findings.push({
@@ -969,9 +984,11 @@ function assessMissions(
       )?.spec.state;
       if (recorded === "PAUSED")
         add(
-          lastCheckpoint(journal, name)?.suspension === "WAITING"
-            ? "MISSION_WAITING"
-            : "MISSION_PAUSED",
+          reason === "PLAN_RULES_CHANGED"
+            ? reason
+            : lastCheckpoint(journal, name)?.suspension === "WAITING"
+              ? "MISSION_WAITING"
+              : "MISSION_PAUSED",
         );
       else if (claimed && held) add("ADMISSION");
       else add("RECOVERY_INTERRUPTED");

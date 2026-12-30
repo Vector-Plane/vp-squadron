@@ -15,6 +15,7 @@ import { AgentStart } from "./agent-start.js";
 import { answerTo, pending } from "./decision.js";
 import { Maestro } from "./index.js";
 import type { AdvanceSignal } from "./pause.js";
+import { rulesChanged } from "./session.js";
 
 // ASSISTED takes one step for each operator command. CONTINUOUS also takes the
 // following steps until something stops it. Both have the same steps, limits
@@ -617,8 +618,19 @@ export class MissionAutonomy {
       } catch (error) {
         // The pause came before the step recorded anything.
         this.db.follow();
-        if (!this.advancing.own() || this.db.seq !== seen) throw error;
-        next = halted("PAUSE_REQUESTED");
+        if (this.advancing.own() && this.db.seq === seen) {
+          next = halted("PAUSE_REQUESTED");
+          break;
+        }
+        if (
+          this.db.seq === seen ||
+          this.spec("mission").reason !== rulesChanged
+        )
+          throw error;
+        state = this.observe();
+        next = this.next(state);
+        // Restored meanwhile. The operator still decides whether to continue.
+        if (next.step) next = halted("LOCK_CHANGED");
         break;
       }
       // Starts that the step refused. Reading the state does not find them all.

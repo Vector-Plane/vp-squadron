@@ -45,7 +45,7 @@ The observer is a separate process that uses only Node built-ins. It reads the j
 | State | Meaning | Operator action |
 | --- | --- | --- |
 | `IDLE` | The journal and queue were read and hold no pending work. | None. |
-| `PAUSED` | `MISSION_PAUSED`: an operator paused the mission. `MISSION_WAITING`: the mission waits for a decision or for a limit to change. | Resume a paused mission only when you decide to. For a waiting one, read `waiting` and `vacancy` in `mission status`. |
+| `PAUSED` | `MISSION_PAUSED`: an operator paused the mission. `MISSION_WAITING`: the mission waits for a decision or for a limit to change. `PLAN_RULES_CHANGED`: the rules of its plan changed or could not be read. | Resume a paused mission only when you decide to. For a waiting one, read `waiting` and `vacancy` in `mission status`. For changed rules, see [Rules that change during a run](#rules-that-change-during-a-run). |
 | `SCHEDULED` | Queued work is waiting to start. | Keep the supervisor running. |
 | `WAITING_WRITER` | Work is waiting for another writer, or a restarted supervisor is waiting for an interrupted lease to expire. | Wait. Do not clear the lease. |
 | `PROGRESSING` | The mission has a current lease and is within its deadline. | None. |
@@ -153,7 +153,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `MISSION_PAUSED` | You asked for the pause. Use `mission resume`. An earlier build recorded every suspension this way. |
 | `MISSION_INTERRUPTED` | The last run ended without a result. Follow [Check a mission before resuming](#check-a-mission-before-resuming). |
 | `INTENT_NOT_APPROVED`, `INTENT_CHANGED` | Read `intent history --mission ID` and decide the request or its change. |
-| `POLICY_CHANGED`, `LOCK_CHANGED` | Plan a new mission under the current policy, agent limits, skills and plugins. |
+| `POLICY_CHANGED`, `LOCK_CHANGED` | The mission keeps the policy, agent limits, prompts, skills and plugins of its plan. Consent to other limits does not change that. See [Rules that change during a run](#rules-that-change-during-a-run). |
 | `UNRESOLVED_COST`, `LOGIN_LEAKED`, `CONSENT_MISSING`, `POLICY_DENIED` | The whole mission stops. `refused` names each task and reason. Use `agents settle` or `agents allow`. No mode does it for you. |
 | `REVIEW_DIFF`, `DECIDE` | Nothing else can run. Answer with `mission decide`, then use `mission advance` again. |
 | `COST_CEILING`, `OUT_OF_SCOPE`, `AGENT_UNAVAILABLE` | Only the tasks in `refused` are stopped, and nothing else can run. |
@@ -163,6 +163,20 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `RESOLVE_CONFLICT`, `DELIVERY_REFUSED` | Nothing was prepared or checked. `refusal` has the reason. See [Delivery refusals](../delivery/README.md#refusals). |
 | `DELIVERY_BUSY`, `RECONCILE_COMMIT` | Checks still run, or a commit was interrupted. Use `delivery status`, then `delivery reconcile` for the commit. |
 | `NO_PROGRESS` | The last step changed no task, so a limit still holds the work. Read `refusals`, or `vacancy` in `mission status`. |
+
+### Rules that change during a run
+
+The plan fixes the policy, agent limits, prompts, skills, plugins and the request. When one of them changes or cannot be read, the run starts nothing else. At its next check it ends with an error and the mission is suspended with the reason `PLAN_RULES_CHANGED`, so its time budget stops. A change that is undone before that check has no effect. A running task ends first. If the change denies the action of a running local task, or the policy cannot be read, the result of that task does not count. It runs again after the resume, as after a pause, without another charge. An agent call that is already running ends, and its result and cost are kept.
+
+`mission status`, `recovery watch` and `maestro doctor` show the reason, and `mission drift` shows the difference. While the policy cannot be read, only `recovery watch` answers. To continue, restore the planned version, repeat `agents allow` if the consent changed, and use `mission resume`. To keep the change, plan a new mission.
+
+Three cases are not suspended:
+
+- A change of the governance policy also ends the permission of a running `maestro serve` to write. It answers no more requests, starts nothing and leaves its mission `RUNNING`, which `recovery watch` reports as `STALLED`. The clocks of the mission and of its running task continue. Restore the policy soon, use `maestro stop` and then `mission resume`. A task that is past its own deadline ends the mission as `BLOCKED`.
+- A change in the moment of the final verification can leave the mission `VERIFYING`. Restore the planned version and use `mission resume` to finish it.
+- If the process dies before it records the stop, the mission stays `RUNNING`, its clocks continue, and the interrupted local task is charged as a new attempt.
+
+A mission with a task that had already failed ends `BLOCKED`.
 
 The mission falls back to `ASSISTED` when the mode expires, and when the policy, the request, a skill, a plugin or the agent limits of the project change. A mode in a restored copy or in a project directory that moved does not apply there. `current.reason` shows which case applies. Record the mode again to use it.
 

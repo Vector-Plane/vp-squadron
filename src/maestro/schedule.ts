@@ -204,7 +204,9 @@ export function diagnose(value: unknown, sentAt: number) {
             ? "DUE_AWAITING_CLAIM"
             : "orphanedQueues" in value && Number(value.orphanedQueues) > 0
               ? "QUEUE_ORPHANED"
-              : null;
+              : "rulesChanged" in value && value.rulesChanged === true
+                ? "PLAN_RULES_CHANGED"
+                : null;
   return {
     status:
       value.phase === "BLOCKED" ||
@@ -229,7 +231,9 @@ export function diagnose(value: unknown, sentAt: number) {
             ? "RUN_MISSION_RESUME_THEN_RESTART_SUPERVISOR"
             : reason === "QUEUE_ORPHANED"
               ? "REVIEW_ORPHANED_QUEUE"
-              : "OBSERVE",
+              : reason === "PLAN_RULES_CHANGED"
+                ? "CHECK_MISSION_DRIFT_BEFORE_RESUME"
+                : "OBSERVE",
     agents: "UNKNOWN",
     providerUsage: "UNAVAILABLE",
   };

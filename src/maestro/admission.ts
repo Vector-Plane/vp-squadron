@@ -158,7 +158,7 @@ function checkFunds(funds: Execution["funds"]) {
 function checkPins(pins: Data, live: ReturnType<typeof lock>) {
   check(
     live.status === "RESOLVED" && pins.digest === live.digest,
-    "Locked skill, plugin or policy changed. Reconcile and replan.",
+    "Locked skill, plugin or policy changed. Agent limits, prompts and the request count too. Use mission drift to see the difference. Restore the planned version to continue this mission, or plan a new one",
   );
 }
 

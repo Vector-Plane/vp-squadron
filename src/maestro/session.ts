@@ -9,6 +9,10 @@ import { answerTo, pending, waiting } from "./decision.js";
 import { missingWaveCheckpoints, type Outcome } from "./dispatch.js";
 import { SlotClock, type Vacancy } from "./refill.js";
 
+// Why a mission is suspended when its plan no longer holds. The standalone
+// observer in recovery/watch reads the same text.
+export const rulesChanged = "PLAN_RULES_CHANGED";
+
 // The states that begin work on a task. The second one repeats a reviewed run.
 export const starts = new Set(["IN_PROGRESS", "REMEDIATING"]);
 
@@ -289,17 +293,34 @@ export class MissionSession {
   // WAITING means that nothing could continue without the operator or a changed
   // limit. A new reason would make earlier builds refuse the whole journal, so
   // both share one reason and a field that those builds ignore.
-  private suspend(suspension: "PAUSED" | "WAITING") {
+  private suspend(
+    suspension: "PAUSED" | "WAITING",
+    end?: { reason: string; next: string },
+  ) {
     this.checkpoint(
       "PAUSED",
       [
-        this.move("SUSPENDED"),
+        this.move("SUSPENDED", end),
         this.track("PAUSED"),
         this.admitted.funds.update("SUSPENDED"),
       ],
       undefined,
       { suspension },
     );
+  }
+  // The rules of the plan changed or cannot be read. The clock stops, and an
+  // attempt whose own action was denied goes on under the same reservation. Only
+  // the planned rules are admitted again. A failed task still ends the mission.
+  rulesChanged() {
+    const { graph, pause } = this.admitted;
+    if (graph.tasks.some((t) => this.task(t).state === "BLOCKED"))
+      return this.fail("ESCALATED");
+    const paused = pause.present();
+    this.suspend(paused ? "PAUSED" : "WAITING", {
+      reason: rulesChanged,
+      next: "The policy, agent limits, a prompt, a skill, a plugin or the request changed after the plan, or could not be read. Use mission drift to see the difference. Restore the planned version and use mission resume, or plan a new mission",
+    });
+    if (paused) pause.clear();
   }
   close(outcome: Outcome) {
     const { mission, funds, pause, recheck } = this.admitted;

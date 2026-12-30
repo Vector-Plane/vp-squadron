@@ -291,7 +291,23 @@ export class Maestro implements MissionRecords {
         return this.status();
       }
       session.open();
-      session.close(await dispatch(admitted.graph, this.host(session)));
+      try {
+        session.close(await dispatch(admitted.graph, this.host(session)));
+      } catch (error) {
+        // Decided by the rules, because a denied action or an unreadable policy
+        // reports its own error. Only the stop is recorded, and nothing starts.
+        if (this.get("mission").state === "RUNNING")
+          try {
+            admitted.recheck();
+          } catch {
+            try {
+              session.rulesChanged();
+            } catch {
+              // This writer may not record it. The first refusal stands.
+            }
+          }
+        throw error;
+      }
       const { refusals } = session;
       return {
         ...this.status(),
