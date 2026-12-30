@@ -5,9 +5,14 @@ import { Ajv } from "ajv";
 import { agentOptIn as optInFile } from "../../domain/execution.js";
 import { load, type Data } from "../../domain/record.js";
 import { digest, safe } from "../../policies/files.js";
+import { isProtected } from "../../policies/protected.js";
 import { boundaries, type AgentProgram } from "./programs.js";
 
 const scopePath = "^[A-Za-z0-9_][\\w.-]*(?:/[A-Za-z0-9_][\\w.-]*)*$";
+// A pattern, a negation or a relative step would silently protect nothing.
+// Brackets stay: they are ordinary in route folder names.
+const protectedEntry =
+  "^(?!!)(?:(?!\\.{1,2}(?:/|$))[^/\\\\*?{}\\p{C}]+(?:/(?!$)|$))+$";
 const model = {
   type: "object",
   additionalProperties: false,
@@ -48,6 +53,12 @@ const optInSchema = new Ajv({ strict: true }).compile({
       maxItems: 32,
       items: { type: "string", maxLength: 200, pattern: scopePath },
     },
+    // Adds to the built-in protected paths. It cannot remove one.
+    protect: {
+      type: "array",
+      maxItems: 64,
+      items: { type: "string", maxLength: 200, pattern: protectedEntry },
+    },
     require: {
       type: "array",
       uniqueItems: true,
@@ -75,6 +86,7 @@ export interface OptIn {
   maxWallMs: number;
   maxOutputBytes: number;
   paths: string[];
+  protect: string[];
   require: (typeof boundaries)[number][];
   agents: Partial<
     Record<AgentProgram["id"], { model: string; allowUncapped?: boolean }>
@@ -128,6 +140,7 @@ export function optIn(root: string): OptIn | string {
       "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
     >),
     context: { decisions: false, lessons: false, ...v.context },
+    protect: v.protect ?? [],
     totalMicroUsd: micro(v.totalUsd),
     perCallMicroUsd: micro(v.perCallUsd),
     digest: digest(readFileSync(file)),
@@ -136,5 +149,5 @@ export function optIn(root: string): OptIn | string {
 
 export const inScope = (path: string, limits: OptIn) =>
   new RegExp(scopePath).test(path) &&
-  !/^(?:runbook|node_modules)(?:\/|$)/.test(path) &&
+  !isProtected(path, limits.protect) &&
   limits.paths.some((c) => path === c || path.startsWith(c + "/"));

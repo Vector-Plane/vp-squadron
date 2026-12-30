@@ -198,6 +198,7 @@ class RunnerTasks implements AgentTasks {
       wallMs: plan.wallMs,
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
+      protect: limits.protect,
       prompt: text! + (context ? renderContext(context) : ""),
       ...(context ? { selected: context.files.map((f) => f.path) } : {}),
       directory: this.runs.directory(run),

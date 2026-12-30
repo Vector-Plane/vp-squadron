@@ -66,8 +66,24 @@ export const ignored = (project: string, paths: string[]) =>
     ),
   );
 
+const filesOf = (project: string, base: string) =>
+  names(git(project, ["ls-tree", "-r", "-z", "--name-only", base]));
 export const countFiles = (project: string, base: string) =>
-  names(git(project, ["ls-tree", "-r", "-z", "--name-only", base])).length;
+  filesOf(project, base).length;
+// Which of these files or folders the current commit does not have.
+export function notInCommit(project: string, paths: string[]) {
+  if (!paths.length) return [];
+  let files: string[] = [];
+  try {
+    files = filesOf(project, "HEAD");
+  } catch {
+    // Without a commit, it has none of them.
+  }
+  return paths.filter((path) => {
+    const folder = path.replace(/\/?$/, "/");
+    return !files.some((f) => f === path || f.startsWith(folder));
+  });
+}
 
 // One revision of the project in a repository of our own. The project stays
 // unchanged, and its settings cannot change what is written or compared here.

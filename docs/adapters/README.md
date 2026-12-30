@@ -99,6 +99,24 @@ The preview shows the value that holds on this machine. `disk` cannot be require
 
 The program receives a copy of the login without the refresh credential. Squadron refuses to start when the login could expire during the run. Open the program once to renew it. A result that contains the login value is rejected and its diff is not stored. The scan covers the output, file contents, file names and link targets. It finds exact copies only: an encoded or split value passes. `credentialScan: INCOMPLETE` means that at least one item was not read, such as a hard link or a nested repository, so do not assume that the worktree was clean. A Codex login that uses an API key, or holds one next to an account login, is refused.
 
+### Protected paths
+
+An agent result that changes a protected path is rejected with `PROTECTED_PATH` before you are asked to review it, even when the task allows that path. Creating, editing, deleting, renaming in either direction, linking and changing the executable mode all count. The built-in list covers these names in any folder:
+
+- names that start with a dot, such as `.git`, `.github`, `.squadron`, `.claude` and `.husky`
+- agent instructions: `AGENT.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and their local or override forms
+- `SQUADRON.md` and `CODEOWNERS`
+- dependency lock files, such as `package-lock.json`, `yarn.lock` and `go.sum`
+- other pipeline and hook files: `Jenkinsfile`, `azure-pipelines.yml`, `bitbucket-pipelines.yml`, `buildspec.yml`, `cloudbuild.yaml`, `appveyor.yml`, `lefthook.yml`, `githooks` and `*.code-workspace`, also with their other usual endings
+- a file named `HEAD`, because its folder can be a Git repository without a `.git` name
+- `node_modules`, and `runbook` at the top of the project
+
+Letter case, equivalent Unicode forms and invisible characters do not avoid a match. A different letter that only looks the same is a different name. `package.json` is not on the list, because ordinary tasks change it.
+
+Add your own files or folders with `protect: [src/governance, package.json]` in the opt-in. Use exact paths from the top of the project, without patterns. `agents allow` lists entries that the current commit does not have in `protectNotInCommit`. A link is protected by its own name only, so add its target too, and the folder that `core.hooksPath` names. You can only add. A change needs a new `agents allow`, like any other edit of the opt-in. A run that names a protected path in its allowed paths is refused before the call.
+
+The result keeps its cost, its diff file and up to 50 of the refused paths in `protectedPaths`. There is no diff file when the result also has a link, a nested repository or a hidden path. Characters outside plain ASCII appear as `\u{...}`. In a mission the task waits for `retry` or `reject`, and nothing repeats by itself. Make such a change yourself. This check covers what the agent leaves in its worktree. It does not limit other programs of the same user.
+
 ### Cost and uncertain results
 
 The call ceiling is reserved in the journal before the program starts. The reported cost replaces it afterwards. For a subscription login, treat the figure as the program's own estimate. Without a reported cost, or with a reported zero although tokens were used, the value stays `UNKNOWN` and every later run in the project is refused until `agents settle` records a declared cost. A declared cost can be corrected later. A value above the reservation needs `--confirm` with the run ID. The program checks the call ceiling itself and can exceed it. Squadron then counts the full cost and rejects the result. Codex reports tokens but no price, so it needs `allowUncapped: true` and a declared cost after each run.

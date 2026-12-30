@@ -21,7 +21,7 @@ import {
 import { optIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { scopeState, started } from "./sandbox.js";
-import { countFiles } from "./repository.js";
+import { countFiles, notInCommit } from "./repository.js";
 import { namedFiles, sourcesOf } from "./sources.js";
 import { isSettled } from "./usage.js";
 import { Worktree } from "./workspace.js";
@@ -173,6 +173,7 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       wallMs: plan.wallMs,
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
+      protect: limits.protect,
       prompt: text + (selection ? renderContext(selection) : ""),
       ...(selection ? { selected: selection.files.map((f) => f.path) } : {}),
       root,
@@ -223,6 +224,9 @@ export async function allowProject(root: string, options: Data, home: Homes) {
       totalMicroUsd: limits.totalMicroUsd,
       perCallMicroUsd: limits.perCallMicroUsd,
       paths: limits.paths,
+      protect: limits.protect,
+      // Protected all the same. A name with a typing error shows here.
+      protectNotInCommit: notInCommit(root, limits.protect),
       agents: limits.agents,
       context: limits.context,
       data: "SYNTHETIC",

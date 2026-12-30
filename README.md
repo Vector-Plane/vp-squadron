@@ -38,7 +38,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Dependency graphs | 🟡 Parallel task dispatch | 🟡 Independent review gates |
 | 🟡 Mission simulation | 🟡 Automatic capacity refill | ⬜ Review loop detection |
 | ⬜ Free Flow mode | ⬜ Autonomy controls | ⬜ Mission drift alerts |
-| 🟡 Agent tasks in missions | 🟡 Operator answers for held tasks | |
+| 🟡 Agent tasks in missions | 🟡 Operator answers for held tasks | ✅ Protected paths in agent results |
 
 ### Kernel & Architecture
 

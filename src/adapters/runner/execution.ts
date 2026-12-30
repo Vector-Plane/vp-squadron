@@ -2,8 +2,9 @@ import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { privateDirectory } from "../../config/local.js";
-import type { Data } from "../../domain/record.js";
+import { storable, type Data } from "../../domain/record.js";
 import { check, digest } from "../../policies/files.js";
+import { isProtectedFile } from "../../policies/protected.js";
 import { Egress } from "./egress.js";
 import type { AgentProgram, Report } from "./programs.js";
 import {
@@ -100,6 +101,8 @@ function conclude(
   if (outcome.ended !== "EXITED") return ["INCONCLUSIVE", outcome.ended];
   if (!report) return ["INCONCLUSIVE", "NO_FINAL_REPORT"];
   if (!review) return ["INCONCLUSIVE", "WORKTREE_UNREADABLE"];
+  if (review.violations.includes("PROTECTED_PATH"))
+    return ["REJECTED", "PROTECTED_PATH"];
   if (review.violations.length) return ["REJECTED", review.violations[0]];
   if (report.costMicroUsd !== null && report.costMicroUsd > ceiling)
     return ["REJECTED", "COST_ABOVE_CEILING"];
@@ -109,15 +112,39 @@ function conclude(
   return ["REVIEW_REQUIRED", "UNREVIEWED_CHANGE"];
 }
 
+// Every changed path counts, so a rename is seen on both of its sides.
+function guard(review: Review, extra: string[]) {
+  const guarded = (review.files ?? [])
+    .map((f) => f.path)
+    .filter((path) => isProtectedFile(path, extra));
+  const violations = guarded.length
+    ? [...review.violations, "PROTECTED_PATH"]
+    : review.violations;
+  return { guarded, review: { ...review, violations } };
+}
+
+// The agent chose the name. Show it in ASCII that no terminal interprets.
+function escaped(path: string) {
+  const text = path.replace(
+    /[^\x20-\x5b\x5d-\x7e]/gu,
+    (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`,
+  );
+  return storable([text]) ? text.slice(0, 300) : "REDACTED";
+}
+
 // Turns the observations into the record. A leaked login withholds the names,
 // the models and the diff.
 function evaluate(
   outcome: Outcome,
   report: Report | null,
-  review: Review | null,
+  seen: Review | null,
+  protect: string[],
   ceiling: number,
   leaked: boolean,
 ) {
+  const { guarded, review } = seen
+    ? guard(seen, protect)
+    : { guarded: [], review: null };
   const [status, reason] = conclude(outcome, report, review, ceiling, leaked);
   const files = leaked ? null : (review?.files ?? null);
   const diff = !leaked && review?.diff?.length ? review.diff : null;
@@ -148,6 +175,9 @@ function evaluate(
     // Every path of the reviewed diff, for the operator and for a delivery.
     changedPaths:
       status === "REVIEW_REQUIRED" ? (files ?? []).map((f) => f.path) : null,
+    ...(guarded.length && !leaked
+      ? { protectedPaths: guarded.slice(0, 50).map(escaped) }
+      : {}),
     filesChanged: files?.length ?? null,
     filesDigest: files && digest(JSON.stringify(files)),
     diffDigest: diff && digest(diff),
@@ -170,6 +200,8 @@ interface Call {
   wallMs: number;
   maxOutputBytes: number;
   paths: string[];
+  // Added by the operator to the built-in protected paths.
+  protect: string[];
   prompt: string;
   root: string;
   directory: string;
@@ -249,6 +281,7 @@ export async function execute(
     outcome,
     report,
     review,
+    call.protect,
     call.ceiling,
     leaked,
   );

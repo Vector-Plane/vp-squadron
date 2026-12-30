@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import type { Data } from "../../domain/record.js";
 import { audit, decide, policy } from "../../governance/index.js";
 import { check, digest, safe } from "../../policies/files.js";
+import { isProtected } from "../../policies/protected.js";
 import type { Journal } from "../../storage/journal.js";
 import { sensitive } from "../ask.js";
 import type { Consent } from "./consent.js";
@@ -96,6 +97,7 @@ export class Authorization {
       [!launch, "PROGRAM_NOT_FOUND"],
       [text === null, "PROMPT_UNSUPPORTED_OR_SENSITIVE"],
       [ceiling <= 0 || ceiling > limits.perCallMicroUsd, "CALL_CEILING"],
+      [paths.some((p) => isProtected(p, limits.protect)), "PROTECTED_PATH"],
       [paths.some((p) => !inScope(p, limits)), "PATH_NOT_IN_OPT_IN"],
       [uncapped && !choice.allowUncapped, "CALL_CEILING_UNENFORCEABLE"],
       ...limits.require.map((name) => [

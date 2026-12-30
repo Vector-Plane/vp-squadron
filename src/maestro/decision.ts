@@ -172,6 +172,13 @@ export function decideTask(
           changedPaths: spec?.changedPaths ?? [],
         }
       : {}),
+    // Refused for good. The operator can still read what the agent wrote.
+    ...(kind === "RETRY" && spec?.protectedPaths
+      ? {
+          protectedPaths: spec.protectedPaths,
+          diff: agents.tasks.diff(waits.run!, spec.diffDigest)?.file ?? null,
+        }
+      : {}),
     heldTasks: dag.tasks
       .filter((t) => t.depends.includes(task))
       .map((t) => t.id),
