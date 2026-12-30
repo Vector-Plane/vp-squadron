@@ -7,6 +7,7 @@ import { check, digest } from "../../policies/files.js";
 import { isProtectedFile } from "../../policies/protected.js";
 import { Egress } from "./egress.js";
 import type { AgentProgram, Report } from "./programs.js";
+import { keepProposal } from "./proposals.js";
 import {
   contained,
   type Launch,
@@ -204,6 +205,8 @@ interface Call {
   // Added by the operator to the built-in protected paths.
   protect: string[];
   prompt: string;
+  // Whether the agent was asked to suggest a lesson.
+  proposals: boolean;
   root: string;
   directory: string;
   base: string;
@@ -276,7 +279,11 @@ export async function execute(
       // Malformed output leaves the result and its cost unknown.
     }
   // The decoded names can hold a value that is escaped in the raw output.
-  const said = [outcome.stdout, ...(report?.models ?? [])];
+  const said = [
+    outcome.stdout,
+    ...(report?.models ?? []),
+    report?.message ?? "",
+  ];
   const leaked = login.secrets.some((s) => said.some((t) => t.includes(s)));
   const finished = outcome.tree === "TERMINATED";
   let review: Review | null = null;
@@ -297,10 +304,16 @@ export async function execute(
   const artifact = join(directory, "changes.diff");
   if (diff)
     writeFileSync(artifact, diff, { flag: "wx", mode: 0o600, flush: true });
+  // Only from a run that the operator will review.
+  const lessonProposal =
+    call.proposals && result.status === "REVIEW_REQUIRED"
+      ? keepProposal(directory, report?.message ?? null)
+      : null;
   const cleaned = finished && Worktree.discard(root, directory);
   return {
     result: {
       ...result,
+      ...(lessonProposal ? { lessonProposal } : {}),
       network: egress.traffic(),
       worktreeRemoved: cleaned,
     },

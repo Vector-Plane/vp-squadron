@@ -81,6 +81,8 @@ const optInSchema = lazySchema({
       properties: {
         decisions: { type: "boolean" },
         lessons: { type: "boolean" },
+        // Lets an agent suggest a lesson. The operator decides about it.
+        proposals: { type: "boolean" },
       },
     },
     // Commands that check a delivery. The agent can never supply them.
@@ -98,7 +100,7 @@ export interface OptIn {
   agents: Partial<
     Record<AgentProgram["id"], { model: string; allowUncapped?: boolean }>
   >;
-  context: { decisions: boolean; lessons: boolean };
+  context: { decisions: boolean; lessons: boolean; proposals: boolean };
   // Null: no delivery can become ready.
   delivery: CheckSettings | null;
   digest: string;
@@ -151,7 +153,10 @@ export function optIn(root: string): OptIn | string {
       OptIn,
       "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
     >),
-    context: { decisions: false, lessons: false, ...v.context },
+    context: {
+      ...{ decisions: false, lessons: false, proposals: false },
+      ...v.context,
+    },
     protect: v.protect ?? [],
     delivery,
     totalMicroUsd: micro(v.totalUsd),

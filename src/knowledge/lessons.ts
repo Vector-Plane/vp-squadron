@@ -46,7 +46,7 @@ const content = (s: Data): Data => ({
 });
 const contentDigest = (s: Data) => digest(JSON.stringify(content(s)));
 
-const plain = (value: unknown, max: number) =>
+export const plain = (value: unknown, max: number) =>
   typeof value === "string" &&
   value.trim() === value &&
   value.length > 0 &&
@@ -190,8 +190,18 @@ function originRecord(db: ProjectView, kind: string, key: string) {
   return record;
 }
 
+// Reads what the agent of a run suggested, if it is still what was recorded.
+type SuggestionReader = (
+  run: string,
+  digest: string,
+) => { when: string; advice: string } | null;
+
 // Recorded facts for the owner to read. It writes no advice of its own.
-export function lessonEvidence(db: Journal, o: Data) {
+export function lessonEvidence(
+  db: Journal,
+  o: Data,
+  suggested: SuggestionReader,
+) {
   const [kind, key] = o["run-id"]
     ? ["run", id(o["run-id"])]
     : ["mission", id(o.mission)];
@@ -215,6 +225,13 @@ export function lessonEvidence(db: Journal, o: Data) {
             .filter(([path]) => path.startsWith(under))
             .map(([, r]) => r.spec)
         : undefined,
+    ...(spec.lessonProposal
+      ? {
+          suggestedByAgent: suggested(key, spec.lessonProposal.digest) ?? {
+            status: "UNAVAILABLE_OR_CHANGED",
+          },
+        }
+      : {}),
     next: "Write the lesson yourself, then use lesson propose --file FILE.yaml.",
   };
 }
@@ -251,6 +268,9 @@ function parse(db: Journal, input: Data): Data {
     "List 1 to 10 different files in appliesTo",
   );
   const record = originRecord(db, kind, id(key));
+  const copied =
+    record.spec.lessonProposal?.digest ===
+    digest(JSON.stringify({ when: input.when, advice: input.advice }));
   return {
     lesson: input.id,
     when: input.when,
@@ -261,6 +281,8 @@ function parse(db: Journal, input: Data): Data {
       sha256: digest(readFileSync(allowedInput(db, path))),
     })),
     days,
+    // Kept with the lesson, so that the approval shows who wrote the text.
+    source: copied ? "agent" : "operator",
   };
 }
 
@@ -300,7 +322,6 @@ export function proposeLesson(db: Journal, input: Data, execute: boolean) {
   const spec = {
     category: "lesson",
     scope: "project",
-    source: "operator",
     confidence: "inferred",
     retention: "until expiry or revocation",
     access: "project",
@@ -317,6 +338,7 @@ export function proposeLesson(db: Journal, input: Data, execute: boolean) {
     // An approved lesson stops counting once other text takes its place.
     withdraws: prior?.state === "APPROVED" ? prior.fingerprint : null,
     lesson: content(lesson),
+    source: lesson.source,
     digest: fingerprint,
   };
 }
@@ -333,7 +355,12 @@ export function approveLesson(db: Journal, o: Data) {
     return refuse("LESSON_STALE");
   if (o.confirm !== undefined && o.confirm !== spec.fingerprint)
     return refuse("DIGEST_MISMATCH");
-  const view = { state, lesson: content(spec), digest: spec.fingerprint };
+  const view = {
+    state,
+    lesson: content(spec),
+    source: spec.source,
+    digest: spec.fingerprint,
+  };
   if (state === "ACTIVE")
     return { status: "UNCHANGED", ...view, expiresAt: spec.expiresAt };
   const approvedAt = new Date();
@@ -391,6 +418,7 @@ export function listLessons(db: Journal) {
       state: standing(db, path, files),
       version: metadata.version,
       digest: spec.fingerprint,
+      source: spec.source,
       approvedAt: spec.approvedAt ?? null,
       expiresAt: spec.expiresAt ?? null,
       lesson: content(spec),
@@ -405,10 +433,11 @@ export function lessonCommand(
   command: string,
   o: Data,
   input: () => Data,
+  suggested: SuggestionReader,
 ) {
   switch (command) {
     case "lesson evidence":
-      return lessonEvidence(db, o);
+      return lessonEvidence(db, o, suggested);
     case "lesson propose":
       return proposeLesson(db, input(), o.execute);
     case "lesson approve":

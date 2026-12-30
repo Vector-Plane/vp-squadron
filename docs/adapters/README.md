@@ -77,7 +77,7 @@ agents:
   claude: { model: claude-haiku-5-5 }
 ```
 
-The optional key `context: { decisions: true, lessons: true }` states which journal text may go to the provider. Both are off by default. `lessons` is explained in [lessons for agents](#lessons-for-agents). This build only validates `decisions` and sends no decision text.
+The optional key `context: { decisions: true, lessons: true }` states which journal text may go to the provider. Both are off by default. `lessons` is explained in [lessons for agents](#lessons-for-agents). `proposals: true`, also off by default, lets an agent [suggest a lesson](../resolver.md#consider-a-suggestion-from-an-agent). This build only validates `decisions` and sends no decision text.
 
 `data` accepts only `SYNTHETIC`. Squadron cannot check that statement. `require` lists boundaries that must hold outside the agent program. A run is refused when its adapter cannot provide one.
 

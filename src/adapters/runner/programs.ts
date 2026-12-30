@@ -39,6 +39,8 @@ export interface Report {
   // null after a success. Only a status that the program itself reports counts,
   // never the text of the agent.
   failure: Failure | null;
+  // The final message of the agent. Text from outside, never recorded.
+  message: string | null;
 }
 export type Failure = "QUOTA" | "UNAVAILABLE" | "AUTH" | "WORK" | "UNKNOWN";
 export interface AgentProgram {
@@ -232,6 +234,7 @@ const claude: AgentProgram = {
         };
       }),
       failure: succeeded ? null : claudeFailure(result),
+      message: typeof result.result === "string" ? result.result : null,
     };
   },
 };
@@ -349,6 +352,9 @@ const codex: AgentProgram = {
       (e) => e?.type === "turn.completed" || e?.type === "turn.failed",
     );
     if (!last) return null;
+    const said = events
+      .map((e) => (e?.type === "item.completed" ? object(e.item) : null))
+      .findLast((item) => item?.type === "agent_message")?.text;
     const usage = object(last.usage);
     const succeeded = last.type === "turn.completed";
     const inputTokens = count(usage?.input_tokens);
@@ -377,6 +383,7 @@ const codex: AgentProgram = {
             )
           ? "QUOTA"
           : "UNKNOWN",
+      message: typeof said === "string" ? said : null,
     };
   },
 };

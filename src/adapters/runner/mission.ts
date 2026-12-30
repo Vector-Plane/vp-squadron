@@ -24,6 +24,7 @@ import {
   type Selection,
   type Sources,
 } from "../../knowledge/context.js";
+import { proposalRequest } from "../../knowledge/proposals.js";
 import { check, digest, safe } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import { Authorization } from "./authorization.js";
@@ -304,7 +305,9 @@ class RunnerTasks implements AgentTasks {
       prompt:
         text! +
         (context ? renderContext(context) : "") +
-        renderLessons(lessons?.sent ?? []),
+        renderLessons(lessons?.sent ?? []) +
+        (limits.context.proposals ? proposalRequest : ""),
+      proposals: limits.context.proposals,
       ...(context ? { selected: context.files.map((f) => f.path) } : {}),
       directory: this.runs.directory(run),
     });

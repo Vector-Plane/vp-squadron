@@ -14,7 +14,9 @@ import { messageFile } from "../skills/git.js";
 import { Maestro } from "../maestro/index.js";
 import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
+import { runDirectory } from "../adapters/runner/index.js";
 import { optIn } from "../adapters/runner/opt-in.js";
+import { readProposal } from "../adapters/runner/proposals.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
 import type { Invocation } from "./arguments.js";
@@ -221,6 +223,8 @@ export async function projectCommand({
         command,
         args,
         input,
+        (run, expected) =>
+          readProposal(runDirectory(homes().data, db.root, run), expected),
       );
     if (command.startsWith("schedule "))
       return (await import("../maestro/schedules.js")).scheduleCommand(

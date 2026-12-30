@@ -107,7 +107,7 @@ You can use any of these tools independently. No native integration is required.
 | References | Documentation | Learning |
 | --- | --- | --- |
 | ✅ Knowledge search | ✅ Offline documentation | ✅ Technology drift detection |
-| ✅ Version matching | ✅ Documentation portal | ⬜ Reviewed learning promotion |
+| ✅ Version matching | ✅ Documentation portal | ✅ Reviewed learning promotion |
 | ✅ Source registry | ✅ Public documentation export | ⬜ Outcome-based routing |
 | ✅ Operator lessons | ✅ Documentation query feedback | 🟡 Lessons for agents |
 

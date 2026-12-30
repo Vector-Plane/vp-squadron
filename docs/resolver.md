@@ -53,7 +53,7 @@ Each result shows its origin, version, state and validity. Installed references 
 
 ## Keep lessons from finished work
 
-A lesson is short advice that you write after a run, mission or decision. Squadron shows the recorded facts and never writes, summarizes or suggests a lesson.
+A lesson is short advice that you write after a run, mission or decision. Squadron shows the recorded facts and never writes or summarizes a lesson.
 
 ```sh
 squadron lesson evidence --mission demo
@@ -86,6 +86,18 @@ days: 90
 | `INVALID` | The record does not match its digest or limits. |
 
 Text with control or invisible characters, `://`, shell symbols such as `$`, `|`, `<`, `>` and `&&`, or a known credential format is refused. This is not a filter for addresses or commands: `example.com/x` and a plain command still pass, and so does a plausible but wrong sentence. Read each one. A clock set back does not revive an expired lesson once a later event is recorded. An event dated in the future can expire a lesson early. Approve it again. A lesson is advice and never grants permission, spending or scope. An agent receives lessons only if the project opt-in sends them, as described in [lessons for agents](adapters/README.md#lessons-for-agents). `lesson revoke` lists the runs that already received that text in `sentTo`. It cannot take the text back.
+
+### Consider a suggestion from an agent
+
+With `context: { proposals: true }` in the opt-in, the prompt tells the agent that it may end with one suggested lesson. The suggestion stays in a private file beside the diff and the run record keeps only its digest. It is not a lesson, does not appear in `lesson list` and no agent receives it.
+
+```sh
+squadron lesson evidence --run-id RUN
+```
+
+`suggestedByAgent` shows the text. Treat it as unverified. To use it, write your own lesson file with that run as `origin`, propose it and approve its digest as usual. If you copy the text unchanged, `source` says `agent` in the proposal, the approval and `lesson list`. Any other text says `operator`.
+
+A suggestion is dropped if the run was not ready for review, or if its text breaks the rules above. `UNAVAILABLE_OR_CHANGED` means that the file is missing or no longer matches its digest.
 
 ## Mark a consultation
 

@@ -12,6 +12,7 @@ import {
   type Selection,
   type Sources,
 } from "../../knowledge/context.js";
+import { proposalRequest } from "../../knowledge/proposals.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
@@ -220,7 +221,9 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       prompt:
         text +
         (selection ? renderContext(selection) : "") +
-        renderLessons(lessons?.sent ?? []),
+        renderLessons(lessons?.sent ?? []) +
+        (limits.context.proposals ? proposalRequest : ""),
+      proposals: limits.context.proposals,
       ...(selection ? { selected: selection.files.map((f) => f.path) } : {}),
       root,
       directory,
