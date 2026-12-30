@@ -307,3 +307,101 @@ entries:
     repository: https://github.com/fontsource/font-files
     topics: [font, typography]
     exempt: Font files and generated styles. No API to look up.
+  - ecosystem: actions
+    name: 'actions/checkout'
+    pin: d23441a48e516b6c34aea4fa41551a30e30af803
+    kind: workflow
+    publisher: GitHub
+    url: https://raw.githubusercontent.com/actions/checkout/d23441a48e516b6c34aea4fa41551a30e30af803/action.yml
+    authority: Action metadata in the official repository at the commit the workflow uses
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/actions/checkout
+    topics: [checkout, git, repository, workflow]
+    fetch: true
+    markers: ['name: ''checkout''', persist-credentials, sparse-checkout, fetch-depth]
+    note: The action metadata at this commit lists the ref and persist-credentials inputs. persist-credentials defaults to true.
+  - ecosystem: actions
+    name: 'actions/checkout'
+    pin: 11bd71901bbe5b1630ceea73d27597364c9af683
+    kind: workflow
+    publisher: GitHub
+    url: https://raw.githubusercontent.com/actions/checkout/11bd71901bbe5b1630ceea73d27597364c9af683/action.yml
+    authority: Action metadata in the official repository at the commit the workflow uses
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/actions/checkout
+    topics: [checkout, git, repository, workflow]
+    fetch: true
+    markers: ['name: ''checkout''', persist-credentials, sparse-checkout, fetch-depth]
+    note: The action metadata at this commit lists the ref and persist-credentials inputs. persist-credentials defaults to true.
+  - ecosystem: actions
+    name: 'actions/setup-node'
+    pin: 49933ea5288caeca8642d1e84afbd3f7d6820020
+    kind: workflow
+    publisher: GitHub
+    url: https://raw.githubusercontent.com/actions/setup-node/49933ea5288caeca8642d1e84afbd3f7d6820020/action.yml
+    authority: Action metadata in the official repository at the commit the workflow uses
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/actions/setup-node
+    topics: [node, setup, cache, workflow]
+    fetch: true
+    markers: [setup node.js environment, node-version-file, cache-dependency-path]
+    note: The action metadata at this commit accepts node-version or node-version-file and declares the node20 runtime.
+  - ecosystem: actions
+    name: 'actions/upload-pages-artifact'
+    pin: 7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+    kind: workflow
+    publisher: GitHub
+    url: https://raw.githubusercontent.com/actions/upload-pages-artifact/7b1f4a764d45c48632c6b24a0339c27f5614fb0b/action.yml
+    authority: Action metadata in the official repository at the commit the workflow uses
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/actions/upload-pages-artifact
+    topics: [pages, artifact, upload, workflow]
+    fetch: true
+    markers: [upload github pages artifact, retention-days, 'using: composite']
+    note: The composite action at this commit archives the path input. The artifact name defaults to github-pages and retention to one day.
+  - ecosystem: actions
+    name: 'actions/deploy-pages'
+    pin: d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+    kind: workflow
+    publisher: GitHub
+    url: https://raw.githubusercontent.com/actions/deploy-pages/d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e/action.yml
+    authority: Action metadata in the official repository at the commit the workflow uses
+    reviewedAt: '2026-12-29'
+    repository: https://github.com/actions/deploy-pages
+    topics: [pages, deployment, workflow]
+    fetch: true
+    markers: [deploy github pages site, artifact_name, page_url]
+    note: The action metadata at this commit declares the node20 runtime and a page_url output. The deployment timeout defaults to ten minutes.
+  - ecosystem: web
+    name: html
+    kind: language
+    publisher: WHATWG
+    url: https://html.spec.whatwg.org/multipage/
+    authority: HTML Living Standard index. It has no release to match
+    reviewedAt: '2026-12-29'
+    topics: [html, elements, forms, canvas, scripting]
+    fetch: true
+    markers: [html standard, canvas.html, scripting.html]
+    note: The living standard index links the element, form, canvas and scripting chapters. It changes without a release number.
+  - ecosystem: web
+    name: css
+    kind: language
+    publisher: W3C CSS Working Group
+    url: https://drafts.csswg.org/css-2025/
+    authority: Working Group draft of the 2025 snapshot. It has no release the project declares
+    reviewedAt: '2026-12-29'
+    topics: [css, cascade, selectors, color, layout]
+    fetch: true
+    markers: [css snapshot 2025, cascading and inheritance, css color]
+    note: The snapshot lists the modules that make up CSS. Read the module itself and check browser support before using a property.
+  - ecosystem: web
+    name: javascript
+    kind: language
+    publisher: Ecma TC39
+    url: https://tc39.es/ecma262/2025/multipage/
+    authority: ECMA-262 2025 edition published by TC39. The project declares no edition
+    reviewedAt: '2026-12-29'
+    topics: [javascript, ecmascript, modules, syntax]
+    fetch: true
+    markers: [ecmascript® 2025, ecma-262, scripts and modules]
+    note: The index covers the 2025 edition of the language. Confirm the edition that each target runtime supports.

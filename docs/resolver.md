@@ -26,6 +26,7 @@ A normal online resolution prefers fresh local evidence and cached results. Forc
 | --- | --- |
 | LOCAL_SIGNATURE, EXACT | Local release and observed names or runtime exports only. The locator identifies the evidence. The public link is a separate reference. |
 | HTTPS, COMPATIBLE_RANGE | A reviewed page with its expected markers was retrieved for a supported range. Exact patch behavior still needs validation. |
+| HTTPS, EXACT | A page whose address contains the same full commit that the workflow uses. A workflow on another commit stays unresolved. |
 | LATEST_ONLY | A general candidate or provisional guide. Never use it alone to approve a version-dependent change. |
 | MISMATCH | The observed release conflicts with the selected version or the reviewed guide covers a different range. Resolve the conflict before relying on it. |
 | DISCOVERED, UNAVAILABLE, BLOCKED, STALE, EXCLUDED | Metadata only, a failed lookup, a policy restriction, expired evidence or a platform constraint. Inspect the reason. |
@@ -60,7 +61,7 @@ Only the package-pinned catalog can enable a network destination. No URL, search
 
 The adapter checks robots.txt before retrieval. It conservatively honors relevant disallows and unsupported crawl delays. A 404 for robots.txt indicates absent directives under [RFC 9309 section 2.3.1.3](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3.1.3). Other errors block retrieval. The [Node site policy](https://nodejs.org/robots.txt) restricts its versioned docs directory. Retain local Node evidence when the page cannot be fetched. Review publisher terms separately before enabling any URL. The project does not grant permission to reproduce third-party content.
 
-One request lane serializes downloads, with at least 500 ms between starts on the same hostname, a two-million-byte response ceiling, six-second request timeout and at most one retry for selected transient failures. Negative entries expire in five minutes. Positive entries expire within a day or earlier under server cache directives. Last-Modified and ETag permit conditional revalidation. Restricted responses produce blocked metadata. Raw documentation and embeddings are never archived. The journal keeps hashes, retrieval metadata, symbol names and curated summaries. Restoration assumes a trusted reviewed export. Stop if a cache or catalog was altered unexpectedly.
+One request lane serializes downloads, with at least 500 ms between starts on the same hostname, a two-million-byte response ceiling, six-second request timeout and at most one retry for selected transient failures. Negative entries expire in five minutes. Positive entries expire within a day or earlier under server cache directives. GitHub allows five minutes for raw files, so an action page becomes STALE soon after the lookup and needs a new one before use. An online request with no reviewed page to fetch is refused before anything is requested or recorded. Last-Modified and ETag permit conditional revalidation. Restricted responses produce blocked metadata. Raw documentation and embeddings are never archived. The journal keeps hashes, retrieval metadata, symbol names and curated summaries. Restoration assumes a trusted reviewed export. Stop if a cache or catalog was altered unexpectedly.
 
 ## Extending coverage
 

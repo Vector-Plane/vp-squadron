@@ -82,6 +82,7 @@ const expires = (seconds: number) =>
 const expired = (stamp: string | null) =>
   !stamp || !(Date.parse(stamp) > Date.now());
 function match(r: Resource, version: string | null): Match {
+  if (r.pin) return version === r.pin ? "EXACT" : "MISMATCH";
   if (!r.range) return "LATEST_ONLY";
   if (!version || !valid(version)) return "UNKNOWN";
   return satisfies(version, r.range) ? "COMPATIBLE_RANGE" : "MISMATCH";
@@ -103,15 +104,22 @@ function bounded(start: unknown, end: unknown, seconds: number) {
     duration <= seconds * 1000
   );
 }
+const applies = (m?: Match) => m === "EXACT" || m === "COMPATIBLE_RANGE";
+const webReason = (m: Match) =>
+  m === "EXACT"
+    ? "Expected markers confirmed on the page of the commit in use"
+    : m === "COMPATIBLE_RANGE"
+      ? "Reviewed range and expected page markers confirmed"
+      : "Provisional reference. Exact release applicability unverified.";
 function webStatus(m: Match): Status {
-  return m === "COMPATIBLE_RANGE"
+  return applies(m)
     ? "VERIFIED"
     : m === "MISMATCH"
       ? "VERSION_MISMATCH"
       : "PARTIALLY_VERIFIED";
 }
 function checkedWeb(s: Source): Web | undefined {
-  const r = resource(s.ecosystem, s.technology),
+  const r = resource(s.ecosystem, s.technology, s.version),
     w = s.web;
   if (
     !r?.fetch ||
@@ -188,11 +196,7 @@ function checkedWeb(s: Source): Web | undefined {
     )
       return;
   }
-  const reason =
-    w.match === "COMPATIBLE_RANGE"
-      ? "Reviewed range and expected page markers confirmed"
-      : "Provisional reference. Exact release applicability unverified.";
-  if (w.reason !== reason) return;
+  if (w.reason !== webReason(w.match)) return;
   return w;
 }
 export function publicWeb(source: Source) {
@@ -207,7 +211,7 @@ export function publicWeb(source: Source) {
   };
 }
 function metadata(item: Candidate, r?: Resource, own = false): Source {
-  const version = item.resolved ?? item.observed ?? null;
+  const version = item.resolved ?? item.observed ?? r?.pin ?? null;
   const exempt =
     item.scope === "platform"
       ? "Platform constraint evaluated in the compatibility graph"
@@ -320,7 +324,7 @@ export function offlineSource(
   item: Candidate,
   previous?: Source,
 ): Source {
-  const r = resource(item.ecosystem, item.name);
+  const r = resource(item.ecosystem, item.name, item.declared);
   let s = metadata(item, r, !r && ownPackage(root, item));
   if (!r || s.status === "EXCLUDED") return s;
   const local = observe(root, item, r);
@@ -365,21 +369,14 @@ async function acquire(
       return { ...previous, retrievedAt: fetched, expiresAt: until };
     if (!r.markers?.every((m) => res.body.toLowerCase().includes(m)))
       throw new Blocked("Publisher markers changed. Curator review required");
-    const compatible = applicability === "COMPATIBLE_RANGE";
     return {
       url: r.url,
       match: applicability,
-      status: compatible
-        ? "VERIFIED"
-        : applicability === "MISMATCH"
-          ? "VERSION_MISMATCH"
-          : "PARTIALLY_VERIFIED",
+      status: webStatus(applicability),
       contentHash: digest(res.body),
       retrievedAt: fetched,
       expiresAt: until,
-      reason: compatible
-        ? "Reviewed range and expected page markers confirmed"
-        : "Provisional reference. Exact release applicability unverified.",
+      reason: webReason(applicability),
       validation: validators(res.headers),
       note: r.note,
     };
@@ -400,6 +397,9 @@ async function acquire(
   }
 }
 const pending = new Map<string, Promise<Web>>();
+export const fetchable = (item: Candidate) =>
+  item.scope !== "platform" &&
+  !!resource(item.ecosystem, item.name, item.declared)?.fetch;
 export async function resolveSource(
   root: string,
   item: Candidate,
@@ -408,7 +408,7 @@ export async function resolveSource(
   force = false,
 ): Promise<Source> {
   const s = offlineSource(root, item, previous);
-  const r = resource(item.ecosystem, item.name);
+  const r = resource(item.ecosystem, item.name, item.declared);
   if (
     !online ||
     !r?.fetch ||
@@ -441,7 +441,7 @@ export function lookup(source: Source, topic: string) {
     ((source.method === "LOCAL_SIGNATURE" && source.match === "EXACT") ||
       (source.method === "HTTPS" &&
         web?.status === "VERIFIED" &&
-        web.match === "COMPATIBLE_RANGE"));
+        applies(web.match)));
   const symbols = source.symbols.filter(hit);
   const findings = applicable && source.description ? [source.description] : [];
   if (

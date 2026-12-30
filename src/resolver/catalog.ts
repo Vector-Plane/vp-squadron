@@ -15,6 +15,8 @@ export interface Resource {
   signature?: string;
   symbols?: string[];
   range?: string;
+  // Full commit that the workflow must name and that the URL must contain.
+  pin?: string;
   fetch?: boolean;
   markers?: string[];
   note?: string;
@@ -26,17 +28,19 @@ export interface Resource {
 // parameter is allowed to introduce a fetch destination or signature path.
 const path = safe(pkg, "config/technologies/catalog.yaml");
 export const revision =
-  "386d29f15c057f1d8b27e741c3884c49bfeb8ad39176422ac3c3224214a75336";
+  "11e2ad8db905a7c409ace0ed9b3bbb57bd880857aebf4e91bef377322acfbf29";
 check(
   digest(readFileSync(path, "utf8").replaceAll("\r\n", "\n")) === revision,
   "Documentation catalog changed. Review its provenance and update the resolver pin",
 );
 const registry: { version: number; reviewedAt: string; entries: Resource[] } =
   load(path);
+const identity = (ecosystem: string, name: string, pin?: string | null) =>
+  ecosystem + ":" + name + (pin ? "@" + pin : "");
 const catalog = new Map<string, Resource>();
 for (const r of registry.entries) {
   const url = new URL(r.url),
-    key = r.ecosystem + ":" + r.name;
+    key = identity(r.ecosystem, r.name, r.pin);
   check(
     registry.version === 1 &&
       !catalog.has(key) &&
@@ -51,6 +55,12 @@ for (const r of registry.entries) {
       r.topics.length > 0,
     "Invalid or ambiguous documentation source",
   );
+  if (r.pin !== undefined)
+    check(
+      /^[a-f0-9]{40}$/.test(r.pin) &&
+        url.pathname.startsWith("/" + r.name + "/" + r.pin + "/"),
+      "A pinned source must name its own commit",
+    );
   if (r.fetch)
     check(
       r.markers?.length && r.note,
@@ -60,7 +70,13 @@ for (const r of registry.entries) {
 }
 export const reviewedAt = registry.reviewedAt;
 export const reviewedURLs = () => registry.entries.map((r) => r.url);
-export const resource = (ecosystem: string, name: string) =>
-  catalog.get(ecosystem + ":" + name);
+// A pinned entry answers only for its own commit.
+export const resource = (
+  ecosystem: string,
+  name: string,
+  release?: string | null,
+) =>
+  catalog.get(identity(ecosystem, name, release)) ??
+  catalog.get(identity(ecosystem, name));
 export const permitted = (url: string) =>
   registry.entries.some((r) => r.fetch && r.url === url);

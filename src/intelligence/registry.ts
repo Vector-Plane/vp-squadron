@@ -16,6 +16,7 @@ import { inspect, type Technology } from "../stack/index.js";
 import {
   offlineSource,
   resolveSource,
+  fetchable,
   lookup,
   type Source,
 } from "../resolver/index.js";
@@ -505,6 +506,11 @@ export async function refresh(db: Journal, c: Collection, options: Options) {
   check(
     target.length > 0 && target.length <= policy.maxSources,
     "Narrow the selection using --component, --technology or --version",
+  );
+  // Refuse before the first commit. Nothing would be requested.
+  check(
+    target.some(fetchable),
+    "No reviewed page to fetch for this technology and release. Nothing was requested or recorded. Run it without --online to use local evidence",
   );
   const last = db.records.get(paths.refresh)?.spec;
   const selection = target.map((t) => t.id);

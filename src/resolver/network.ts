@@ -9,7 +9,8 @@ export class Blocked extends Error {}
 export class Temporary extends Error {}
 const delay = 500;
 const limit = 2_000_000;
-const agent = "SquadronDocs";
+// Generic on purpose. A lookup must not name the product or the project.
+const agent = "DocsResolver";
 // Never echo an arbitrary ETag supplied in a handoff. A fresh process
 // can use a parsed modification date, then learn the validator directly.
 const observedTags = new Map<string, string>();
