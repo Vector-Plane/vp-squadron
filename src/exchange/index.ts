@@ -305,6 +305,7 @@ export async function exchange(
       const members = c.rows
         .filter(
           (p) =>
+            p.pinned &&
             p.installed &&
             p.trust === "PINNED" &&
             !p.issues.length &&
@@ -312,10 +313,10 @@ export async function exchange(
         )
         .map(handle)
         .sort();
-      check(
-        members.length && members.length <= 32,
-        "Select a smaller local pack explicitly (1 to 32 members)",
-      );
+      if (!members.length || members.length > 32)
+        return blocked(
+          "Pin 1 to 32 bundled skills or official plugins first with exchange pin HANDLE",
+        );
       return {
         status: "DRY_RUN",
         network: false,

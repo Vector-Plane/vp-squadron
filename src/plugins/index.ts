@@ -583,13 +583,23 @@ export async function pluginsCommand(
     return db.events
       .filter((e) => e.spec.record.kind === "PluginRecord")
       .slice(-50)
-      .map((e) => ({
-        sequence: e.spec.sequence,
-        at: e.metadata.createdAt,
-        action: e.spec.action,
-        status: e.spec.record.spec.status,
-        correlation: e.spec.record.spec.correlation ?? e.spec.correlation,
-      }));
+      .map((e) => {
+        const { spec } = e.spec.record;
+        // A lock names its plugin inside the lock itself.
+        const id = spec.plugin ?? spec.lock?.plugin;
+        return {
+          sequence: e.spec.sequence,
+          at: e.metadata.createdAt,
+          action: e.spec.action,
+          plugin: id,
+          version:
+            spec.version ??
+            spec.lock?.entries?.find((x: { id: string }) => x.id === id)
+              ?.version,
+          status: spec.status,
+          correlation: spec.correlation ?? e.spec.correlation,
+        };
+      });
   if (op === "capabilities") {
     const bindings = registered(db);
     const capabilities = bindings.flatMap((x) => {

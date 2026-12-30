@@ -214,16 +214,16 @@ You can use any of these tools independently. No native integration is required.
 
 | Development | Lifecycle | Runtime |
 | --- | --- | --- |
-| ✅ Plugin SDK | ✅ Plugin discovery | 🟡 Declarative operators |
+| ✅ Plugin SDK | ✅ Plugin discovery | ✅ Declarative operators |
 | ✅ Plugin scaffolding | 🟡 Plugin updates | ✅ Plugin health |
 | ⬜ Community Harness SDK | 🟡 Plugin rollback | 🟡 Conformance checks |
-| ⬜ Licensed service adapters | ✅ Plugin revocation | 🟡 Plugin audit log |
+| ⬜ Licensed service adapters | ✅ Plugin revocation | ✅ Plugin audit log |
 
 ### Marketplace & Exchange
 
 | Catalog | Trust | Distribution |
 | --- | --- | --- |
-| ✅ Exchange catalog | ✅ Extension quarantine | 🟡 Extension pack export |
+| ✅ Exchange catalog | ✅ Extension quarantine | ✅ Extension pack export |
 | ✅ Offline search | ✅ Signed indexes | ✅ Private registries |
 | ⬜ Hosted marketplace | ⬜ Signed blueprints | ⬜ Publisher portal |
 
