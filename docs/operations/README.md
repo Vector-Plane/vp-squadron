@@ -165,6 +165,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `COST_CEILING`, `OUT_OF_SCOPE`, `AGENT_UNAVAILABLE` | Only the tasks in `refused` are stopped, and nothing else can run. |
 | `MESSAGE_NEEDED` | Repeat `mission advance` with `--file` and your commit message. |
 | `CONFIRM_COMMIT` | The checks passed. Read the change and type its code in `delivery commit --id ID --execute`. |
+| `APPROVAL_REVOKED` | You revoked the approval of the last delivery, so its code is refused. Use `delivery prepare` when a new one makes sense. |
 | `CHECKS_FAILED`, `DELIVERY_STALE`, `DELIVERY_DISCARDED` | The last delivery ended without a commit. Use `delivery prepare` when a new one makes sense. |
 | `RESOLVE_CONFLICT`, `DELIVERY_REFUSED` | Nothing was prepared or checked. `refusal` has the reason. See [Delivery refusals](../delivery/README.md#refusals). |
 | `DELIVERY_BUSY`, `RECONCILE_COMMIT` | Checks still run, or a commit was interrupted. Use `delivery status`, then `delivery reconcile` for the commit. |

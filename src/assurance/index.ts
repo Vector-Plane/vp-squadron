@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { revokeApproval } from "./approvals.js";
 import { traceCommand, inspectIntent, decideIntent } from "./intent.js";
 import { budget, refusedPlan, simulate } from "./planning.js";
 import { trust } from "./trust.js";
@@ -127,6 +128,11 @@ export function assurance(
         reason: "Unknown capability",
       }
     );
+  if (cmd === "approval revoke")
+    return revokeApproval(db, o.id ?? "", {
+      execute: !!o.execute,
+      external: !!o.external,
+    });
   const action = o.action ?? o.id ?? "workspace.read";
   check(/^[a-z][a-z.-]{0,62}$/.test(action), "Use a registered action");
   const scope = {
@@ -146,27 +152,6 @@ export function assurance(
       trustedAuthority: "NOT_CONFIGURED",
       grants: records.filter((r) => r.kind === "Approval").map((r) => r.spec),
     };
-  if (cmd === "approval revoke") {
-    const k = id(o.id ?? ""),
-      d = enforce(db, "approval.revoke", k);
-    const record = {
-      grantId: k,
-      status: "REVOKED",
-      policyHash: d.policyHash,
-      at: d.at,
-    };
-    if (o.execute)
-      commit(db, [
-        audit(db, d),
-        db.change(
-          "governance/approvals/" + k + ".yaml",
-          "Approval",
-          "grant-" + k,
-          record,
-        ),
-      ]);
-    return { ...record, status: o.execute ? "REVOKED" : "PREVIEW" };
-  }
   if (cmd === "conformance catalog")
     return load(pkg + "config/governance/conformance.yaml");
   if (cmd === "conformance report")

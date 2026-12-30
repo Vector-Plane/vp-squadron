@@ -25,6 +25,7 @@ import {
   authority,
   commitDelivery,
   find,
+  grantRefusal,
   imported,
   leased,
   projectOf,
@@ -97,6 +98,8 @@ function claim(db: Journal, home: Homes, name: string) {
     }
     if (delivery.status !== "PREPARED")
       return refuse("DELIVERY_NOT_PREPARED", { detail: delivery.status });
+    const spent = grantRefusal(db, name);
+    if (spent) return refuse(spent);
     if (
       !existsSync(candidateRepository(deliveryDirectory(home, db.root, name)))
     )
@@ -218,7 +221,9 @@ export async function checkDelivery(
     logs: join(directory, "logs"),
     next:
       done.status === "READY"
-        ? "delivery commit --id " + name
+        ? grantRefusal(db, name)
+          ? "The approval was revoked. Prepare a new delivery"
+          : "delivery commit --id " + name
         : done.status === "PREPARED"
           ? "Repeat delivery check"
           : "Correct the change in a new mission, then delivery prepare",
@@ -235,6 +240,8 @@ export function previewDelivery(db: Journal, home: Homes, name: string) {
   if (status !== "READY")
     return refuse("DELIVERY_NOT_READY", { detail: status });
   if (imported(db, name)) return refuse("IMPORTED_DELIVERY");
+  const spent = grantRefusal(db, name);
+  if (spent) return refuse(spent);
   const settings = ownerSettings(db, home);
   if ("status" in settings) return settings;
   const directory = deliveryDirectory(home, db.root, name);

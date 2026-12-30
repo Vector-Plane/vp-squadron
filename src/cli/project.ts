@@ -20,6 +20,7 @@ import { readProposal } from "../adapters/runner/proposals.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
 import type { Invocation } from "./arguments.js";
+import { diagnostic } from "./output.js";
 
 export function routeGroup(command: string) {
   const assuranceRoute =
@@ -113,6 +114,13 @@ async function caughtUp(db: Journal) {
   }
 }
 
+// A failed revocation must not read like one that worked.
+const unrevoked = async (error: unknown) =>
+  (await import("../assurance/approvals.js")).unrevoked(
+    error,
+    diagnostic(error),
+  );
+
 export async function projectCommand({
   root,
   mission,
@@ -149,7 +157,13 @@ export async function projectCommand({
     (command === "mission drift" && !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && importCustody(root) !== null);
-  const db = new Journal(root, false, readOnly);
+  const revoking = command === "approval revoke";
+  let db: Journal;
+  try {
+    db = new Journal(root, false, readOnly);
+  } catch (error) {
+    throw revoking ? await unrevoked(error) : error;
+  }
   let keep = false;
   try {
     if (isExchange) {
@@ -180,6 +194,7 @@ export async function projectCommand({
       try {
         await caughtUp(db);
       } catch (error) {
+        if (revoking) throw await unrevoked(error);
         if (!command.startsWith("schedule ")) throw error;
         throw (await import("../maestro/schedules.js")).overtaken(error);
       }
@@ -210,13 +225,17 @@ export async function projectCommand({
     const summary = trace(records);
     const by = (kind: string) => records.filter((r) => r.kind === kind);
     if (assuranceRoute || (command === "mission plan" && args.dry))
-      return (await import("../assurance/index.js")).assurance(
-        db,
-        command === "mission plan" ? "mission simulate" : command,
-        args,
-        input,
-        agents.tasks,
-      );
+      try {
+        return (await import("../assurance/index.js")).assurance(
+          db,
+          command === "mission plan" ? "mission simulate" : command,
+          args,
+          input,
+          agents.tasks,
+        );
+      } catch (error) {
+        throw revoking ? await unrevoked(error) : error;
+      }
     if (command.startsWith("lesson "))
       return (await import("../knowledge/lessons.js")).lessonCommand(
         db,

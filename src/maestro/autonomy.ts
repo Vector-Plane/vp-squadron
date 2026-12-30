@@ -61,6 +61,7 @@ export type DeliveryPhase =
   | "CHECKING"
   | "CHECKS_FAILED"
   | "READY"
+  | "REVOKED"
   | "COMMITTING"
   | "NEEDS_DECISION"
   | "STALE"
@@ -98,6 +99,7 @@ export type Stop =
   | "DELIVERY_BUSY"
   | "CHECKS_FAILED"
   | "CONFIRM_COMMIT"
+  | "APPROVAL_REVOKED"
   | "RECONCILE_COMMIT"
   | "DELIVERY_STALE"
   | "DELIVERY_DISCARDED"
@@ -129,6 +131,8 @@ const deliveries: Record<DeliveryPhase, Outcome> = {
   CHECKING: { stop: "DELIVERY_BUSY" },
   CHECKS_FAILED: { stop: "CHECKS_FAILED" },
   READY: { stop: "CONFIRM_COMMIT" },
+  // The operator revoked the approval, so its code is refused.
+  REVOKED: { stop: "APPROVAL_REVOKED" },
   COMMITTING: { stop: "RECONCILE_COMMIT" },
   NEEDS_DECISION: { stop: "RECONCILE_COMMIT" },
   STALE: { stop: "DELIVERY_STALE" },

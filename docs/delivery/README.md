@@ -41,6 +41,7 @@ dependencies: [node_modules]
 | `IDENTITY_MISSING`                     | Git has no `user.name` or `user.email` for you here.                                                                       |
 | `OTHER_DELIVERY_OPEN`                  | Another commit was interrupted. Reconcile it first. Missions do not run until then.                                        |
 | `CONFIRMATION_MISMATCH`                | The typed code belongs to something else.                                                                                  |
+| `APPROVAL_REVOKED`                     | You revoked the approval of this delivery with `approval revoke --id delivery-NAME`. Prepare a new delivery.               |
 | `CANDIDATE_CHANGED`, `REVIEW_CHANGED`  | A Git object behind the preview is damaged, or the private files differ from what was checked. Prepare a new delivery.     |
 | `PROJECT_OBJECT_MISSING`               | Your repository lost an object that the preview needs. Bring it back and repeat. The delivery stays ready.                 |
 

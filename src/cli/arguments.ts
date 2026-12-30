@@ -161,6 +161,7 @@ const reserved: Record<string, string[]> = {
   ...Object.fromEntries(recurrence.map((k) => [k, ["schedule plan"]])),
   window: ["schedule plan", "agents limit"],
   calls: ["agents limit"],
+  external: ["approval revoke"],
 };
 const scheduleOptions: Record<string, string[]> = {
   "schedule list": [],
@@ -212,6 +213,7 @@ for (const k of [
   "online",
   "force",
   "cancel-agents",
+  "external",
 ])
   options[k] = { type: "boolean" };
 for (const k of [

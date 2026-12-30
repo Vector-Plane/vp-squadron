@@ -3,7 +3,7 @@ import { deliveryAt } from "../domain/delivery.js";
 import { isAgentTask } from "../domain/execution.js";
 import type { DeliveryView } from "../maestro/autonomy.js";
 import type { Journal } from "../storage/journal.js";
-import { find, imported } from "./commit.js";
+import { find, grantRefusal, imported } from "./commit.js";
 import { running } from "./index.js";
 import { ownerSettings, type Homes } from "./prepare.js";
 
@@ -44,5 +44,9 @@ export function deliveryProgress(
   const { id, delivery } = made;
   // A check has no external effect, so one whose process ended can start again.
   const ended = delivery.status === "CHECKING" && !running(delivery);
-  return { id, phase: ended ? "PREPARED" : delivery.status, refusal };
+  const phase = ended ? "PREPARED" : delivery.status;
+  const revoked =
+    (phase === "PREPARED" || phase === "READY") &&
+    grantRefusal(db, id) === "APPROVAL_REVOKED";
+  return { id, phase: revoked ? "REVOKED" : phase, refusal };
 }

@@ -144,7 +144,9 @@ cd into the approved workspace first. --target must be an existing descendant or
     Preview shows the exact text and its digest. Approving a change also needs --successor NEW.
   intent history --mission ID [--json]  requests, changes and decisions, read-only
   graph export      impact plan --path FILE   mission simulate --file graph.yaml --dry-run
-  policy explain --action NAME     approval status|revoke --id ID     tools list|inspect|authorize|invoke
+  policy explain --action NAME     approval status     tools list|inspect|authorize|invoke
+  approval revoke --id delivery-NAME [--execute]
+    Its typed code is refused afterwards. --external records a refusal for a trusted host instead.
   trust inventory|sbom    provenance record|verify --id ID --path FILE    release propose|readiness
   observe status [--offline]            local mission, wave and task totals
   observe watch [--json]                full-screen Mission Control, or one text or JSON reading

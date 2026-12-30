@@ -265,6 +265,12 @@ export function imported(db: Journal, name: string) {
   const last = db.events.findLast((e) => e.spec.path === path);
   return !!last && last.spec.sequence <= importedThrough(db.events);
 }
+// Why the approval of this delivery can no longer be given, or null.
+export function grantRefusal(db: Journal, name: string) {
+  const grant = db.records.get(grantPath(name))?.spec;
+  if (!grant) return null;
+  return grant.status === "REVOKED" ? "APPROVAL_REVOKED" : "GRANT_SPENT";
+}
 export const projectOf = (db: Journal) =>
   String(db.records.get("manifest.yaml")?.spec.project);
 
@@ -318,7 +324,8 @@ function begin(
   if (delivery.status !== "READY")
     return refuse("DELIVERY_NOT_READY", { detail: String(delivery.status) });
   if (imported(db, request.id)) return refuse("IMPORTED_DELIVERY");
-  if (db.records.has(grantPath(request.id))) return refuse("GRANT_SPENT");
+  const spent = grantRefusal(db, request.id);
+  if (spent) return refuse(spent);
   if (deliveries(db.records).some((d) => unsettled(d.delivery)))
     return refuse("OTHER_DELIVERY_OPEN");
   const code = confirmationCode(projectOf(db), delivery);
