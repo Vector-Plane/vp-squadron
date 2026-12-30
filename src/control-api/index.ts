@@ -432,6 +432,14 @@ export async function startCenter(
           res.once("finish", () => farewell.told(digest(auth[1])));
           return json(res, 200, { status: "ENDED" });
         }
+        // Every open page has to pair again, also one that was left elsewhere.
+        if (post && url === "/api/logout-all") {
+          const ended = [...sessions.keys()];
+          if (owner) stopSharing();
+          sessions.clear();
+          res.once("finish", () => ended.forEach((k) => farewell.told(k)));
+          return json(res, 200, { status: "ENDED", sessions: ended.length });
+        }
         // An owner must be able to terminate transmission even after losing
         // read access. Return a fixed receipt without projecting room state.
         const livePost = post && url === "/api/live";
