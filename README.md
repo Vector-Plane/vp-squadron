@@ -208,7 +208,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Git worktree preflight | ⬜ Worktree leases | ⬜ Pull request automation |
 | ✅ Commit message validation | ✅ Isolated agent checkouts | ⬜ CI feedback |
-| 🟡 Staged change review | ⬜ Merge coordination | ⬜ Automated code review |
+| ✅ Staged change review | ⬜ Merge coordination | ⬜ Automated code review |
 
 ### Plugin Engine & SDK
 

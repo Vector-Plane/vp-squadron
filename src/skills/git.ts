@@ -637,8 +637,15 @@ function indexState(root: string) {
       ? "chore: update " + single
       : "chore: update project files";
   const tree = treeDigest(root);
+  // Without renames every raw entry is a header and one path.
+  const fields = list(raw);
+  const files = staged.map((path, i) => ({
+    path,
+    change: fields[i * 2].at(-1),
+  }));
   return {
     ...facts,
+    files,
     eligible: true,
     treeDigest: tree,
     stagedDigest: digest(JSON.stringify({ raw, diff, head, ref, tree })),
