@@ -274,7 +274,9 @@ export class Maestro implements MissionRecords {
   ) {
     const db = this.db;
     const funds = budget(db, this.name);
+    await admission?.turn();
     db.project();
+    await admission?.turn();
     const pause = new PauseSignal(this.flag, resume, this.advance);
     const owner = randomUUID();
     this.advance.claim(owner);

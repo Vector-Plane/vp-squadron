@@ -8,6 +8,8 @@ export type Seal = (after: {
 }) => Change;
 export type Lease = { owner: string; fence: number; ttl: number };
 export interface LeaseAdmission {
+  // Runs before and after the slow comparison of the journal, without a lease.
+  turn(): Promise<void>;
   // Checked inside the writer transaction, immediately before acquisition.
   validate(): void;
   // Only a completed transaction with no writer change can report contention.

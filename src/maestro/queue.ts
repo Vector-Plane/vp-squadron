@@ -139,6 +139,8 @@ export class MissionQueue {
   private reviewing?: NodeJS.Timeout;
   private closing = false;
   private draining = false;
+  private turning = false;
+  private answered = 0;
   private wake?: NodeJS.Timeout;
   private looking?: NodeJS.Timeout;
   private writerCheckAt: number | null = null;
@@ -332,7 +334,7 @@ export class MissionQueue {
     clearTimeout(this.reviewing);
     if (this.closing || this.draining) return;
     let retry: number | null = Date.now() + 5000;
-    if (!this.active)
+    if (!this.active && !this.turning)
       try {
         retry = this.sweep();
       } catch {
@@ -365,6 +367,7 @@ export class MissionQueue {
     );
   }
   request(verb: string, mission: string, due?: string, latest?: string) {
+    this.answered++;
     if (verb === "stop") {
       const cancelled = this.closing
         ? 0
@@ -385,6 +388,7 @@ export class MissionQueue {
       // Settling writes through its own connection, so it precedes the snapshot.
       if (
         !this.stalled &&
+        !this.turning &&
         (verb === "submit" || verb === "resume") &&
         unresolvedCommands(db.records, mission)
       )
@@ -426,7 +430,7 @@ export class MissionQueue {
     if (this.stalled) return "BLOCKED";
     if (this.active) return "RUNNING";
     if (this.writerCheckAt !== null) return "WAITING_WRITER";
-    if (this.busy) return "RECOVERING";
+    if (this.busy && !this.turning) return "RECOVERING";
     if (this.jobs.some((j) => !j.window?.missed)) return "WAITING";
     return this.jobs.length ? "REVIEW_REQUIRED" : "IDLE";
   }
@@ -471,7 +475,12 @@ export class MissionQueue {
       phase: this.phase(),
       queueDepth:
         this.jobs.length -
-        (this.busy && !this.stalled && this.writerCheckAt === null ? 1 : 0),
+        (this.busy &&
+        !this.stalled &&
+        !this.turning &&
+        this.writerCheckAt === null
+          ? 1
+          : 0),
       // Automatic recovery never overrides a pause left by a dead execution.
       heldByPause:
         this.stalled &&
@@ -783,11 +792,31 @@ export class MissionQueue {
     }
   }
 
+  // Starting a mission in a long journal blocks this process for seconds.
+  // Answer what waits. Nothing may write here, and the job is still queued.
+  private async turn() {
+    this.turning = true;
+    const end = performance.now() + 2000;
+    let seen;
+    try {
+      do {
+        seen = this.answered;
+        await delay(20);
+      } while (seen !== this.answered && performance.now() < end);
+    } finally {
+      this.turning = false;
+    }
+  }
   private async perform(j: Job) {
     if (!j.claimed) {
       const budget = { end: performance.now() + 60_000, sleeps: 0 };
       const refused = new Error("Writer occupied before claim");
+      const leaving = new Error("Stopping before claim");
       const gate: LeaseAdmission = {
+        turn: async () => {
+          await this.turn();
+          if (this.draining || this.closing) throw leaving;
+        },
         validate: () => {
           const now = Date.now();
           check(
@@ -811,10 +840,12 @@ export class MissionQueue {
       let retry = false;
       for (;;) {
         await this.waitForWriter(j, budget, retry);
+        await this.turn();
         if (this.draining || this.closing) return;
         try {
           return await this.dispatch(j, gate);
         } catch (error) {
+          if (error === leaving) return;
           if (error !== refused) throw error;
           this.writerRefusals++;
           retry = true;

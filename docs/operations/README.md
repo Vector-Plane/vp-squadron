@@ -125,6 +125,12 @@ The supervisor holds the schedule after `OCCURRENCE_BLOCKED`, `OUTCOME_UNKNOWN`,
 
 `schedule hold` pauses a schedule and `schedule end` retires it. History stays in the journal, so a name cannot be used again. Once either is recorded, nothing of that schedule starts, not even an occurrence that was already queued. Both are refused while a mission is running. To stop at once, use `maestro stop`, wait for it to end and repeat the command. It pauses the current mission and cancels all queued work. After `maestro stop` the queue is empty and free, but the paused occurrence stays open. Later occurrences of that schedule are skipped as `PREVIOUS_OPEN` until you resume that mission and it finishes. After a crash of the supervisor during an occurrence, the next supervisor holds its queue for review. Neither repeats the interrupted occurrence.
 
+## Large journals
+
+Nothing removes old events, so the supervisor and the read commands take longer as the journal grows. In local tests with two processor cores, the slowest answer took about 4 seconds in a project with about 10,000 events. With about 20,000 events and constant requests, one answer took 5.7 seconds when a mission started. An answer slower than five seconds makes `recovery watch` report `SUPERVISOR_UNRESPONSIVE` and `maestro doctor` report `BLOCKED`, although the supervisor is healthy. Repeat the reading before you act on it.
+
+Before each mission, the supervisor compares every file in `runbook/` with the journal. If `maestro drain` arrives during that comparison, the supervisor ends without starting the mission. The mission stays queued. It starts when you run `maestro serve` again, unless its request has expired, 16 hours after you submitted it.
+
 ## Choose who takes the next step
 
 `mission autonomy --mission ID` shows the mode of a mission and the next allowed step or the reason to stop. It writes nothing. `mission advance --mission ID --execute` takes that step, in the foreground.
