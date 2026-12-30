@@ -50,6 +50,11 @@ export const reasons = {
     "COST_UNKNOWN",
     "UNREVIEWED_CHANGE",
     "EGRESS_NOT_OPENED",
+    // A run that reviewed the change of another run.
+    "FINDINGS_MISSING",
+    "FINDINGS_INVALID",
+    "FINDINGS_EXCESSIVE",
+    "FINDINGS_OUTSIDE_CHANGE",
   ],
   start: [
     "POLICY_DENY",

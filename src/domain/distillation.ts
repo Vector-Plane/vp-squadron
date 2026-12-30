@@ -42,6 +42,8 @@ export interface Line {
   facts: Record<string, Fact>;
   // The only prose that enters.
   text?: { field: string } & Excerpt;
+  // The question of the plan that waits for an answer.
+  asks?: { question: Excerpt | null; options: Record<string, Excerpt | null> };
   attention?: true;
   imported?: true;
   source: { sequence: number; event: string; record: string; version: number };

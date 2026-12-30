@@ -26,6 +26,7 @@ import {
 import { fit } from "./budget.js";
 import {
   formed,
+  optionName,
   type Context,
   type Draft,
   type Family,
@@ -36,7 +37,7 @@ import { eventsOf, folderOf, headerEvents } from "./sources.js";
 
 // A change to a function needs a new version. A change to the declared part
 // moves the digest by itself.
-const version = "mission-summary/2";
+const version = "mission-summary/3";
 export const rules = {
   version,
   digest: digest(
@@ -213,12 +214,27 @@ function lineOf(
   const { code, about, facts, source, origin = source } = draft;
   const [section, attention] = family.lines[code];
   const text = draft.text && excerpt(draft.text.value, sensitive);
+  const words = (value: unknown) => excerpt(value, sensitive);
+  const { question, options } = draft.asks ?? {};
   const { sequence, digest: event, path, record } = source.spec;
   return {
     id: lineId(mission, code, about, origin),
     ...{ section, code, about, facts },
     ...(draft.text && text
       ? { text: { field: draft.text.field, ...text } }
+      : {}),
+    ...(options
+      ? {
+          asks: {
+            question: words(question),
+            options: Object.fromEntries(
+              Object.entries(options).map(([key, value], i) => [
+                optionName(key, i),
+                words(value),
+              ]),
+            ),
+          },
+        }
       : {}),
     ...(attention ? { attention } : {}),
     ...(sequence <= history.boundary.through ? { imported: true } : {}),
@@ -324,12 +340,16 @@ export function summarize(
   const tasks = new Set(
     events
       .filter((e) => e.spec.record.kind === "Task")
-      .map((e) => String(e.spec.record.spec.task)),
+      .map((e) => formed(e.spec.record.spec.task, "item")),
   );
   const open = readable(history);
   const context: Context = {
     ...{ history: open, mission },
     together: (event) => commits.get(event.spec.correlation) ?? [event],
+    restricted: (folder) =>
+      events.some(
+        (e) => restrictedEvent(e) && e.spec.path.startsWith(folder + "/"),
+      ),
     named: (suffix) =>
       tasks.has(suffix) ||
       open.records.get("operations/agent-runs/" + suffix + ".yaml")?.spec

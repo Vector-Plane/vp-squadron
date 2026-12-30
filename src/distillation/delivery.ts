@@ -12,6 +12,7 @@ import { acknowledgement, failures } from "../recovery/inspect.js";
 import {
   began,
   formed,
+  itemName,
   nameIn,
   oneOf,
   specOf,
@@ -43,7 +44,7 @@ function failedChecks(delivery: Delivery, about: About, source: Entry) {
   const failed = delivery.checks.filter((c) => c.status !== "PASSED");
   return failed.map(({ id, reason, exit }, i): Draft => ({
     code: "CHECK_FAILED",
-    about: { ...about, check: formed(id, "name") ?? String(i + 1) },
+    about: { ...about, check: itemName(id, i) },
     facts: { reason: oneOf(verdicts, reason), exit },
     source,
   }));

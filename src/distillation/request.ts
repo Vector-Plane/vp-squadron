@@ -9,7 +9,8 @@ import {
 } from "../assurance/history.js";
 import type { Data } from "../domain/record.js";
 import {
-  formed,
+  itemName,
+  type Context,
   specOf,
   type Draft,
   type Family,
@@ -26,6 +27,10 @@ function situation(history: History, mission: string, request: Data) {
     : "IMPORTED";
 }
 
+// A decision that is restricted may be the one that is missing.
+const noDecision = ({ restricted }: Context) =>
+  restricted("requirements/decisions") ? "RESTRICTED" : "NONE";
+
 export const request: Family = {
   id: "request",
   kind: "Intent",
@@ -37,7 +42,8 @@ export const request: Family = {
     REQUEST_CONSTRAINT: ["constraints", false],
     NON_GOAL: ["constraints", false],
   },
-  read(versions, { history, mission }) {
+  read(versions, context) {
+    const { history, mission } = context;
     const source = versions.at(-1)!;
     const spec = specOf(source);
     const texts = (code: string, field: string, values: unknown) =>
@@ -49,9 +55,9 @@ export const request: Family = {
         source,
       }));
     const named = (code: string, ids: unknown) =>
-      (Array.isArray(ids) ? ids : []).map((id, i): Draft => ({
+      [...new Set(Array.isArray(ids) ? ids : [])].map((id, i): Draft => ({
         code,
-        about: { item: formed(id, "name") ?? String(i + 1) },
+        about: { item: itemName(id, i) },
         facts: {},
         source,
       }));
@@ -64,7 +70,9 @@ export const request: Family = {
     const decisions = requestDecisionsWithin(history, spec);
     const rejected = decisions.some((d) => d.spec.status === "REJECTED");
     const replaced = successors(history.records, mission).length > 0;
-    const now = decisions.length ? situation(history, mission, spec) : "NONE";
+    const now = decisions.length
+      ? situation(history, mission, spec)
+      : noDecision(context);
     if (!rejected && !replaced && now !== "CURRENT")
       drafts.push({
         code: "REQUEST_DECISION_OPEN",
@@ -134,7 +142,8 @@ export const requestChange: Family = {
   kind: "Change",
   path: "requirements/changes/{item}.yaml",
   lines: { CHANGE_UNDECIDED: ["open", true] },
-  read(versions, { history, mission }) {
+  read(versions, context) {
+    const { history, mission } = context;
     const source = versions.at(-1)!;
     const { metadata, spec } = source.spec.record;
     const decided = decisionsWithin(
@@ -148,12 +157,13 @@ export const requestChange: Family = {
       (d) => d.local || d.spec.status === "APPROVED",
     );
     if (settled || spec.target !== requestId(mission)) return { drafts: [] };
+    const decision = decided.length ? "IMPORTED" : noDecision(context);
     return {
       drafts: [
         {
           code: "CHANGE_UNDECIDED",
           about: { item: String(metadata.id) },
-          facts: { decision: decided.length ? "IMPORTED" : "NONE" },
+          facts: { decision },
           source,
         },
       ],

@@ -2,7 +2,7 @@ import type { Fact } from "../domain/distillation.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
 import { isAgentTask } from "../domain/execution.js";
-import { formed, specOf, type Draft, type Family } from "./family.js";
+import { formed, itemName, specOf, type Draft, type Family } from "./family.js";
 import { planBlocker } from "./reasons.js";
 
 const number = (value: unknown): Fact =>
@@ -67,9 +67,9 @@ export const graph: Family = {
   read(versions) {
     const source = last(versions);
     const plan = specOf(source) as Graph;
-    const drafts: Draft[] = plan.tasks.filter(isAgentTask).map((t) => ({
+    const drafts: Draft[] = plan.tasks.filter(isAgentTask).map((t, i) => ({
       code: "AGENT_CEILING",
-      about: { task: t.id },
+      about: { task: itemName(t.id, i) },
       facts: pick(t.agent, ["budgetUsd", "totalUsd", "wallMs"]),
       source,
     }));
@@ -96,8 +96,10 @@ export const refusedPlan: Family = {
     );
     const drafts = refused.flatMap((source) => {
       const { blockers, decisions } = specOf(source);
-      const tasks = new Set((decisions ?? []).map((d: Data) => String(d.task)));
-      return (blockers as unknown[]).map((text, i): Draft => {
+      const tasks = new Set(
+        (decisions ?? []).map((d: Data) => formed(d.task, "item")),
+      );
+      return ((blockers ?? []) as unknown[]).map((text, i): Draft => {
         const { task, ...facts } = planBlocker(text, (id) => tasks.has(id));
         return {
           code: "PLAN_REFUSED",

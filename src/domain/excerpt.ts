@@ -8,6 +8,13 @@ const unseen = /[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u;
 // Asks for the colored form of an emoji. Common in ordinary text.
 const emojiForm = /\ufe0f/g;
 
+// They name the person who owns the folder. `/users/42` is a common address of
+// an API, so only the Windows form ignores the case.
+const homePaths = [
+  /(?:^|[^\w.])(?:(?:\/(?:var|usr|mnt\/[a-z]))?\/(?:home|Users)\/+|\/mnt\/[a-z]\/users\/+|~\/)[^\s/]/,
+  /(?:^|[^\w.\\])(?:\\\\[\w.$-]+)?\\+Users\\+[^\s\\]/i,
+];
+
 export type Sensitive = (text: string) => boolean;
 
 // The only way for words of the operator to enter a summary. The text is
@@ -17,7 +24,13 @@ export function excerpt(value: unknown, sensitive: Sensitive): Excerpt | null {
   if (typeof value !== "string") return null;
   const text = value.replace(emojiForm, "").trim();
   if (!text) return null;
-  if (unseen.test(text) || sensitive(text.normalize("NFKC")) || !storable(text))
+  const plain = text.normalize("NFKC");
+  if (
+    unseen.test(text) ||
+    homePaths.some((form) => form.test(plain)) ||
+    sensitive(plain) ||
+    !storable(text)
+  )
     return { value: null, state: "WITHHELD" };
   const cleaned = text !== value;
   const points = [...text];

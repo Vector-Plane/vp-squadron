@@ -1,6 +1,7 @@
 import type { Bounded } from "../assurance/history.js";
 import type { About, Fact, Section } from "../domain/distillation.js";
 import type { Data, Entry } from "../domain/record.js";
+import type { Task } from "../graph/index.js";
 import type { Named } from "./reasons.js";
 
 // All that the extraction reads.
@@ -11,6 +12,7 @@ export interface Draft {
   about: About;
   facts: Record<string, Fact>;
   text?: { field: string; value: unknown };
+  asks?: Task["decide"];
   // The event that gives the present fact, and the one where it began.
   source: Entry;
   origin?: Entry;
@@ -27,6 +29,9 @@ export interface Context {
   mission: string;
   // The events of the mission that one commit wrote, this one included.
   together(event: Entry): readonly Entry[];
+  // Whether the mission has a restricted record in this folder. No line can
+  // then say that there is none.
+  restricted(folder: string): boolean;
   named: Named;
 }
 export interface Family {
@@ -87,12 +92,24 @@ export const forms = {
   run: /^run-[0-9a-f]{24}$/,
   // A mission, or a call that the operator named.
   name: /^[A-Za-z0-9][\w.-]{0,79}$/,
+  // The plan allows longer names for its tasks and the other items it lists.
+  item: /^[A-Za-z0-9][\w.-]{0,99}$/,
+  // An answer that the plan offers.
+  option: /^[a-z][a-z0-9-]{0,31}$/,
 };
 export const formed = (value: unknown, form: keyof typeof forms) =>
   typeof value === "string" && forms[form].test(value) ? value : null;
 
+// The place in its list stands for a name that cannot be shown.
+const listedAs = (form: "item" | "option") => (value: unknown, at: number) =>
+  formed(value, form) ?? "#" + (at + 1);
+export const itemName = listedAs("item");
+export const optionName = listedAs("option");
+export const taskName = (task: unknown) =>
+  formed(task, "item") ?? "UNLISTED_TASK";
+
 export const aboutTask = ({ task, attempt, leg, run }: Data): About => ({
-  task: String(task),
+  task: taskName(task),
   ...(attempt ? { attempt: Number(attempt) } : {}),
   ...(leg ? { leg: Number(leg) } : {}),
   ...(run ? { run: formed(run, "run") } : {}),

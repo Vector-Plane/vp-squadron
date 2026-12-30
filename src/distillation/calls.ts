@@ -11,6 +11,7 @@ import {
   keysOf,
   oneOf,
   specOf,
+  taskName,
   type Context,
   type Draft,
   type Family,
@@ -83,7 +84,7 @@ export const run: Family = {
       : context.history.records.get(path)?.spec.state;
     const about: About = inspection
       ? {
-          ...(spec.inspects.task ? { task: String(spec.inspects.task) } : {}),
+          ...(spec.inspects.task ? { task: taskName(spec.inspects.task) } : {}),
           run: formed(spec.run, "name"),
         }
       : aboutTask({
@@ -212,7 +213,7 @@ export const answer: Family = {
                   diffDigest: formed(spec.diffDigest, "digest"),
                   files: spec.changedPaths?.length ?? 0,
                 }
-              : { answer: String(spec.answer) }),
+              : { answer: formed(spec.answer, "option") }),
             // An answer starts nothing. The next resume applies it.
             applied: !!used,
           },

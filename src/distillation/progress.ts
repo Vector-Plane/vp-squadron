@@ -6,6 +6,9 @@ import {
   aboutTask,
   began,
   entering,
+  formed,
+  itemName,
+  optionName,
   specOf,
   type Context,
   type Draft,
@@ -78,12 +81,8 @@ export const mission: Family = {
 // The version that wrote the reason still found in the version at `index`. Each
 // step of an attempt copies it, and so does an attempt that ends without one.
 function wrote(versions: Entry[], index: number) {
-  const { reason, attemptId } = specOf(versions[index]);
-  while (index > 0) {
-    const before = specOf(versions[index - 1]);
-    if (before.reason !== reason || before.attemptId !== attemptId) break;
-    index--;
-  }
+  const { reason } = specOf(versions[index]);
+  while (index > 0 && specOf(versions[index - 1]).reason === reason) index--;
   return versions[index];
 }
 // A task that is assigned stores the rationale of its tool in the same field.
@@ -132,29 +131,30 @@ function openTask(versions: Entry[], context: Context): Draft | null {
       code: "TASK_BLOCKED",
       facts: stopReason(versions, versions.indexOf(base.origin), named),
     };
+  const plan = history.records.get("missions/" + name + "/dag.yaml")?.spec;
+  const planned = (plan as Graph | undefined)?.tasks.find(
+    (t) => t.id === spec.task,
+  );
   const waits = pending(history.records, name, spec.task);
   if (waits)
     return {
       ...base,
       ...heldAgain(context, spec),
       code: "TASK_WAITS",
+      ...(waits.subject.kind === "QUESTION" ? { asks: planned?.decide } : {}),
       facts: {
         hold: waits.hold,
         ...reasonOf(waits.reason, named),
-        answers: waits.answers.join(", "),
-        answered: answerTo(history.records, waits)?.answer ?? null,
+        answers: waits.answers.map(optionName).join(", "),
+        answered: formed(answerTo(history.records, waits)?.answer, "option"),
       },
     };
-  const plan = history.records.get("missions/" + name + "/dag.yaml")?.spec;
-  const depends = (plan as Graph | undefined)?.tasks.find(
-    (t) => t.id === spec.task,
-  )?.depends;
   return {
     ...base,
     code: "TASK_OPEN",
     facts: {
       state: spec.state,
-      depends: (depends ?? []).join(", "),
+      depends: (planned?.depends ?? []).map(itemName).join(", "),
     },
   };
 }
