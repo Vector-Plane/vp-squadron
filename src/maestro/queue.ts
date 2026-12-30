@@ -27,6 +27,7 @@ import { atomic, check, digest, id, safe } from "../policies/files.js";
 import type { Change, Lease, LeaseAdmission } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 
+import { summarize, type Sample } from "./refill.js";
 import {
   describeWindow,
   lifetime,
@@ -134,6 +135,12 @@ export class MissionQueue {
   private wake?: NodeJS.Timeout;
   private writerCheckAt: number | null = null;
   private writerRefusals = 0;
+  // Waits between missions, for this instance only. A job loaded from the file
+  // has no known start of its wait.
+  private readonly starts: Sample[] = [];
+  private readonly queued = new Map<string, number>();
+  private idleFrom = performance.now();
+  private writerWaitMs = 0;
   private readonly cancel = new AbortController();
   private last: { state: string; sequence: number } | null = null;
   private readonly custody: string;
@@ -414,6 +421,7 @@ export class MissionQueue {
       status: "OBSERVED",
       observedAt: new Date(now).toISOString(),
       writerRefusals: this.writerRefusals,
+      refill: summarize(this.starts),
       nextWriterCheck: this.writerCheckAt
         ? new Date(this.writerCheckAt).toISOString()
         : null,
@@ -499,6 +507,7 @@ export class MissionQueue {
     };
     db.current();
     this.save([...this.jobs, job]);
+    this.queued.set(mission, performance.now());
     setImmediate(() => this.start());
     return {
       status: "QUEUED",
@@ -599,6 +608,7 @@ export class MissionQueue {
       return;
     }
     this.busy = true;
+    this.writerWaitMs = 0;
     void this.settle(job);
   }
   private async settle(job: Job) {
@@ -628,6 +638,7 @@ export class MissionQueue {
     } finally {
       this.active = undefined;
       this.busy = false;
+      this.idleFrom = performance.now();
       if (this.closing || this.draining) this.closed();
       else setImmediate(() => this.start());
     }
@@ -639,6 +650,7 @@ export class MissionQueue {
     budget: { end: number; sleeps: number },
     yieldOnce: boolean,
   ) {
+    const from = performance.now();
     const probe = new Journal(this.root, false, true);
     try {
       this.guard(probe);
@@ -688,6 +700,7 @@ export class MissionQueue {
     } finally {
       this.writerCheckAt = null;
       probe.close();
+      this.writerWaitMs += performance.now() - from;
     }
   }
 
@@ -874,6 +887,24 @@ export class MissionQueue {
       ),
     );
     this.active = { db, motor, lease };
+    if (!recovering) this.sample(j);
+  }
+  // From the moment the job could start and this queue was free. Waiting for
+  // another writer is explained time.
+  private sample(j: Job) {
+    const now = performance.now();
+    const queued = this.queued.get(j.mission);
+    const due = j.window ? now - (Date.now() - j.window.due) : 0;
+    const waitedMs = Math.round(
+      now - Math.max(this.idleFrom, queued ?? 0, due),
+    );
+    this.starts.push({
+      waitedMs,
+      explainedMs: Math.min(waitedMs, Math.round(this.writerWaitMs)),
+      gap: queued === undefined,
+    });
+    if (this.starts.length > 200) this.starts.shift();
+    this.queued.delete(j.mission);
   }
   private async execute(
     db: Journal,

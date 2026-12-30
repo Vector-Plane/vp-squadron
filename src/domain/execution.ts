@@ -51,8 +51,11 @@ export interface AgentLimits {
   concurrent?(provider: string): number | undefined;
   // A program that cannot stop itself at its ceiling runs with no other call.
   exclusive?(provider: string): boolean;
-  // Asked before every start and once per second while a slot is empty, so it
-  // must be cheap. A task that needs no new call must not be refused.
+  // False when the task only has an operator answer to apply or to wait for. It
+  // then needs no provider and no limit refuses it. True when absent.
+  needsCall?(task: AgentTask): boolean;
+  // Asked before every start and once per second while a slot is empty, so both
+  // must be cheap.
   refusal?(
     task: AgentTask,
   ): "COST_CEILING" | "UNRESOLVED_COST" | "LOW_DISK" | null;

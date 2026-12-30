@@ -216,8 +216,8 @@ export class Maestro implements MissionRecords {
       execute: (t) => (agents && isAgentTask(t) ? agents : native).execute(t),
       interrupted: () => session.admitted.pause.present(),
       checkpoint: (wave) => session.checkpoint("WAVE", [], wave),
-      refusal: (t, active) =>
-        agents ? agentRefusal(t, active, agents.limits) : null,
+      refusal: (t, active, barred) =>
+        agents ? agentRefusal(t, active, barred, agents.limits) : null,
       explain: (vacancy) => session.explain(vacancy),
     };
   }

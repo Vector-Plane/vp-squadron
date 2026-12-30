@@ -21,8 +21,13 @@ export interface DispatchHost {
   execute(task: Task): Promise<void>;
   interrupted(): boolean;
   checkpoint(waveIndex: number): void;
-  // Why a task may not use a free slot now. Conflicts are handled here.
-  refusal(task: Task, active: readonly Task[]): SlotReason | null;
+  // Why a task may not use a free slot now. Conflicts are handled here. `barred`
+  // holds the older ready tasks that a provider limit keeps waiting.
+  refusal(
+    task: Task,
+    active: readonly Task[],
+    barred: readonly Task[],
+  ): SlotReason | null;
   explain(vacancy: Vacancy | null): void;
   readonly slots: SlotClock;
 }
@@ -60,14 +65,22 @@ export async function dispatch(
         !held.has(task.id) &&
         task.depends.every((id) => completed.has(id)),
     );
-  const barrier = ({ task, after }: (typeof order)[number]) =>
-    after.every((id) => completed.has(id))
-      ? host.refusal(task, running())
-      : "WRITE_CONFLICT";
+  // Asks for one ready task after another, in planned order.
+  function barriers() {
+    const barred: Task[] = [];
+    return ({ task, after }: (typeof order)[number]) => {
+      const reason = after.every((id) => completed.has(id))
+        ? host.refusal(task, running(), barred)
+        : "WRITE_CONFLICT";
+      if (reason === "PROVIDER_LIMIT") barred.push(task);
+      return reason;
+    };
+  }
 
   function survey(at = instant()) {
     const stopped = failed || errors.length > 0;
     const pausing = host.interrupted();
+    const barrier = barriers();
     slots.observe(
       stopped && !pausing
         ? []
@@ -109,6 +122,7 @@ export async function dispatch(
   }
 
   function fill() {
+    const barrier = barriers();
     for (const item of ready()) {
       if (active.size >= graph.parallel || host.interrupted()) break;
       if (barrier(item)) continue;

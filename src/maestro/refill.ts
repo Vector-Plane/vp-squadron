@@ -1,7 +1,8 @@
 import type { SlotReason as Reason } from "../domain/execution.js";
 
 // Measures how long a free slot waited for work that was ready, and why. Time
-// with a known reason is counted apart from idle time and never dropped.
+// with a known reason is counted apart from idle time. The summary covers tasks
+// that started. One that still waits shows only as the current vacancy.
 
 export interface Sample {
   waitedMs: number;

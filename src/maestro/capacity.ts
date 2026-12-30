@@ -1,19 +1,23 @@
 import {
   isAgentTask,
   type AgentLimits,
+  type AgentTask,
   type SlotReason,
 } from "../domain/execution.js";
 import type { Task } from "../graph/index.js";
 
 // Why an agent task cannot use a free slot now. Built-in observers use no
-// provider and are never refused here.
+// provider and are never refused here. Older tasks that a provider limit bars
+// keep their place, so newer ones cannot take one provider after the other.
 export function agentRefusal(
   task: Task,
   active: readonly Task[],
+  barred: readonly Task[],
   limits?: AgentLimits,
 ): SlotReason | null {
-  if (!isAgentTask(task)) return null;
-  const calls = active.filter(isAgentTask);
+  const needsCall = (t: AgentTask) => limits?.needsCall?.(t) !== false;
+  if (!isAgentTask(task) || !needsCall(task)) return null;
+  const calls = [...active, ...barred].filter(isAgentTask).filter(needsCall);
   if (!limits) return calls.length ? "PROVIDER_LIMIT" : null;
   const refusal = limits.refusal?.(task);
   if (refusal) return refusal;

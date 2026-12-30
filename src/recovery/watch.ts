@@ -23,6 +23,7 @@ const replyLimit = 5000;
 // A task closes its attempt right after its deadline. Allow that commit.
 const grace = 5000;
 const longestLease = 30500;
+const longestIdleSlot = 60_000;
 const missionId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -107,6 +108,11 @@ const outcomes = {
     "STALLED",
     "INSPECT_WRITER",
     "The deadline passed without a recorded result while the lease is still current. Inspect the process that runs this mission.",
+  ],
+  SLOT_IDLE: [
+    "STALLED",
+    "INSPECT_WRITER",
+    "Work is ready and a slot has been empty for over 60 seconds without a recorded reason. The lease is still current, so inspect the process that runs this mission.",
   ],
   RECOVERY_INTERRUPTED: [
     "STALLED",
@@ -240,7 +246,12 @@ const outcomes = {
   ],
 } as const;
 type Reason = keyof typeof outcomes;
-type Finding = { reason: Reason; mission?: string; deadline?: number };
+type Finding = {
+  reason: Reason;
+  mission?: string;
+  deadline?: number;
+  idleSince?: number;
+};
 
 const calm = new Set<string>([
   "IDLE",
@@ -251,7 +262,7 @@ const calm = new Set<string>([
 ]);
 
 type Spec = Record<string, any>;
-type Row = { kind: string; spec: Spec };
+type Row = { kind: string; spec: Spec; at: number };
 type StoreFailure =
   | "JOURNAL_UNVERIFIED"
   | "JOURNAL_REWRITTEN"
@@ -396,7 +407,7 @@ class Store {
       const at = Date.parse(event.metadata.createdAt);
       this.lastEvent = Number.isFinite(at) ? at : null;
       if (/^(missions|operations\/budgets)\//.test(path))
-        this.records.set(path, { kind: record.kind, spec: record.spec });
+        this.records.set(path, { kind: record.kind, spec: record.spec, at });
       this.failures.add(event);
     }
     const [writer] = writers;
@@ -708,6 +719,64 @@ function deadlineOf(journal: Journal, name: string, session: string) {
   return instant(until) ? until : null;
 }
 
+// When the longest empty slot of a running mission became free for work that is
+// ready, or null without one. Never earlier than the records prove. The mission
+// records its reason after 10 seconds. That reason explains the wait only while
+// the work behind it is still active, so a dispatcher that hangs later shows.
+function idleSlotSince(journal: Journal, name: string, session: string) {
+  const base = "missions/" + name + "/";
+  const dag = journal.records.get(base + "dag.yaml")?.spec;
+  const opened = journal.records.get(base + "sessions/" + session + ".yaml");
+  const usage = journal.records.get(
+    "operations/budgets/" + name + ".yaml",
+  )?.spec;
+  if (!Array.isArray(dag?.tasks) || !whole(dag.parallel) || !opened)
+    return null;
+  const reason: unknown =
+    usage?.vacancy?.session === session ? usage.vacancy.reason : null;
+  const ended: number[] = [];
+  const done = new Map<string, number>();
+  const waiting: Spec[] = [];
+  let active = 0;
+  // Active work that keeps the recorded reason true, and when it last did.
+  let support = 0;
+  let explained = opened.at;
+  for (const task of dag.tasks) {
+    const row = journal.records.get(base + "tasks/" + task.id + ".yaml");
+    if (!row) return null;
+    const { state, hold, session: owner } = row.spec;
+    // A blocked task stops every new start on purpose.
+    if (state === "BLOCKED") return null;
+    if (state === "COMPLETED") done.set(task.id, row.at);
+    const own = owner === session;
+    const supports = reason !== "PROVIDER_LIMIT" || task.action === "handoff";
+    if (state === "COMPLETED" || hold) {
+      // Held work waits for the operator, also when an earlier session held it.
+      if (own) {
+        ended.push(row.at);
+        if (reason && supports) explained = Math.max(explained, row.at);
+      }
+    } else if (own && state !== "PENDING") {
+      active++;
+      if (supports) support++;
+    } else waiting.push(task);
+  }
+  const free = dag.parallel - active;
+  const ready = waiting
+    .filter((task) => task.depends.every((id: string) => done.has(id)))
+    .map((task) =>
+      Math.max(
+        opened.at,
+        ...task.depends.map((id: string) => done.get(id) ?? NaN),
+      ),
+    );
+  if (free <= 0 || !ready.length || (reason && support)) return null;
+  // With this many slots empty now, one has been empty since that end.
+  const freed = ended.sort((a, b) => b - a)[free - 1] ?? opened.at;
+  const since = Math.max(freed, explained, Math.min(...ready));
+  return instant(since) ? since : null;
+}
+
 function assessMissions(
   journal: Journal,
   supervisor: Reply,
@@ -726,8 +795,8 @@ function assessMissions(
   if (held && !identified) findings.push({ reason: "UNIDENTIFIED_WRITER" });
   for (const { name, state, session } of missions) {
     const mission = missionId.test(name) ? name : undefined;
-    const add = (reason: Reason, deadline?: number) =>
-      findings.push({ reason, mission, deadline });
+    const add = (reason: Reason, deadline?: number, idleSince?: number) =>
+      findings.push({ reason, mission, deadline, idleSince });
     const claimed = claim?.mission === name;
     if (state === "SUSPENDED") {
       const recorded = journal.records.get(
@@ -747,15 +816,13 @@ function assessMissions(
         add("RECOVERY_PENDING");
       else if (held && writer.owner === session) {
         const deadline = deadlineOf(journal, name, session);
+        const pausing = !!mission && pausePending(mission);
+        const idle = pausing ? null : idleSlotSince(journal, name, session);
         if (deadline === null) add("MISSION_UNREADABLE");
         else if (now > deadline + grace) add("DEADLINE_PASSED", deadline);
-        else
-          add(
-            mission && pausePending(mission)
-              ? "PAUSE_REQUESTED"
-              : "WITHIN_DEADLINE",
-            deadline,
-          );
+        else if (idle !== null && now - idle > longestIdleSlot)
+          add("SLOT_IDLE", deadline, idle);
+        else add(pausing ? "PAUSE_REQUESTED" : "WITHIN_DEADLINE", deadline);
       } else if (claimed && held && writer.owner === claim.claimed)
         add("ADMISSION");
       else if (writer?.owner !== session) add("LEASE_LOST");
@@ -944,6 +1011,8 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
     observedAt: iso(observed),
     observationAgeMs: now - observed,
     deadlineAt: iso(finding.deadline ?? null),
+    slotIdleSince: iso(finding.idleSince ?? null),
+    slotIdleMs: finding.idleSince ? now - finding.idleSince : null,
     supervisor: { status: reply.status, phase: reply.phase },
     queue: {
       status: queue.status,
