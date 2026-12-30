@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   agentMarginMs,
   isAgentTask,
+  type AgentLimits,
   type AgentSupport,
   type AgentTask,
   type PreparedRun,
@@ -41,8 +42,10 @@ export class AgentExecutor implements TaskExecutor {
   ) {
     this.run = session.admitted;
   }
-  get limits() {
-    return this.agents.limits;
+  get limits(): AgentLimits {
+    // No stated limits: one call at a time, whatever its provider.
+    const stated = this.agents.limits ?? { exclusive: () => true };
+    return { ...stated, needsCall: (t) => this.needsCall(t) };
   }
   async execute(t: Task) {
     check(isAgentTask(t), "Agent task expected");
@@ -57,7 +60,7 @@ export class AgentExecutor implements TaskExecutor {
       if (given && given.answer !== "retry" && this.state(t) !== "READY")
         this.apply(t, given.subject, given.answer);
       this.finish(t);
-      if (!this.startable(t, given?.answer)) return;
+      if (this.run.pause.present() || !this.needsCall(t)) return;
       if (!(await this.attempt(t, given?.subject ?? null))) return;
     }
   }
@@ -67,13 +70,31 @@ export class AgentExecutor implements TaskExecutor {
   private pending(t: Task) {
     return pending(this.run.db.records, this.run.records.name, t.id);
   }
-  private startable(t: Task, answer?: string) {
-    if (this.run.pause.present()) return false;
+  // Whether the task goes on to a provider now, or is there already. An answer
+  // that only closes the task needs none, and neither does a missing one.
+  private needsCall(t: Task) {
     const { state, hold } = this.session.task(t);
-    // A task held before its reservation tries again on every resume.
-    if (state === "READY" || state === "ASSIGNED") return true;
-    if (state === "RETRYING") return !hold || answer === "retry";
-    return state === "REVIEWING" && answer === "retry";
+    const waits = this.pending(t);
+    const answer = waits && answerTo(this.run.db.records, waits)?.answer;
+    switch (state) {
+      case "PENDING":
+        return !t.decide;
+      case "READY":
+        return !hold || (!!answer && answer !== "reject");
+      // A task held before its reservation tries again on every resume.
+      case "ASSIGNED":
+        return answer !== "reject";
+      case "IN_PROGRESS":
+      case "REMEDIATING":
+        return true;
+      case "RETRYING":
+        return !hold || answer === "retry";
+      case "IMPLEMENTED":
+      case "REVIEWING":
+        return answer === "retry";
+      default:
+        return false;
+    }
   }
   private runs(): Data[] {
     const { db, records } = this.run;
@@ -187,23 +208,37 @@ export class AgentExecutor implements TaskExecutor {
     run.recheck();
     const remediates = this.state(t) === "REVIEWING";
     if (!remediates && this.state(t) !== "ASSIGNED")
-      session.write(session.step(t, "ASSIGNED", assignment));
-    await agents.book.reserve(
-      prepared.intent,
-      () => [
-        run.funds.update("RESERVED", t, request.attemptId, session.owner),
-        session.step(t, remediates ? "REMEDIATING" : "IN_PROGRESS", {
+      // Another project can take the balance before the reservation. The hold
+      // keeps the task open for the next resume. The next step drops it.
+      session.write(
+        session.step(t, "ASSIGNED", {
           ...assignment,
-          run: request.run,
-          started: Date.now(),
-          pausedBeforeMs: run.funds.paused(),
-          deadlineMs: t.agent.wallMs + agentMarginMs,
+          hold: "DECIDE",
+          reason: "START_NOT_RECORDED",
         }),
-      ],
-      run.lease,
-    );
-    await agents.book.dispatched(request.run, run.lease);
-    await this.record(t, request.run, await this.call(prepared));
+      );
+    session.calls++;
+    try {
+      await agents.book.reserve(
+        prepared.intent,
+        () => [
+          run.funds.update("RESERVED", t, request.attemptId, session.owner),
+          session.step(t, remediates ? "REMEDIATING" : "IN_PROGRESS", {
+            ...assignment,
+            run: request.run,
+            reason: null,
+            started: Date.now(),
+            pausedBeforeMs: run.funds.paused(),
+            deadlineMs: t.agent.wallMs + agentMarginMs,
+          }),
+        ],
+        run.lease,
+      );
+      await agents.book.dispatched(request.run, run.lease);
+      await this.record(t, request.run, await this.call(prepared));
+    } finally {
+      session.calls--;
+    }
     return true;
   }
   private next(t: AgentTask, decision: string | null, other?: string) {

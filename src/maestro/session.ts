@@ -45,6 +45,8 @@ export class MissionSession {
       "Dependency violation",
     );
   }
+  // Agent calls that this session waits for, also after a pause.
+  calls = 0;
   // Starts refused in this session, for its caller. The records keep the hold.
   readonly refusals: { task: string; reason: string }[] = [];
   // Whether the task may start. A question without an answer holds only it.

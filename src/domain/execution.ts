@@ -165,8 +165,7 @@ export interface RunBook {
 export interface AgentSupport {
   tasks: AgentTasks;
   book: RunBook;
-  // Absent: one call at a time. The ledger refuses a second call anyway while
-  // the cost of the first is open.
+  // Absent: one call at a time. The operator states no higher number yet.
   limits?: AgentLimits;
   // Asked before every reservation. Absent: no such condition in this build.
   readiness?(

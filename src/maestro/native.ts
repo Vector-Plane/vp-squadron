@@ -41,7 +41,7 @@ export class NativeExecutor implements TaskExecutor {
         );
         await this.sleep(Math.min(t.ms ?? 0, remaining));
       }
-      if (run.pause.present()) return;
+      if (this.stopped()) return;
       const next = this.observe(t, attempt);
       if (next === "DONE") break;
       if (next === "STOP") return;
@@ -52,9 +52,14 @@ export class NativeExecutor implements TaskExecutor {
     }
     this.verify(t);
   }
+  // While the mission waits for an agent call, a started attempt can finish. If
+  // it stopped here, that wait would count against its deadline.
+  private stopped() {
+    return this.run.pause.present() && !this.session.calls;
+  }
   private async sleep(ms: number) {
     const end = performance.now() + ms;
-    while (performance.now() < end && !this.run.pause.present()) {
+    while (performance.now() < end && !this.stopped()) {
       await delay(Math.min(250, Math.ceil(end - performance.now())));
       this.session.heartbeat();
     }

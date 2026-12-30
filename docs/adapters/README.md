@@ -28,13 +28,13 @@ Incremental discovery re-hashes inputs, reuses unchanged analysis for the same e
 
 ## Adapter matrix
 
-| Adapter | Capability | Stock gate |
-| --- | --- | --- |
-| local-ast | Native TypeScript inventory | G0 only after fresh calibration |
-| manual | Portable YAML through handoff export/import | Human transfer, no automatic assignment |
-| CLI descriptors | Executable lookup on absolute PATH entries | UNKNOWN when found, BLOCKED when absent |
-| External API | Registration boundary | BLOCKED without an approved connector |
-| Illustrations | Two profiles under examples/sample-config | Permanently ineligible |
+| Adapter         | Capability                                  | Stock gate                              |
+| --------------- | ------------------------------------------- | --------------------------------------- |
+| local-ast       | Native TypeScript inventory                 | G0 only after fresh calibration         |
+| manual          | Portable YAML through handoff export/import | Human transfer, no automatic assignment |
+| CLI descriptors | Executable lookup on absolute PATH entries  | UNKNOWN when found, BLOCKED when absent |
+| External API    | Registration boundary                       | BLOCKED without an approved connector   |
+| Illustrations   | Two profiles under examples/sample-config   | Permanently ineligible                  |
 
 `config/profiles/specialists.yaml` defines role requirements. Minimum grade, policies and skills constrain the assignment. Profile text and evidence references grant no grade by themselves. IDs and roles must be unique. The loader rejects unexpected properties, duplicate YAML keys, aliases and invalid role contracts. Add new descriptors to `Registry` only in reviewed code. A new executor needs a real access check, a bounded execution implementation, scenario-specific independent grading, audit records and human authorization for outbound access. Changing these files cannot enable a model. Discovery, evaluation and routing contact no provider. Only an [experimental agent run](#experimental-agent-runs) can, and its opt-in file alone starts nothing.
 
@@ -123,7 +123,7 @@ The call ceiling is reserved in the journal before the program starts. The repor
 
 A run must fit the call ceiling, the project total and the operator limit. The operator limit covers every project that uses this private configuration directory. It is US$ 5 until `agents limit --budget USD --execute` changes it, and raising it needs `--confirm` with the same value. Projects reserve one at a time, so two of them cannot use the same balance. A cost that no project here holds, such as a call made with other Squadron directories, is declared with `agents settle --id NAME --agent claude --budget USD --execute`.
 
-Runs with a call ceiling can overlap. A program without one runs alone: it waits for every active run of any project, and it holds the others back until its cost is declared. A run whose Squadron process ended without a result blocks its project until it is settled.
+Runs with a call ceiling can overlap. A program without one runs alone: it waits for every active run of any project, and it holds the others back until its cost is declared. While another run is active, it is refused with `UNCAPPED_RUN_NEEDS_EXCLUSIVITY`, before any call or cost. In a mission the task then waits. Nothing is wrong with it: when the other run has ended, use `mission resume`. A run whose Squadron process ended without a result blocks its project until it is settled.
 
 `agents usage` reads the ledger and stores nothing. It keeps confirmed and unconfirmed cost apart, so a total with an open run is never shown as final. Tokens are listed by model and by category: fresh input, cache writes, cache reads and output. A count that the program did not give is `missing`, not zero. The quota lines count local calls, tokens and time in windows of 5 hours and 7 days. A percentage appears only after you state a limit with `agents limit --agent claude --window 5h --calls N --execute`. `OBSERVED` means that the program itself reported an exhausted limit. None of this reads the provider account.
 
@@ -162,6 +162,8 @@ squadron mission decide --mission demo --task fix --answer accept --digest SHA25
 squadron agents review --id RUN --decision accept --digest DIFF --execute
 squadron mission resume --mission demo
 ```
+
+A task with the reason `START_NOT_RECORDED` was about to start, and nothing was reserved or called. Another project may have used the balance first. `mission resume` tries again.
 
 The plan pins the task, the prompt and the opt-in. A later change to any of them stops the mission before a call. `totalUsd` covers every attempt of the task and `budgetUsd` at the top covers the mission. `wallMs` is at most 120000. An agent task cannot depend on another agent task, because no diff is applied between them. Calls of one mission run one at a time, each in one slot, while other tasks use the remaining slots. `mission status` explains an empty slot with `PROVIDER_LIMIT`.
 

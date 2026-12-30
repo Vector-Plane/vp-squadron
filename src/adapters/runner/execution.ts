@@ -93,11 +93,12 @@ function conclude(
   leaked: boolean,
 ): [status: string, reason: string] {
   if (outcome.ended === "NOT_STARTED") return ["FAILED", "NOT_STARTED"];
-  if (outcome.tree !== "TERMINATED")
-    return ["INCONCLUSIVE", "PROCESS_TREE_UNKNOWN"];
+  // First, because it ends the consent whatever else is unknown.
   if (review?.violations.includes("CREDENTIAL_IN_FILES"))
     return ["REJECTED", "CREDENTIAL_IN_FILES"];
   if (leaked) return ["REJECTED", "CREDENTIAL_IN_OUTPUT"];
+  if (outcome.tree !== "TERMINATED")
+    return ["INCONCLUSIVE", "PROCESS_TREE_UNKNOWN"];
   if (outcome.ended !== "EXITED") return ["INCONCLUSIVE", outcome.ended];
   if (!report) return ["INCONCLUSIVE", "NO_FINAL_REPORT"];
   if (!review) return ["INCONCLUSIVE", "WORKTREE_UNREADABLE"];

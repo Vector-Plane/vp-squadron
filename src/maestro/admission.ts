@@ -114,6 +114,15 @@ function checkAgents(
     agents,
     "This command cannot run agent tasks. Use mission run or mission resume",
   );
+  // A provider without a place would hold back the tasks of every other one.
+  const named = tasks.filter(isAgentTask).flatMap((t) => t.agent.providers);
+  for (const provider of named) {
+    const places = agents.limits?.concurrent?.(provider) ?? 1;
+    check(
+      Number.isSafeInteger(places) && places > 0,
+      "Allow at least one call at a time for " + provider + ". Nothing ran",
+    );
+  }
   const active = agents.book.active(name);
   check(
     !active.length,
