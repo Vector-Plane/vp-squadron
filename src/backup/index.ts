@@ -64,7 +64,7 @@ const excludes = [
 const transferBytes = 16000000;
 type Bundle = ReturnType<typeof bundle>;
 
-function ownerOnly(path: string, dir: boolean) {
+export function ownerOnly(path: string, dir: boolean) {
   const stat = statSync(path);
   check(
     (dir ? stat.isDirectory() : stat.isFile()) &&
@@ -115,6 +115,18 @@ function sealedSource(file: string) {
 }
 
 export const backupFile = (file: string) => sealedSource(file) ?? file;
+
+// The recorded policy must allow everything that a restore does.
+export function restorable(spec: Data, id: string) {
+  const p = validatePolicy(spec.policies.governance);
+  for (const action of [...reads, "handoff.export", "backup.restore"]) {
+    const d = decideFromPolicy(p, spec.project, action, id);
+    check(
+      d.decision === "ALLOW" && spec.policyHash === d.policyHash,
+      "Restore blocked by policy or profile drift",
+    );
+  }
+}
 
 // Proves which file this is. The content stays unread and unverified.
 function sealedProof(file: string, id: string) {
@@ -226,14 +238,7 @@ export function restore(root: string, o: Data, file: string, execute: boolean) {
     createdAt,
   } = receive(file, o, true, execute);
   const { policies: cfg, project, sequence, head } = spec;
-  const p = validatePolicy(cfg.governance);
-  for (const action of [...reads, "handoff.export", "backup.restore"]) {
-    const d = decideFromPolicy(p, project, action, o.id);
-    check(
-      d.decision === "ALLOW" && spec.policyHash === d.policyHash,
-      "Restore blocked by policy or profile drift",
-    );
-  }
+  restorable(spec, o.id);
   const info = {
     project,
     id: o.id,

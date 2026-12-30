@@ -55,7 +55,8 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ One-time UTC scheduling | ✅ Supervisor drain | ✅ Missed-start diagnostics |
 | 🟡 Task scheduling | 🟡 Foreground supervisor | ✅ Local writer retries |
-| 🟡 Recurring schedules | 🟡 Independent watchdog | ✅ Stall detection |
+| ✅ Recurring schedules | 🟡 Independent watchdog | ✅ Stall detection |
+| ✅ Unserved schedule alert | | |
 | | ✅ Supervisor command receipts | ✅ Explicit takeover after a crash |
 | 🟡 Orphaned queue notice | ✅ Supervisor requests during external writes | ✅ Orphan pairing key recovery |
 | ✅ Seen mark for mission failures | ✅ Empty slot alert | |
@@ -98,7 +99,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Host diagnostics | ✅ Specialist model recommendations | 🟡 ASK preview |
 | 🟡 Agent capabilities | 🟡 Model routing | 🟡 Prompt optimization preview |
 | 🟡 Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
-| 🟡 Contained agent runs | 🟡 Agent spending consent | 🟡 Reviewed file list for agents |
+| ✅ Contained agent runs | 🟡 Agent spending consent | 🟡 Reviewed file list for agents |
 
 ### Knowledge & Continuous Learning
 

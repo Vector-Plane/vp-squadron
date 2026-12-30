@@ -3,10 +3,10 @@ import { basename, extname } from "node:path";
 import { Consent } from "../adapters/runner/consent.js";
 import { active, RunLedger, unresolved } from "../adapters/runner/ledger.js";
 import { hash, runtimePin, verify } from "../backup/bundle.js";
+import { backupFile, ownerOnly, restorable } from "../backup/index.js";
 import { homes } from "../config/local.js";
 import { commandPhase, openCommand } from "../domain/continuity.js";
-import { type Data, loadBundle, yaml } from "../domain/record.js";
-import { decideFromPolicy, validatePolicy } from "../governance/index.js";
+import { loadBundle, yaml } from "../domain/record.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
 import { orphanedQueues } from "../recovery/watch.js";
 import { journalCustody } from "../storage/custody.js";
@@ -263,18 +263,6 @@ function checkContent(
   verify({ ...local, integrity: hash(local) }, id, "Snapshot");
 }
 
-// The check that restore applies to the recorded policy.
-function policyKept(spec: Data, id: string) {
-  const policy = validatePolicy(spec.policies.governance);
-  const { decision, policyHash } = decideFromPolicy(
-    policy,
-    spec.project,
-    "backup.restore",
-    id,
-  );
-  return decision === "ALLOW" && policyHash === spec.policyHash;
-}
-
 type Group =
   "stopOpening" | "openInTarget" | "otherBuild" | "encrypted" | "unconfirmed";
 
@@ -318,8 +306,11 @@ export function compatibility(
       if (!trusted) return "unconfirmed";
       if (runtime !== after) return "otherBuild";
       const id = basename(file, ".yaml");
+      for (const path of [home, store]) ownerOnly(path, true);
+      ownerOnly(backupFile(file), false);
       checkContent(read, id);
-      return policyKept(spec, id) ? "openInTarget" : "otherBuild";
+      restorable(spec, id);
+      return "openInTarget";
     } catch {
       return "unconfirmed";
     }

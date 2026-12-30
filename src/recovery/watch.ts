@@ -149,6 +149,11 @@ const outcomes = {
     "REVIEW_SCHEDULE",
     "The supervisor stopped a recurring schedule and it starts nothing. Review its reason in schedule list. Then activate it again or end it.",
   ],
+  SCHEDULE_UNSERVED: [
+    "SUPERVISOR_ABSENT",
+    "DECIDE_SUPERVISOR_START",
+    "A recurring schedule is active and no supervisor is running, so its next occurrence will not start. Start maestro serve if you still want it. Otherwise hold or end the schedule.",
+  ],
   START_WINDOW_MISSED: [
     "REVIEW_REQUIRED",
     "REVIEW_MISSED_OCCURRENCE",
@@ -965,7 +970,11 @@ function assess(
       ? { reason: "DISPATCH_PENDING", mission: ready.mission }
       : { reason: "START_WINDOW_PENDING", mission: first.mission };
   }
-  return of("REVIEW_REQUIRED") ?? of("PAUSED") ?? { reason: "NO_PENDING_WORK" };
+  return (
+    of("REVIEW_REQUIRED") ??
+    of("SUPERVISOR_ABSENT") ??
+    of("PAUSED") ?? { reason: "NO_PENDING_WORK" }
+  );
 }
 
 type Attention = { mission: string | null; state: string; reason: Reason }[];
@@ -1078,6 +1087,10 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   for (const { name, reason } of held)
     if (reason !== "OPERATOR")
       findings.push({ reason: "SCHEDULE_HELD", mission: name });
+  if (checked && reply.status === "ABSENT")
+    for (const schedule of schedules ?? [])
+      if (awaitsSupervisor(schedule, checked.custody, now))
+        findings.push({ reason: "SCHEDULE_UNSERVED", mission: schedule.name });
   const finding =
     custody && !diverged(journal.status)
       ? custodyFinding(custody)
@@ -1142,6 +1155,28 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
     automaticAction: false,
   };
   return { finding, attention, facts };
+}
+
+// Whether a supervisor started now could still run an occurrence. The rules live
+// in maestro/recurrence, which this standalone observer cannot load.
+function awaitsSupervisor(s: Spec, custody: string, now: number) {
+  const anchor = Date.parse(s.anchor);
+  const step = s.everyMinutes * 60_000;
+  const until = Date.parse(s.until);
+  // An occurrence can start until its window closes.
+  const passed = Math.max(
+    now - s.windowMinutes * 60_000,
+    s.cursor ? Date.parse(s.cursor) : -Infinity,
+  );
+  const next =
+    anchor + Math.max(0, Math.floor((passed - anchor) / step) + 1) * step;
+  return (
+    s.state === "ACTIVE" &&
+    s.custody === custody &&
+    s.runs < s.maxRuns &&
+    now < until &&
+    next < until
+  );
 }
 
 // The sources are read one after another. Confirm anything that needs

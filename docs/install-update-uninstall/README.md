@@ -85,7 +85,7 @@ A snapshot opens only in a build with the same package file, protocol, catalogs 
 | `openInTarget` | The target has the code of the running installer and accepts the content, recorded build and policy |
 | `otherBuild` | Refused by the target and not written by the current release |
 | `encrypted` | The build is not readable without the key. Treat them as `stopOpening` if the current release wrote them |
-| `unconfirmed` | Damaged, renamed, unreadable or not comparable. The target may refuse them |
+| `unconfirmed` | Damaged, renamed, unreadable or not comparable, open to other users, sharing an ID with an encrypted copy, or with a recorded policy that blocks a restore. The target may refuse them |
 
 Older backups stay usable with the release that wrote them. It is kept under `distribution/releases/SHA256`. Run its `dist/cli/index.js` with Node to verify or restore. After the change, create and verify a new backup in each project. No backup is converted or deleted. Backups in `openInTarget` passed the content checks of restore. The other groups are sorted by recorded identifiers only, and no backup is compared with its creation receipt. Try a restore into an empty target before you depend on one.
 
