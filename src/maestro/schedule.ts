@@ -202,10 +202,14 @@ export function diagnose(value: unknown, sentAt: number) {
           ? "WRITER_LEASE_OBSERVED"
           : windows.some((w) => w.state === "DUE")
             ? "DUE_AWAITING_CLAIM"
-            : null;
+            : "orphanedQueues" in value && Number(value.orphanedQueues) > 0
+              ? "QUEUE_ORPHANED"
+              : null;
   return {
     status:
-      value.phase === "BLOCKED" || reason === "MISSED_START_WINDOW"
+      value.phase === "BLOCKED" ||
+      reason === "MISSED_START_WINDOW" ||
+      reason === "QUEUE_ORPHANED"
         ? "BLOCKED"
         : "OBSERVED",
     nextWriterCheck,
@@ -223,7 +227,9 @@ export function diagnose(value: unknown, sentAt: number) {
           ? "CHECK_JOURNAL_BEFORE_RETRY"
           : reason === "LEFTOVER_PAUSE_REQUEST"
             ? "RUN_MISSION_RESUME_THEN_RESTART_SUPERVISOR"
-            : "OBSERVE",
+            : reason === "QUEUE_ORPHANED"
+              ? "REVIEW_ORPHANED_QUEUE"
+              : "OBSERVE",
     agents: "UNKNOWN",
     providerUsage: "UNAVAILABLE",
   };

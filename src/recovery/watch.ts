@@ -2,10 +2,10 @@
 // Like inspect, it runs on Node built-ins alone so a broken application cannot
 // silence it. It never writes, signals, claims, renews, repairs or restarts.
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -131,6 +131,11 @@ const outcomes = {
     "REVIEW_REQUIRED",
     "REVIEW_BLOCKER",
     "The mission stopped as blocked and will not continue by itself. Review its reason and evidence in mission status. A blocked task needs a new mission ID.",
+  ],
+  QUEUE_ORPHANED: [
+    "REVIEW_REQUIRED",
+    "REVIEW_ORPHANED_QUEUE",
+    "Work is still listed in a queue saved for another journal, not the one in use here. The supervisor never runs or deletes it. Compare its missions with this journal and submit again what is still wanted. Then move the file named in queue.orphaned out of the Squadron state directory.",
   ],
   START_WINDOW_MISSED: [
     "REVIEW_REQUIRED",
@@ -428,13 +433,17 @@ type Queue = {
   held: boolean;
 };
 
-function readQueue(root: string, journal: Journal): Queue {
-  const file = join(
+const queueLimit = 32768;
+
+const queueFile = (root: string, journal: Journal) =>
+  join(
     stateDirectory(),
     "queue-" +
       sha(JSON.stringify([root, journal.custody, journal.genesis])) +
       ".json",
   );
+
+function readQueue(file: string): Queue {
   try {
     if (!lstatSync(file, { throwIfNoEntry: false }))
       return { status: "NONE_RECORDED", jobs: [], held: false };
@@ -442,7 +451,7 @@ function readQueue(root: string, journal: Journal): Queue {
     const text = readFileSync(file, "utf8");
     const value = JSON.parse(text);
     if (
-      text.length > 32768 ||
+      text.length > queueLimit ||
       ![1, 2].includes(value.version) ||
       typeof value.stalled !== "boolean" ||
       !Array.isArray(value.jobs) ||
@@ -474,6 +483,51 @@ function readQueue(root: string, journal: Journal): Queue {
   } catch {
     return { status: "UNREADABLE", jobs: [], held: false };
   }
+}
+
+// A queue file is named after its journal. When that journal is replaced, the
+// file stays behind and its work would never be mentioned again. Files saved
+// before the root was recorded count only if this journal still waits for one
+// of their missions. A mission finished here needs no review. The supervisor
+// applies the same rule.
+export function orphanedQueues(
+  own: string,
+  root: string,
+  stateOf: (mission: string) => unknown,
+) {
+  const directory = dirname(own);
+  let names: string[];
+  try {
+    names = readdirSync(directory).sort();
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    if (!/^queue-[0-9a-f]{64}\.json$/.test(name) || name === basename(own))
+      return [];
+    try {
+      const path = join(directory, name);
+      identity(path, false, true);
+      // The supervisor reads these too. A large file would stop its replies.
+      if (lstatSync(path).size > queueLimit) return [];
+      const value = JSON.parse(readFileSync(path, "utf8"));
+      if (value.root !== undefined && value.root !== sha(root)) return [];
+      const missions: string[] = value.jobs
+        .map((job: Spec) => job.mission)
+        .filter(
+          (mission: unknown) =>
+            typeof mission === "string" &&
+            missionId.test(mission) &&
+            (value.root !== undefined
+              ? stateOf(mission) !== "FINISHED"
+              : ["PLANNING", "SUSPENDED"].includes(String(stateOf(mission)))),
+        );
+      return missions.length ? [{ name, missions }] : [];
+    } catch {
+      // Without a readable owner it cannot be tied to this project.
+      return [];
+    }
+  });
 }
 
 type Reply = {
@@ -845,14 +899,29 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   const reply = await supervisor.observe(end);
   const journal = store.read();
   const checked = journal.status === "CHECKED" ? journal : null;
-  const queue: Queue = checked
-    ? readQueue(realpathSync("."), checked)
+  const root = realpathSync(".");
+  const file = checked && queueFile(root, checked);
+  const queue: Queue = file
+    ? readQueue(file)
     : { status: "UNKNOWN", jobs: [], held: false };
   const now = Date.now();
   // An imported mission belongs to the source, so its lease says nothing here.
   const custody = importCustody(".")?.status;
   const findings =
     checked && !custody ? assessMissions(checked, reply, queue, now) : [];
+  const orphaned =
+    file && !custody
+      ? orphanedQueues(
+          file,
+          root,
+          (mission) =>
+            checked.records.get("missions/" + mission + "/mission.yaml")?.spec
+              .state,
+        )
+      : [];
+  for (const { missions } of orphaned)
+    for (const mission of missions)
+      findings.push({ reason: "QUEUE_ORPHANED", mission });
   const finding =
     custody && !diverged(journal.status)
       ? custodyFinding(custody)
@@ -875,6 +944,7 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
       pending: known ? queue.jobs.length : null,
       claimed: known ? queue.jobs.filter((job) => job.claimed).length : null,
       nextDueAt: iso(due.length ? Math.min(...due) : null),
+      orphaned: orphaned.map(({ name }) => name),
     },
     journal: {
       status: journal.status,

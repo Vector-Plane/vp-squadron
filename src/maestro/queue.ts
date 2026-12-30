@@ -21,6 +21,7 @@ import { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { audit, enforce } from "../governance/index.js";
+import { orphanedQueues } from "../recovery/watch.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
 import type { Change, Lease, LeaseAdmission } from "../domain/journal.js";
@@ -234,6 +235,8 @@ export class MissionQueue {
       this.file,
       JSON.stringify({
         version: timed ? 2 : 1,
+        // Ties the file to this project after its journal is replaced.
+        root: digest(this.root),
         jobs: timed
           ? jobs.map((j) => ({ ...j, window: j.window ?? null }))
           : jobs,
@@ -242,6 +245,15 @@ export class MissionQueue {
       }),
     );
     this.jobs = jobs;
+  }
+  // Work left in the queue of a replaced journal. It is only counted.
+  private orphans(db: Journal) {
+    return orphanedQueues(
+      this.file,
+      this.root,
+      (mission) =>
+        db.records.get("missions/" + mission + "/mission.yaml")?.spec.state,
+    ).length;
   }
   private guard(db: Journal) {
     check(
@@ -418,6 +430,7 @@ export class MissionQueue {
         this.jobs.some(
           (j) => j.claimed && existsSync(new Maestro(db, j.mission).flag),
         ),
+      orphanedQueues: this.orphans(db),
       activeTasks: this.active ? observation.tasks.active : 0,
       executor: "native-local",
       agents: "UNKNOWN",
