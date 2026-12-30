@@ -205,7 +205,7 @@ export class Maestro implements MissionRecords {
     const writer = this.db.writerStatus();
     check(
       writer && writer.expires > Date.now(),
-      "No live executor to pause. Nothing is running now. A restarted supervisor can still recover a mission that it had claimed",
+      "No live executor to pause. The mission stays stopped until you use mission resume, unless a restarted supervisor recovers one that it had claimed",
     );
     check(
       writer.owner === this.get("mission").session,

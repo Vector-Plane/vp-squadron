@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import {
+  entryOf,
+  isSettled,
+  runRecords,
+  runStates,
+} from "../adapters/runner/usage.js";
 import { commandPhase, continuityView } from "../domain/continuity.js";
 import type { Data } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
@@ -73,6 +79,11 @@ function effects(db: Journal) {
       s.status === "PENDING"
     )
       add(path, s.status, "WORKSPACE_FILE_REVIEW");
+    else if (kind === "ToolResult" && path.startsWith(runRecords)) {
+      if (!runStates.has(s.status)) add(path, s.status);
+      else if (!isSettled(entryOf(s, "", null)))
+        add(path, s.status, "AGENT_CALLS_BLOCKED_UNTIL_SETTLE");
+    }
     // A reserved grant may already have produced its commit at the source.
     else if (kind === "Approval" && !decided.has(s.status)) add(path, s.status);
     else if (kind === "Budget")

@@ -2,6 +2,8 @@ import type { Data } from "../../domain/record.js";
 
 // Pure accounting of agent runs. All money is an integer of micro USD.
 
+export const runRecords = "operations/agent-runs/";
+
 export const bases = [
   // Reserved, but the journal change is not confirmed. Nothing has started.
   "INTENT",
@@ -53,6 +55,15 @@ export const sum = (entries: Iterable<Entry>) =>
 
 export const isSettled = ({ basis }: Entry) =>
   ["MEASURED", "DECLARED", "NOT_STARTED"].includes(basis);
+// Every state that a run record can have. A later build can add another.
+export const runStates: ReadonlySet<unknown> = new Set([
+  "RESERVED",
+  "DISPATCHED",
+  "FAILED",
+  "INCONCLUSIVE",
+  "REJECTED",
+  "REVIEW_REQUIRED",
+]);
 export const isActive = (entry: Entry, alive: Alive) =>
   ["INTENT", "RESERVED"].includes(entry.basis) && alive(entry);
 // The program may have been charged, and nobody is left to say how much.

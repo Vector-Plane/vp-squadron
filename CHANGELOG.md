@@ -38,3 +38,12 @@ Initial reference protocol and local runtime. Added static recognition, typed re
 - Moved the official symbol and rights statement to the footer. Added icon-based language and theme controls.
 - Added viewport and fullscreen task inspection, a grid list, shared paging and responsive non-modal action panels.
 - Kept explicit mission and guest confirmations local. The earlier Linux observations apply to their recorded digests only.
+
+## Mission recovery, protected backups and agent runs · unreleased
+
+- Missions stay resumable after a crash in the middle of a transition. A resumed pause keeps its attempt, and time spent paused no longer uses the budget.
+- Added supervisor commands with durable receipts, the offline `recovery watch` and live mission views with `observe watch`.
+- Added quarantine for restored and imported projects. `recovery release` reviews a copy and `recovery settle` closes requests that came from its source.
+- Added encrypted backups with an offline recovery key, and restore drills in a disposable copy. Large handoffs are supported.
+- Added experimental contained runs for local agent programs, off until you allow them, and a read-only editor extension preview that has not run in a real editor.
+- A release preview now lists agent calls with an open cost. An agent run status that this build does not know blocks the release.

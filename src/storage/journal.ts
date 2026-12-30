@@ -596,7 +596,10 @@ export class Journal implements MissionJournal {
           }
           check(repair && old && same(v, old), "Conflicting projection " + p);
         }
-        check(repair, "Missing projection " + p);
+        check(
+          repair,
+          "Missing projection " + p + ". Use runbook reconcile to restore it",
+        );
         atomic(path, yaml(r));
       };
       for (const e of batch ?? this.events) put(encode(e.spec.sequence), e);

@@ -12,12 +12,12 @@ import {
   isActive,
   isUnresolved,
   newer,
+  runRecords as records,
   sum,
   type Entries,
   type Entry,
 } from "./usage.js";
 
-const records = "operations/agent-runs/";
 type Lease = ReturnType<Journal["lease"]>;
 
 export const alive = ({ owner }: Entry) =>

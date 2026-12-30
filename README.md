@@ -591,7 +591,7 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 | Inspect a project | `discover --incremental`, `stack inspect --dry-run`, `knowledge query --scope project`, `docs status` |
 | Explain a decision | `agents list`, `route explain --role discovery --illustrate`, `spec validate --strict`, `adr list` |
 | Plan a graph | `mission simulate --file graph.yaml --dry-run`, `mission plan --mission ID --file graph.yaml` |
-| Track execution | `mission status --mission ID`, `checkpoint list --mission ID`, `events replay --after 0` |
+| Track execution | `mission status --mission ID`, `checkpoint list --mission ID`, `events replay --after 0`, `recovery watch --offline --json`, `observe watch` |
 | [Queue local missions](docs/operations/README.md#command-receipts) | `maestro serve --offline --execute`, `maestro submit --mission ID --offline --execute`, `maestro submit --mission ID --due-at UTC --latest-start UTC --offline --execute`, `maestro doctor --offline` |
 | [Try an agent run (experimental)](docs/adapters/README.md#experimental-agent-runs) | `agents allow`, `agents run --agent claude --file task.md --reach commit`, `agents settle --id ID --budget USD`, `agents clean --id ID`. Each is a preview until you add `--execute`. `agents allow` also needs `--digest SHA256`. |
 | [Back up and restore](docs/data-governance/README.md#encrypted-backups) | `backup key create --output FILE`, `backup create --id ID --encrypt`, `backup verify --id ID --identity FILE`, `backup drill --id ID --identity FILE`, `backup restore --target NEW_DIR --id ID --identity FILE --digest SHA256` |

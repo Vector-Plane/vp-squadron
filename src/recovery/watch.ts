@@ -251,6 +251,8 @@ type Finding = {
   mission?: string;
   deadline?: number;
   idleSince?: number;
+  // An open receipt from the source refuses every resume in this copy.
+  settle?: boolean;
 };
 
 const calm = new Set<string>([
@@ -261,8 +263,21 @@ const calm = new Set<string>([
   "PROGRESSING",
 ]);
 
+// Reasons whose next step can be a resume.
+const resumable = new Set<string>([
+  "MISSION_PAUSED",
+  "RECOVERY_INTERRUPTED",
+  "LEASE_EXPIRED",
+  "LEASE_RELEASED",
+  "LEASE_LOST",
+]);
+const settleFirst = [
+  "SETTLE_IMPORTED_RECEIPT",
+  "This mission cannot resume in this copy while a request from the source is open. List it with recovery settle, check it at the source and close it here first.",
+] as const;
+
 type Spec = Record<string, any>;
-type Row = { kind: string; spec: Spec; at: number };
+type Row = { kind: string; spec: Spec; at: number; first: number };
 type StoreFailure =
   | "JOURNAL_UNVERIFIED"
   | "JOURNAL_REWRITTEN"
@@ -285,6 +300,7 @@ class Store {
   private genesis = "";
   private custody = "";
   private lastEvent: number | null = null;
+  private imported = 0;
   private records = new Map<string, Row>();
   private failures = new FailureLedger();
   private writer: { owner: string; expires: number } | null = null;
@@ -321,6 +337,7 @@ class Store {
         custody: this.custody,
         lastEvent: this.lastEvent,
         records: this.records,
+        imported: this.imported,
         failures: this.failures,
         writer: this.writer,
       };
@@ -343,6 +360,7 @@ class Store {
     this.count = 0;
     this.head = "GENESIS";
     this.lastEvent = null;
+    this.imported = 0;
     this.records = new Map();
     this.failures = new FailureLedger();
     this.writer = null;
@@ -401,13 +419,20 @@ class Store {
     }
     for (const body of fresh) {
       const event = verifyEvent(body, ++this.count, this.head);
-      const { path, record, digest } = event.spec;
+      const { path, record, digest, action } = event.spec;
       this.head = digest;
       this.genesis ||= digest;
       const at = Date.parse(event.metadata.createdAt);
       this.lastEvent = Number.isFinite(at) ? at : null;
-      if (/^(missions|operations\/budgets)\//.test(path))
-        this.records.set(path, { kind: record.kind, spec: record.spec, at });
+      if (/^(missions|operations\/(budgets|center))\//.test(path))
+        this.records.set(path, {
+          kind: record.kind,
+          spec: record.spec,
+          at,
+          first: this.records.get(path)?.first ?? this.count,
+        });
+      if (action === "CUSTODY_RELEASED")
+        this.imported = Number(record.spec.import?.sequence ?? this.count);
       this.failures.add(event);
     }
     const [writer] = writers;
@@ -672,6 +697,23 @@ function pausePending(mission: string) {
   return !!lstatSync(".squadron/pause-" + mission, { throwIfNoEntry: false });
 }
 
+// Missions with a receipt that recovery settle would list. The same reading as
+// commandPhase and importedCommand in domain/continuity.
+function awaitingSettle({ records, imported }: Journal) {
+  const missions = new Set<unknown>();
+  for (const [path, { kind, spec, first }] of records)
+    if (
+      path.startsWith("operations/center/") &&
+      kind === "HostRecord" &&
+      spec.category === "control-command" &&
+      first <= imported &&
+      (["PENDING", "REVIEW_REQUIRED"].includes(spec.status) ||
+        (spec.status === "PAUSE_REQUESTED" && spec.outcome !== "PAUSED"))
+    )
+      missions.add(spec.mission);
+  return missions;
+}
+
 function missionsOf(journal: Journal) {
   const found: { name: string; state: string; session: string }[] = [];
   for (const [path, { kind, spec }] of journal.records) {
@@ -793,12 +835,19 @@ function assessMissions(
     held &&
     (writer.owner === claim?.claimed ||
       missions.some((m) => m.session === writer.owner));
+  const unsettled = awaitingSettle(journal);
   const findings: Finding[] = [];
   if (held && !identified) findings.push({ reason: "UNIDENTIFIED_WRITER" });
   for (const { name, state, session } of missions) {
     const mission = missionId.test(name) ? name : undefined;
     const add = (reason: Reason, deadline?: number, idleSince?: number) =>
-      findings.push({ reason, mission, deadline, idleSince });
+      findings.push({
+        reason,
+        mission,
+        deadline,
+        idleSince,
+        settle: unsettled.has(name) && resumable.has(reason),
+      });
     const claimed = claim?.mission === name;
     if (state === "SUSPENDED") {
       const recorded = journal.records.get(
@@ -921,6 +970,7 @@ function noticeOf(finding: Finding, attention: Attention | null) {
   return JSON.stringify([
     lease.includes(reason) ? "LEASE" : reason,
     mission,
+    !!finding.settle,
     attention
       ?.filter((other) => mission === null || other.mission !== mission)
       .map((other) => [other.mission, other.state]) ?? null,
@@ -934,7 +984,8 @@ function describe(
   attention: Attention | null = null,
   facts: object = {},
 ) {
-  const [state, action, advice] = outcomes[finding.reason];
+  const [state, ...step] = outcomes[finding.reason];
+  const [action, advice] = finding.settle ? settleFirst : step;
   const review = calm.has(state) && !!attention?.length;
   return {
     schemaVersion: 1,
