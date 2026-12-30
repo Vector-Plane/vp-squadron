@@ -185,7 +185,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Policy explanations | ✅ Tool authorization | 🟡 Session revocation |
 | 🟡 Approval tracking | ✅ Capability restrictions | ⬜ Device passkeys |
-| ⬜ Grant epochs | 🟡 Native process sandboxing | ⬜ Architecture Guardian |
+| ⬜ Grant epochs | ✅ Native process sandboxing | ⬜ Architecture Guardian |
 | | | ✅ Shared credential formats |
 
 </details>
@@ -245,9 +245,9 @@ You can use any of these tools independently. No native integration is required.
 
 | Resources | Usage | Budgets |
 | --- | --- | --- |
-| ✅ Runtime resource sampling | 🟡 Provider usage ledger | ✅ Mission budget estimates |
-| ✅ Concurrency limits | 🟡 Token attribution | 🟡 Cost reservations |
-| ✅ Resource conflicts | 🟡 Quota tracking | 🟡 Usage settlement |
+| ✅ Runtime resource sampling | ✅ Provider usage ledger | ✅ Mission budget estimates |
+| ✅ Concurrency limits | ✅ Token attribution | ✅ Cost reservations |
+| ✅ Resource conflicts | ✅ Quota tracking | ✅ Usage settlement |
 | | | ✅ Cross-project agent spending limit |
 
 ### Backup & Disaster Recovery
@@ -264,7 +264,7 @@ You can use any of these tools independently. No native integration is required.
 | Packaging | Lifecycle | Qualification |
 | --- | --- | --- |
 | ✅ Linux archive inspection | ✅ Installation planning | 🟡 Release readiness |
-| ✅ Candidate packaging | 🟡 Update and rollback | ✅ Software bill of materials |
+| ✅ Candidate packaging | ✅ Update and rollback | ✅ Software bill of materials |
 | ✅ Update preflight | | |
 | ⬜ Signed installers | ✅ Uninstall planning | ⬜ Platform certification |
 
