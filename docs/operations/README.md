@@ -82,7 +82,7 @@ squadron mission acknowledge --mission demo --reason "Known fixture gap"
 squadron mission acknowledge --mission demo --reason "Known fixture gap" --execute --confirm DIGEST
 ```
 
-The first command is a preview and writes nothing. Repeat it with the `confirm` value that it returns. The Control Center offers the same action as **Mark as seen**. Both use the same receipt, so a repeated request returns `UNCHANGED` and adds no event. After a crash, run `runbook reconcile` first.
+The first command is a preview and writes nothing. Repeat it with the `confirm` value that it returns. The Control Center offers the same action as **Mark as seen**. Both use the same receipt, so a repeated request returns `UNCHANGED` and adds no event, also when two arrive together. A request with another reason is refused, because the first one stays. After a crash, run `runbook reconcile` first.
 
 - The mark covers one failure, not the mission. If the mission blocks again, or another mission blocks, the alert returns.
 - The mission stays `BLOCKED`. Nothing is resolved, released, resumed or retried. `recovery watch` still counts it in `missions.blocked`, and also in `missions.acknowledged`.
@@ -123,7 +123,7 @@ The supervisor holds the schedule after `OCCURRENCE_BLOCKED`, `OUTCOME_UNKNOWN`,
 
 `recovery watch` reports `SCHEDULE_HELD` for a schedule that the supervisor held, and `SCHEDULE_UNSERVED` for an active one with an occurrence left while no supervisor is running. `schedule list` shows the state of each schedule and of the queue. A `HELD` queue starts nothing: an execution that had already begun failed or has an unknown result. Review it, use `maestro stop` and start `maestro serve` again.
 
-`schedule hold` pauses a schedule and `schedule end` retires it. History stays in the journal, so a name cannot be used again. Once either is recorded, nothing of that schedule starts, not even an occurrence that was already queued. Both are refused while a mission is running. To stop at once, use `maestro stop`, wait for it to end and repeat the command. It pauses the current mission and cancels all queued work. An interrupted occurrence follows the same review as any queued mission with a start window: the supervisor holds its queue and does not repeat it.
+`schedule hold` pauses a schedule and `schedule end` retires it. History stays in the journal, so a name cannot be used again. Once either is recorded, nothing of that schedule starts, not even an occurrence that was already queued. Both are refused while a mission is running. To stop at once, use `maestro stop`, wait for it to end and repeat the command. It pauses the current mission and cancels all queued work. After `maestro stop` the queue is empty and free, but the paused occurrence stays open. Later occurrences of that schedule are skipped as `PREVIOUS_OPEN` until you resume that mission and it finishes. After a crash of the supervisor during an occurrence, the next supervisor holds its queue for review. Neither repeats the interrupted occurrence.
 
 ## Choose who takes the next step
 

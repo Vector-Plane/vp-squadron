@@ -37,6 +37,14 @@ function current(db: Journal, mission: string) {
   return failure;
 }
 
+// The page asks only for the mark. A reason has to be the recorded one.
+function sameReason({ seen }: Failure, reason: string | undefined) {
+  need(
+    !seen || reason === undefined || seen.reason === reason,
+    "This failure is already marked and its reason cannot change. Nothing was recorded.",
+  );
+}
+
 // Marks one exact failure as seen by the owner. The receipt changes no mission,
 // so it neither resumes, retries nor resolves the work. The failure names its
 // own receipt, so a repeated request from any entry point finds the first one.
@@ -47,12 +55,10 @@ export function acknowledge(
   value?: unknown,
 ) {
   const reason = seenReason(value);
-  const unchanged = (failure: Failure) => ({
-    status: "UNCHANGED",
-    mission,
-    failure,
-    sequence: db.seq,
-  });
+  const unchanged = (failure: Failure) => {
+    sameReason(failure, reason);
+    return { status: "UNCHANGED", mission, failure, sequence: db.seq };
+  };
   db.follow();
   const failure = current(db, mission);
   need(
@@ -123,6 +129,7 @@ export function acknowledgeCommand(
     );
     return acknowledge(db, mission, failure.digest, reason);
   }
+  sameReason(failure, reason);
   const { checkpoint, resumeRefusal } = continuityView(db)(mission);
   const tasks = "missions/" + mission + "/tasks/";
   return {

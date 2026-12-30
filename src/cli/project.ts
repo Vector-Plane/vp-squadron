@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { continuityView } from "../domain/continuity.js";
 import { installExtension } from "../intelligence/registry.js";
 import { replay } from "../control-api/state.js";
@@ -84,6 +85,32 @@ interface ProjectCommand {
   group: ReturnType<typeof routeGroup>;
 }
 
+// The file check that comes before a command decides anything. Another process
+// can write while this one waits for the store, and its YAML files appear just
+// after its commit. New events mean another look. Without them, a file may be
+// late only if the last event was recent. Nothing of the command has run yet,
+// so nothing is repeated.
+const lateMs = 2000;
+async function caughtUp(db: Journal) {
+  const end = performance.now() + 10000;
+  const last = Date.parse(db.events.at(-1)?.metadata.createdAt ?? "");
+  const recent = Math.abs(Date.now() - last) < lateMs;
+  let until: number | undefined;
+  for (;;) {
+    try {
+      return db.project();
+    } catch (error) {
+      const { seq } = db;
+      db.follow();
+      const now = performance.now();
+      if (db.seq > seq) until = now + lateMs;
+      until ??= recent ? now + lateMs : now;
+      if (now >= Math.min(until, end)) throw error;
+      await wait(25);
+    }
+  }
+}
+
 export async function projectCommand({
   root,
   mission,
@@ -124,7 +151,7 @@ export async function projectCommand({
   let keep = false;
   try {
     if (isExchange) {
-      db.project();
+      await caughtUp(db);
 
       return await (
         await import("../exchange/index.js")
@@ -140,7 +167,6 @@ export async function projectCommand({
       );
       return replay(db, after);
     }
-    const records = [...db.records.values()];
     if (command === "runbook reconcile") {
       db.project(true);
       return db.index();
@@ -150,7 +176,7 @@ export async function projectCommand({
     // These check the files themselves, once they know that no mission runs.
     if (!/^mission (run|resume|autonomy|advance)$/.test(command))
       try {
-        db.project();
+        await caughtUp(db);
       } catch (error) {
         if (!command.startsWith("schedule ")) throw error;
         throw (await import("../maestro/schedules.js")).overtaken(error);
@@ -178,6 +204,7 @@ export async function projectCommand({
       settleCommands(db, { mission, takeover: () => resume });
       return await new Maestro(db, mission, agents).run(resume);
     };
+    const records = [...db.records.values()];
     const summary = trace(records);
     const by = (kind: string) => records.filter((r) => r.kind === kind);
     if (assuranceRoute || (command === "mission plan" && args.dry))
