@@ -46,9 +46,9 @@ You can use any of these tools independently. No native integration is required.
 
 | Authority | Storage | Structure |
 | --- | --- | --- |
-| 🟡 Project authority | ✅ Local mission journal | 🟡 Architecture fitness checks |
-| 🟡 Command authorization | 🟡 Runbook reconciliation | 🟡 Module dependency checks |
-| 🟡 Read-only MCP server | 🟡 Journal consistency checks | 🟡 Architecture decision records |
+| ✅ Project authority | ✅ Local mission journal | ✅ Architecture fitness checks |
+| ✅ Command authorization | ✅ Runbook reconciliation | ✅ Module dependency checks |
+| ✅ Read-only MCP server | ✅ Journal consistency checks | ✅ Architecture decision records |
 
 ### Autonomous Execution Fabric
 
@@ -81,9 +81,9 @@ You can use any of these tools independently. No native integration is required.
 
 | Discovery | Setup | Blueprints |
 | --- | --- | --- |
-| ✅ Project discovery | 🟡 Setup wizard | 🟡 Blueprint catalog |
-| 🟡 Technology detection | 🟡 Deployment profiles | 🟡 Node.js scaffolding |
-| 🟡 Workspace graph | 🟡 Configuration rollback | 🟡 Flutter web scaffolding |
+| ✅ Project discovery | ✅ Setup wizard | ✅ Blueprint catalog |
+| ✅ Technology detection | ✅ Deployment profiles | ✅ Node.js scaffolding |
+| ✅ Workspace graph | ✅ Configuration rollback | 🟡 Flutter web scaffolding |
 
 ### Skills & Specialists
 
@@ -97,8 +97,8 @@ You can use any of these tools independently. No native integration is required.
 
 | Harnesses | Selection | Assistance |
 | --- | --- | --- |
-| 🟡 Host diagnostics | ✅ Specialist model recommendations | 🟡 ASK preview |
-| 🟡 Agent capabilities | 🟡 Model routing | 🟡 Prompt optimization preview |
+| ✅ Host diagnostics | ✅ Specialist model recommendations | ✅ ASK preview |
+| ✅ Agent capabilities | 🟡 Model routing | ✅ Prompt optimization preview |
 | 🟡 Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
 | ✅ Contained agent runs | ✅ Agent spending consent | ✅ Reviewed file list for agents |
 
@@ -106,9 +106,9 @@ You can use any of these tools independently. No native integration is required.
 
 | References | Documentation | Learning |
 | --- | --- | --- |
-| ✅ Knowledge search | 🟡 Offline documentation | 🟡 Technology drift detection |
-| 🟡 Version matching | 🟡 Documentation portal | ⬜ Reviewed learning promotion |
-| 🟡 Source registry | 🟡 Public documentation export | ⬜ Outcome-based routing |
+| ✅ Knowledge search | ✅ Offline documentation | 🟡 Technology drift detection |
+| ✅ Version matching | ✅ Documentation portal | ⬜ Reviewed learning promotion |
+| ✅ Source registry | ✅ Public documentation export | ⬜ Outcome-based routing |
 | ✅ Operator lessons | ✅ Documentation query feedback | ⬜ Lessons for agents |
 
 </details>
