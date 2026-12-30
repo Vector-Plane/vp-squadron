@@ -50,6 +50,13 @@ export class AgentStart {
   private task(t: Task) {
     return this.run.records.get("tasks/" + t.id);
   }
+  // What the operator saw in the plan of this task.
+  private lessons(t: Task): string[] {
+    const { db, records } = this.run;
+    const plan = db.records.get(records.base + "simulation.yaml")?.spec;
+    const shown = plan?.agentTasks?.find((a: Data) => a.task === t.id);
+    return (shown?.lessons?.sent ?? []).map((l: Data) => String(l.digest));
+  }
   pending(t: Task) {
     return pending(this.run.db.records, this.run.records.name, t.id);
   }
@@ -122,6 +129,7 @@ export class AgentStart {
       task: t,
       ...{ attemptId, leg, provider, causedBy },
       baseRevision: run.mission.revision,
+      lessons: this.lessons(t),
       ceilings: {
         taskMicroUsd: micro(t.agent.totalUsd),
         missionMicroUsd: micro(run.graph.budgetUsd),

@@ -109,7 +109,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Knowledge search | ✅ Offline documentation | ✅ Technology drift detection |
 | ✅ Version matching | ✅ Documentation portal | ⬜ Reviewed learning promotion |
 | ✅ Source registry | ✅ Public documentation export | ⬜ Outcome-based routing |
-| ✅ Operator lessons | ✅ Documentation query feedback | ⬜ Lessons for agents |
+| ✅ Operator lessons | ✅ Documentation query feedback | 🟡 Lessons for agents |
 
 </details>
 

@@ -127,7 +127,12 @@ export const workingFiles =
 export function activeLessons(
   db: Ledger,
   sha256: FileDigest,
-  options: { paths?: readonly string[]; now?: number } = {},
+  options: {
+    paths?: readonly string[];
+    // Digests that the operator saw. Any other lesson waits for a new review.
+    reviewed?: readonly string[];
+    now?: number;
+  } = {},
 ) {
   const chosen: Data[] = [];
   const omitted: { id: string; reason: string }[] = [];
@@ -142,6 +147,10 @@ export function activeLessons(
     const files: string[] = s.appliesTo.map((f: Data) => f.path);
     if (options.paths && !files.some((f) => options.paths!.includes(f))) {
       leave("OUT_OF_SCOPE");
+      continue;
+    }
+    if (options.reviewed && !options.reviewed.includes(s.fingerprint)) {
+      leave("NOT_REVIEWED");
       continue;
     }
     const lesson = {
@@ -351,10 +360,23 @@ export function approveLesson(db: Journal, o: Data) {
       };
 }
 
+// The runs that received exactly this text. A revocation cannot take it back.
+const receivers = (db: ProjectView, fingerprint: string) =>
+  [...db.records]
+    .filter(([path]) => path.startsWith("operations/agent-runs/"))
+    .filter(([, { spec }]) =>
+      spec.context?.lessons?.sent.some((l: Data) => l.digest === fingerprint),
+    )
+    .map(([, { spec }]) => String(spec.run));
+
 export function revokeLesson(db: Journal, o: Data) {
   enforce(db, "docs.read", "lessons");
   const { spec } = found(db, o);
-  const view = { lesson: spec.lesson, digest: spec.fingerprint };
+  const view = {
+    lesson: spec.lesson,
+    digest: spec.fingerprint,
+    sentTo: receivers(db, spec.fingerprint),
+  };
   if (spec.state === "REVOKED") return { status: "UNCHANGED", ...view };
   save(db, { ...spec, state: "REVOKED" }, "LESSON_REVOKED", o.execute);
   return { status: o.execute ? "RECORDED" : "PREVIEW", ...view };
@@ -374,7 +396,7 @@ export function listLessons(db: Journal) {
       lesson: content(spec),
     })),
     contract:
-      "Operator advice, not proof or permission. No agent receives it in this build.",
+      "Operator advice, not proof or permission. An agent receives it only if the project opt-in sends lessons.",
   };
 }
 

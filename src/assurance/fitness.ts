@@ -14,6 +14,11 @@ const providers =
 const database =
   /^(?:node:sqlite|sqlite3?|better-sqlite3|pg|mysql2?|mongodb|@prisma\/client)(?:\/|$)/;
 
+const lessons = "src/knowledge/lessons.ts";
+// Advice never decides what a run may do, so these cannot read it.
+const authority =
+  /^src\/adapters\/runner\/(?:authorization|consent|egress|ledger|opt-in|sandbox|usage|workspace)\.ts$/;
+
 type Finding = { rule: string; paths: string[]; dependency?: string };
 type ImportGap =
   "UNKNOWN_IMPORT" | "UNRESOLVED_LOCAL_IMPORT" | "OUT_OF_SCOPE_IMPORT";
@@ -156,6 +161,8 @@ function inspect(root: string) {
         report({ rule: "PLUGIN_DATABASE", paths: [path], dependency: name });
       if (name.startsWith(".")) {
         const targets = localTargets(path, name).filter((t) => graph.has(t));
+        if (targets[0] === lessons && (core.test(path) || authority.test(path)))
+          report({ rule: "LESSON_AUTHORITY", paths: [path, lessons] });
         if (targets.length === 1) graph.get(path)!.add(targets[0]);
         else importGap("UNRESOLVED_LOCAL_IMPORT", site);
       } else if (name.startsWith("/") || name.startsWith("file:"))

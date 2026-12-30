@@ -93,6 +93,11 @@ export class Authorization {
       [authorize(db, program.id, limits).decision !== "ALLOW", "POLICY_DENY"],
       [unapproved, unapproved],
       [bounds.profile === "CI_CD", "PROFILE_CI_CD"],
+      [
+        limits.context.lessons &&
+          decide(db, "docs.read", "lessons").decision !== "ALLOW",
+        "LESSONS_DENIED",
+      ],
       [!host.sandbox, "SANDBOX_UNAVAILABLE"],
       [!launch, "PROGRAM_NOT_FOUND"],
       [text === null, "PROMPT_UNSUPPORTED_OR_SENSITIVE"],

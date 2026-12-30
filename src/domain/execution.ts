@@ -115,6 +115,8 @@ export interface RunRequest {
   inputs: RunInput[];
   // The run or decision subject that led to this one.
   causedBy: string | null;
+  // Digests of the lessons that the plan showed. No other lesson is sent.
+  lessons: string[];
   // Every earlier attempt and leg counts. null: the plan states no such limit.
   ceilings: { taskMicroUsd: number | null; missionMicroUsd: number | null };
 }
@@ -154,6 +156,8 @@ export interface AgentTasks {
     ceilingMicroUsd: number;
     // Only for a selection: how many files are offered, and why others are not.
     offered?: { files: number; omitted: Record<string, number> };
+    // Only if the opt-in sends lessons: their text, and why others are not sent.
+    lessons?: { sent: Data[]; omitted: Record<string, number>; digest: string };
   };
   // The part of prepare that starts no agent program and writes nothing.
   refusal(run: RunRequest): string | null;

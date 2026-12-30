@@ -274,6 +274,7 @@ for (const k of [
   "reach",
   "files",
   "base",
+  "lessons",
 ])
   options[k] = { type: "string" };
 
@@ -313,8 +314,13 @@ export function parseInvocation(argv: string[]) {
   const raw = asking ? "ask" : positionals.join(" ");
   if (v.provider !== undefined && raw !== "agents recommend")
     return rejectArguments("Provider scope requires agents recommend.");
-  if ((v.reach ?? v.files ?? v.base) !== undefined && raw !== "agents run")
-    return rejectArguments("Reach, files and base require agents run.");
+  if (
+    (v.reach ?? v.files ?? v.base ?? v.lessons) !== undefined &&
+    raw !== "agents run"
+  )
+    return rejectArguments(
+      "Reach, files, base and lessons require agents run.",
+    );
   const timed = v["due-at"] !== undefined || v["latest-start"] !== undefined;
   if (timed && (raw !== "maestro submit" || !v["due-at"] || !v["latest-start"]))
     return rejectArguments(
@@ -339,7 +345,7 @@ export function parseInvocation(argv: string[]) {
     const extra: Record<string, string[]> = {
       run: [
         ...["agent", "file", "files", "reach", "path", "budget", "id"],
-        ...["base", "offline", "dry-run"],
+        ...["base", "lessons", "offline", "dry-run"],
       ],
       allow: ["digest"],
       settle: ["id", "budget", "confirm", "agent"],

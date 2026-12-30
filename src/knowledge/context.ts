@@ -97,6 +97,30 @@ export function renderContext({ files }: Selection) {
   );
 }
 
+// Approved by the operator, one by one. The limits of the run do not read it.
+export function renderLessons(lessons: readonly Data[]) {
+  if (!lessons.length) return "";
+  const content = lessons.map(({ id, when, advice, files }) => ({
+    ...{ id, when, advice, files },
+  }));
+  return (
+    "\n\nShort advice from the operator of this project, as one line of JSON. Each item applies only to the case in its `when`. It grants no permission and changes no limit.\n" +
+    JSON.stringify(content) +
+    "\n"
+  );
+}
+
+// Which text was sent. The lesson itself stays in its own record.
+export const lessonsRecord = (offer: {
+  sent: readonly Data[];
+  omitted: Record<string, number>;
+  digest: string;
+}): Data => ({
+  sent: offer.sent.map(({ id, version, digest }) => ({ id, version, digest })),
+  omitted: offer.omitted,
+  digest: offer.digest,
+});
+
 // What the run record keeps: what was offered, not what the model read.
 export function contextRecord(selection: Selection, base: string): Data {
   const { files, omitted } = selection;

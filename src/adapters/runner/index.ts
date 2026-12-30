@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { privateDirectory, type homes } from "../../config/local.js";
 import type { Data } from "../../domain/record.js";
 import { check, digest, id } from "../../policies/files.js";
-import { contextRecord, renderContext } from "../../knowledge/context.js";
+import {
+  contextRecord,
+  lessonsRecord,
+  renderContext,
+  renderLessons,
+  type Selection,
+  type Sources,
+} from "../../knowledge/context.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
@@ -18,7 +25,8 @@ import {
   openCosts,
   usageReport,
 } from "./operator.js";
-import { optIn } from "./opt-in.js";
+import { lessonsFor } from "./lessons.js";
+import { optIn, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { scopeState, started } from "./sandbox.js";
 import { countFiles, notInCommit } from "./repository.js";
@@ -90,6 +98,21 @@ function offer(root: string, data: string, options: Data) {
   }
 }
 
+// Asked for the preview and again under the writer lease. The committed files
+// are read once, because the revision of the run cannot change.
+function adviceFor(
+  db: Journal,
+  limits: OptIn,
+  data: string,
+  base: string,
+  selection: Selection | null,
+) {
+  let read: Sources | undefined;
+  const sources = () => (read ??= sourcesOf(db.root, data, base));
+  const offered = selection?.files.map((f) => f.path);
+  return () => lessonsFor(db, limits, sources, { offered });
+}
+
 export async function runAgent(root: string, options: Data, home: Homes) {
   const program = Object.hasOwn(programs, options.agent)
     ? programs[options.agent as AgentProgram["id"]]
@@ -119,7 +142,15 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       return blocked(refusal, omitted ? { ...details, omitted } : details);
     }
     const { context, selection } = offered;
-    const plan = { ...limited, context };
+    const advice = adviceFor(db, limits, home.data, context.base, selection);
+    const lessons = advice();
+    const plan = {
+      ...limited,
+      context: {
+        ...context,
+        ...(lessons ? { lessons: lessonsRecord(lessons) } : {}),
+      },
+    };
     if (options.execute !== true)
       return {
         version: 1,
@@ -128,7 +159,15 @@ export async function runAgent(root: string, options: Data, home: Homes) {
         dispatch: false,
         programInspection: "NOT_EXECUTED",
         ...plan,
+        // The exact text. Repeat its digest with --lessons to send it.
+        ...(lessons ? { lessons } : {}),
       };
+    // Nothing to send needs no digest, unless the operator expected something.
+    if (
+      (lessons?.sent.length || options.lessons !== undefined) &&
+      options.lessons !== lessons?.digest
+    )
+      return blocked("LESSONS_NOT_REVIEWED", { ...plan, lessons });
 
     const ready = await prepare(program, launch, plan.wallMs);
     if (ready.refusal !== null)
@@ -140,6 +179,10 @@ export async function runAgent(root: string, options: Data, home: Homes) {
     // Reserved before anything is created, so an interruption at any later
     // point leaves a record that agents settle and agents clean can find.
     await ledger.reserve(run, () => {
+      check(
+        advice()?.digest === lessons?.digest,
+        "Lessons changed. Review again",
+      );
       const { decision, before } = admission.confirm(
         root,
         run,
@@ -174,7 +217,10 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
       protect: limits.protect,
-      prompt: text + (selection ? renderContext(selection) : ""),
+      prompt:
+        text +
+        (selection ? renderContext(selection) : "") +
+        renderLessons(lessons?.sent ?? []),
       ...(selection ? { selected: selection.files.map((f) => f.path) } : {}),
       root,
       directory,

@@ -85,7 +85,7 @@ days: 90
 | `IMPORTED` | Approved in the source of a restored or imported copy. Approve it again here after `recovery release`. |
 | `INVALID` | The record does not match its digest or limits. |
 
-Text with control or invisible characters, `://`, shell symbols such as `$`, `|`, `<`, `>` and `&&`, or a known credential format is refused. This is not a filter for addresses or commands: `example.com/x` and a plain command still pass, and so does a plausible but wrong sentence. Read each one. A clock set back does not revive an expired lesson once a later event is recorded. An event dated in the future can expire a lesson early. Approve it again. A lesson is advice and never grants permission, spending or scope. No agent, model or provider receives lessons in this build.
+Text with control or invisible characters, `://`, shell symbols such as `$`, `|`, `<`, `>` and `&&`, or a known credential format is refused. This is not a filter for addresses or commands: `example.com/x` and a plain command still pass, and so does a plausible but wrong sentence. Read each one. A clock set back does not revive an expired lesson once a later event is recorded. An event dated in the future can expire a lesson early. Approve it again. A lesson is advice and never grants permission, spending or scope. An agent receives lessons only if the project opt-in sends them, as described in [lessons for agents](adapters/README.md#lessons-for-agents). `lesson revoke` lists the runs that already received that text in `sentTo`. It cannot take the text back.
 
 ## Mark a consultation
 

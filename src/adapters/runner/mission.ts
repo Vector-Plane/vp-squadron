@@ -17,7 +17,9 @@ import type { Change, Lease } from "../../domain/journal.js";
 import { storable } from "../../domain/record.js";
 import {
   contextRecord,
+  lessonsRecord,
   renderContext,
+  renderLessons,
   selectContext,
   type Selection,
   type Sources,
@@ -29,7 +31,8 @@ import { Consent } from "./consent.js";
 import { execute, prepare } from "./execution.js";
 import { runDirectory } from "./index.js";
 import { active, RunLedger } from "./ledger.js";
-import { optIn } from "./opt-in.js";
+import { lessonsFor, type LessonOffer } from "./lessons.js";
+import { optIn, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { started } from "./sandbox.js";
 import { composed, sourcesOf } from "./sources.js";
@@ -125,6 +128,12 @@ class ProjectRuns {
   // Null when the task asked for every file.
   context({ agent, ...task }: AgentTask, base: string, diffs: Buffer[] = []) {
     if (reachOf({ agent, ...task }) === "commit") return null;
+    return selectContext(this.sources(base, diffs), {
+      paths: [...agent.paths, ...task.writes],
+      files: agent.files ?? [],
+    });
+  }
+  private sources(base: string, diffs: Buffer[]) {
     const { db, home } = this;
     const key = [base, ...diffs.map((diff) => digest(diff))].join();
     if (this.#sources?.key !== key)
@@ -132,9 +141,20 @@ class ProjectRuns {
         key,
         value: sourcesOf(db.root, home.data, base, diffs),
       };
-    return selectContext(this.#sources.value, {
-      paths: [...agent.paths, ...task.writes],
-      files: agent.files ?? [],
+    return this.#sources.value;
+  }
+  // The mission holds the journal writer from its preparation to its end, so no
+  // lesson can change between this answer and the reservation.
+  lessons(
+    limits: OptIn,
+    context: Selection | null,
+    base: string,
+    diffs: Buffer[] = [],
+    reviewed?: string[],
+  ) {
+    return lessonsFor(this.db, limits, () => this.sources(base, diffs), {
+      offered: context?.files.map((f) => f.path),
+      reviewed,
     });
   }
   // Every attempt and leg counts, with its reservation until its cost is known.
@@ -171,6 +191,7 @@ class ReadyRun implements PreparedRun {
     readonly resolved: Resolved,
     readonly login: Ready["login"],
     readonly context: Selection | null,
+    readonly lessons: LessonOffer | null,
     readonly accepted: Buffer[],
   ) {}
 }
@@ -188,9 +209,11 @@ class RunnerTasks implements AgentTasks {
     try {
       const base = Worktree.inspect(this.runs.db.root);
       const context = this.runs.context(task, base);
-      if (!context) return plan;
+      const lessons = this.runs.lessons(resolved.limits, context, base);
+      const shown = { ...plan, ...(lessons ? { lessons } : {}) };
+      if (!context) return shown;
       const { files, omitted } = context;
-      return { ...plan, offered: { files: files.length, omitted } };
+      return { ...shown, offered: { files: files.length, omitted } };
     } catch {
       return { ...plan, blockers: [...plan.blockers, "CONTEXT_UNAVAILABLE"] };
     }
@@ -229,9 +252,13 @@ class RunnerTasks implements AgentTasks {
     const { program, launch, plan, limits } = resolved;
     const start = runs.start(request, limits.protect);
     if ("refusal" in start) return { refusal: String(start.refusal) };
+    const { baseRevision: base } = request;
     let context: Selection | null;
+    let lessons: LessonOffer | null;
     try {
-      context = runs.context(task, request.baseRevision, start.diffs);
+      context = runs.context(task, base, start.diffs);
+      const reviewed = request.lessons;
+      lessons = runs.lessons(limits, context, base, start.diffs, reviewed);
     } catch {
       return { refusal: "CONTEXT_UNAVAILABLE" };
     }
@@ -243,17 +270,27 @@ class RunnerTasks implements AgentTasks {
       optInDigest: limits.digest,
       programVersion: ready.version,
       programDigest: digest(readFileSync(launch.entry)),
-      context: context
-        ? contextRecord(context, request.baseRevision)
-        : { version: 1, base: request.baseRevision, reach: "commit" },
+      context: {
+        ...(context
+          ? contextRecord(context, base)
+          : { version: 1, base, reach: "commit" }),
+        ...(lessons ? { lessons: lessonsRecord(lessons) } : {}),
+      },
       ...(start.tree ? { inputs: request.inputs, startTree: start.tree } : {}),
     };
     const intent = { request, ceilingMicroUsd: plan.ceilingMicroUsd, pins };
-    return new ReadyRun(intent, resolved, ready.login, context, start.diffs);
+    return new ReadyRun(
+      intent,
+      resolved,
+      ready.login,
+      context,
+      lessons,
+      start.diffs,
+    );
   }
   async execute(prepared: PreparedRun, signal: AbortSignal) {
     check(prepared instanceof ReadyRun, "Run was not prepared here");
-    const { resolved, login, intent, context, accepted } = prepared;
+    const { resolved, login, intent, context, lessons, accepted } = prepared;
     const { program, launch, text, plan, limits, choice } = resolved;
     const { run, baseRevision: base } = intent.request;
     const { root } = this.runs.db;
@@ -264,7 +301,10 @@ class RunnerTasks implements AgentTasks {
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
       protect: limits.protect,
-      prompt: text! + (context ? renderContext(context) : ""),
+      prompt:
+        text! +
+        (context ? renderContext(context) : "") +
+        renderLessons(lessons?.sent ?? []),
       ...(context ? { selected: context.files.map((f) => f.path) } : {}),
       directory: this.runs.directory(run),
     });

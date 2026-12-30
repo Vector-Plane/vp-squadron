@@ -124,6 +124,7 @@ function inspectAgents(
     const startsFrom = agentSources(g, t);
     agentTasks.push({
       ...{ task: t.id, reach: reachOf(t), ...planned?.offered },
+      ...(planned?.lessons ? { lessons: planned.lessons } : {}),
       // Each of them can receive the files, and the code of `startsFrom`.
       providers: t.agent.providers,
       ...(startsFrom.length ? { startsFrom } : {}),
