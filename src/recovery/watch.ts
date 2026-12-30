@@ -1005,10 +1005,13 @@ function assessMissions(
         const deadline = deadlineOf(journal, name, session);
         const pausing = !!mission && pausePending(mission);
         const idle = pausing ? null : idleSlotSince(journal, name, session);
+        const idleTooLong =
+          idle !== null && now - idle > longestIdleSlot ? idle : undefined;
         if (deadline === null) add("MISSION_UNREADABLE");
-        else if (now > deadline + grace) add("DEADLINE_PASSED", deadline);
-        else if (idle !== null && now - idle > longestIdleSlot)
-          add("SLOT_IDLE", deadline, idle);
+        else if (now > deadline + grace)
+          add("DEADLINE_PASSED", deadline, idleTooLong);
+        else if (idleTooLong !== undefined)
+          add("SLOT_IDLE", deadline, idleTooLong);
         else add(pausing ? "PAUSE_REQUESTED" : "WITHIN_DEADLINE", deadline);
       } else if (claimed && held && writer.owner === claim.claimed)
         add("ADMISSION");
@@ -1117,6 +1120,10 @@ function noticeOf(finding: Finding, attention: Attention | null) {
   ]);
 }
 
+// A passed deadline stays the reason when a slot was idle for too long as well.
+const alsoIdle =
+  " Work is also ready and a slot has been empty for over 60 seconds without a recorded reason.";
+
 type Kind = "SAMPLE" | "TRANSITION" | "END";
 function describe(
   kind: Kind,
@@ -1125,7 +1132,11 @@ function describe(
   facts: object = {},
 ) {
   const [state, ...step] = outcomes[finding.reason];
-  const [action, advice] = finding.settle ? settleFirst : step;
+  const [action, own] = finding.settle ? settleFirst : step;
+  const advice =
+    finding.reason === "DEADLINE_PASSED" && finding.idleSince !== undefined
+      ? own + alsoIdle
+      : own;
   const review = calm.has(state) && !!attention?.length;
   return {
     schemaVersion: 1,
