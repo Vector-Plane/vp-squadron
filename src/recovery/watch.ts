@@ -144,6 +144,11 @@ const outcomes = {
     "REVIEW_ORPHANED_QUEUE",
     "Work is still listed in a queue saved for another journal, not the one in use here. The supervisor never runs or deletes it. Compare its missions with this journal and submit again what is still wanted. Then move the file named in queue.orphaned out of the Squadron state directory.",
   ],
+  SCHEDULE_HELD: [
+    "REVIEW_REQUIRED",
+    "REVIEW_SCHEDULE",
+    "The supervisor stopped a recurring schedule and it starts nothing. Review its reason in schedule list. Then activate it again or end it.",
+  ],
   START_WINDOW_MISSED: [
     "REVIEW_REQUIRED",
     "REVIEW_MISSED_OCCURRENCE",
@@ -424,7 +429,7 @@ class Store {
       this.genesis ||= digest;
       const at = Date.parse(event.metadata.createdAt);
       this.lastEvent = Number.isFinite(at) ? at : null;
-      if (/^(missions|operations\/(budgets|center))\//.test(path))
+      if (/^(missions|operations\/(budgets|center|schedules))\//.test(path))
         this.records.set(path, {
           kind: record.kind,
           spec: record.spec,
@@ -476,7 +481,10 @@ type Queue = {
 
 const queueLimit = 32768;
 
-const queueFile = (root: string, journal: Journal) =>
+const queueFile = (
+  root: string,
+  journal: Pick<Journal, "custody" | "genesis">,
+) =>
   join(
     stateDirectory(),
     "queue-" +
@@ -526,6 +534,12 @@ function readQueue(file: string): Queue {
   }
 }
 
+// For the schedule list. HELD means that nothing is dispatched until a review.
+export function queueState(...of: Parameters<typeof queueFile>) {
+  const { status, held } = readQueue(queueFile(...of));
+  return status === "UNREADABLE" ? status : held ? "HELD" : "OPEN";
+}
+
 // A queue file is named after its journal. When that journal is replaced, the
 // file stays behind and its work would never be mentioned again. Files saved
 // before the root was recorded count only if this journal still waits for one
@@ -562,6 +576,11 @@ export function orphanedQueues(
             (value.root !== undefined
               ? stateOf(mission) !== "FINISHED"
               : ["PLANNING", "SUSPENDED"].includes(String(stateOf(mission)))),
+        );
+      // A replaced journal also leaves behind the schedules it was serving.
+      if (Array.isArray(value.schedules))
+        missions.push(
+          ...value.schedules.filter((s: unknown) => missionId.test(String(s))),
         );
       return missions.length ? [{ name, missions }] : [];
     } catch {
@@ -1048,6 +1067,17 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   for (const { missions } of orphaned)
     for (const mission of missions)
       findings.push({ reason: "QUEUE_ORPHANED", mission });
+  const schedules =
+    checked && !custody
+      ? [...checked.records]
+          .filter(([path]) => path.startsWith("operations/schedules/"))
+          .map(([, { spec }]) => spec)
+      : null;
+  const held = schedules?.filter((s) => s.state === "HELD") ?? [];
+  // A hold requested by the operator is only counted.
+  for (const { name, reason } of held)
+    if (reason !== "OPERATOR")
+      findings.push({ reason: "SCHEDULE_HELD", mission: name });
   const finding =
     custody && !diverged(journal.status)
       ? custodyFinding(custody)
@@ -1071,6 +1101,7 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
       status: queue.status,
       pending: known ? queue.jobs.length : null,
       claimed: known ? queue.jobs.filter((job) => job.claimed).length : null,
+      held: known ? queue.held : null,
       nextDueAt: iso(due.length ? Math.min(...due) : null),
       orphaned: orphaned.map(({ name }) => name),
     },
@@ -1090,6 +1121,10 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
             ? "HELD"
             : "EXPIRED",
       leaseExpiresAt: iso(checked?.writer?.expires || null),
+    },
+    schedules: schedules && {
+      active: schedules.filter((s) => s.state === "ACTIVE").length,
+      held: held.length,
     },
     missions: {
       planned: total("PLANNING"),

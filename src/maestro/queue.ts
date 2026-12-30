@@ -22,6 +22,7 @@ import { journalCustody } from "../storage/custody.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { audit, enforce } from "../governance/index.js";
 import { orphanedQueues } from "../recovery/watch.js";
+import { Occurrences, permitted } from "./occurrences.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
 import type { AgentSupport } from "../domain/execution.js";
@@ -40,6 +41,8 @@ import {
 
 type Job = {
   window?: StartWindow;
+  // The recurring schedule that this occurrence belongs to.
+  schedule?: string;
   mission: string;
   action: "submit" | "resume";
   expires: number;
@@ -135,6 +138,7 @@ export class MissionQueue {
   private closing = false;
   private draining = false;
   private wake?: NodeJS.Timeout;
+  private looking?: NodeJS.Timeout;
   private writerCheckAt: number | null = null;
   private writerRefusals = 0;
   // Waits between missions, for this instance only. A job loaded from the file
@@ -148,6 +152,7 @@ export class MissionQueue {
   private readonly custody: string;
   private readonly control: string;
   private readonly file: string;
+  private readonly occurrences: Occurrences;
   private readonly instance = randomUUID();
   private readonly started = new Date().toISOString();
   constructor(
@@ -158,6 +163,21 @@ export class MissionQueue {
   ) {
     admitWriter(root);
     this.custody = journalCustody(root);
+    this.occurrences = new Occurrences(root, this.custody, {
+      guard: (db) => this.guard(db),
+      waiting: (mission) => {
+        const job = this.jobs.find((j) => j.mission === mission);
+        return job ? (job.window?.missed ? "MISSED" : "QUEUED") : null;
+      },
+      submit: (db, schedule, mission, due, latest) =>
+        this.enqueue(db, "submit", mission, due, latest, schedule),
+      retire: (mission) =>
+        this.save(this.jobs.filter((j) => j.mission !== mission)),
+      unclaimed: () =>
+        this.jobs.flatMap((j) => (j.schedule && !j.claimed ? j.mission : [])),
+      full: () => this.jobs.length >= capacity,
+      changed: () => this.look(),
+    });
     const db = new Journal(root, false, true);
     try {
       this.file = safe(
@@ -215,12 +235,18 @@ export class MissionQueue {
               );
             } else delete j.window;
           } else check(!Object.hasOwn(j, "window"), "Unknown schedule version");
+          check(
+            j.schedule === undefined ||
+              (typeof j.schedule === "string" && j.window),
+            "Invalid schedule owner",
+          );
           ids.add(j.mission);
         }
         check(
           stored.jobs.filter((j: Job) => j.claimed !== null).length <= 1,
           "Multiple owners",
         );
+        this.occurrences.restore(stored.started ?? {});
         this.stalled = stored.stalled;
         if (stored.last) {
           const { state, sequence } = stored.last;
@@ -247,6 +273,8 @@ export class MissionQueue {
         version: timed ? 2 : 1,
         // Ties the file to this project after its journal is replaced.
         root: digest(this.root),
+        schedules: this.occurrences.active,
+        started: this.occurrences.started,
         jobs: timed
           ? jobs.map((j) => ({ ...j, window: j.window ?? null }))
           : jobs,
@@ -454,6 +482,7 @@ export class MissionQueue {
     mission: string,
     due?: string,
     latest?: string,
+    schedule?: string,
   ) {
     const queued = this.jobs.find((j) => j.mission === mission);
     const { plan, binding } = admission(
@@ -500,6 +529,7 @@ export class MissionQueue {
         : undefined;
     const job: Job = {
       ...(window ? { window } : {}),
+      ...(schedule ? { schedule } : {}),
       action: verb,
       mission,
       binding: scheduleBinding(binding, window),
@@ -567,6 +597,14 @@ export class MissionQueue {
         ),
       );
   }
+  // The journal changed on disk. Wait a moment, so one commit is one look.
+  private look() {
+    if (this.busy || this.closing || this.draining) return;
+    this.looking ??= setTimeout(() => {
+      this.looking = undefined;
+      this.start();
+    }, 200).unref();
+  }
   start() {
     clearTimeout(this.wake);
     if (this.busy || this.closing || this.draining) return;
@@ -583,7 +621,7 @@ export class MissionQueue {
         return;
       }
     }
-    if (this.stalled || !this.jobs.length) return;
+    if (this.stalled) return;
     const now = Date.now();
     try {
       this.reconcile(now);
@@ -598,15 +636,23 @@ export class MissionQueue {
         (j) => !j.window || (!j.window.missed && now >= j.window.due),
       );
     if (!job) {
-      const due = Math.min(
-        ...this.jobs.map((j) =>
-          j.window && !j.window.missed ? j.window.due : Infinity,
-        ),
+      const known = String(this.occurrences.active);
+      const next = this.occurrences.advance();
+      try {
+        if (known !== String(this.occurrences.active)) this.save(this.jobs);
+      } catch {
+        this.stalled = true;
+        return;
+      }
+      const dated = this.jobs.flatMap((j) =>
+        j.window && !j.window.missed ? j.window.due : [],
       );
+      if (dated.length) dated.push(Date.now() + 1000);
+      const due = Math.min(next, ...dated);
       if (Number.isFinite(due))
         this.wake = setTimeout(
           () => this.start(),
-          Math.max(1, Math.min(1000, due - Date.now())),
+          Math.max(1, due - Date.now()),
         );
       return;
     }
@@ -620,7 +666,7 @@ export class MissionQueue {
       try {
         result = await this.perform(job);
       } catch {
-        if (this.closing) return;
+        if (this.closing || this.dropped(job.mission)) return;
         // Never remove a failed or uncertain claim. Only a durably parked,
         // unclaimed occurrence allows unrelated dispatch to proceed.
         this.reconcile(Date.now());
@@ -645,6 +691,21 @@ export class MissionQueue {
       if (this.closing || this.draining) this.closed();
       else setImmediate(() => this.start());
     }
+  }
+  // An occurrence without a claim and without a receipt never started. It only
+  // leaves the queue. Its schedule finds the plan unused and records why.
+  private dropped(mission: string) {
+    const job = this.jobs.find((j) => j.mission === mission);
+    if (!job?.schedule || job.claimed) return false;
+    check(journalCustody(this.root) === this.custody, "Host changed");
+    const db = new Journal(this.root, false, true);
+    try {
+      if (db.records.has(commandPath(receiptKey(job)))) return false;
+    } finally {
+      db.close();
+    }
+    this.save(this.jobs.filter((j) => j !== job));
+    return true;
   }
   // Observe contention only before the first claim. This connection has
   // no write access and cannot renew, release or borrow another lease.
@@ -831,6 +892,7 @@ export class MissionQueue {
   }
   // Refuses an intent that no longer matches its mission.
   private checkIntent(db: Journal, j: Job, plan: Data, resume: boolean) {
+    this.checkSchedule(db, j);
     if (j.claimed !== null)
       check(
         !j.window &&
@@ -850,6 +912,10 @@ export class MissionQueue {
         !continuityView(db)(j.mission).resumeRefusal,
         "Checkpoint requires review",
       );
+  }
+  // The consent of the operator can end while an occurrence waits.
+  private checkSchedule(db: Journal, j: Job) {
+    check(!j.schedule || permitted(db, j.mission), "Schedule not active");
   }
   // Runs under the lease of the new execution, before its first commit.
   private claim(
@@ -877,6 +943,8 @@ export class MissionQueue {
     check(Date.now() < j.expires && !pausing(), "Stale claim");
     const now = Date.now();
     check(this.jobs.includes(j), "Intent changed");
+    // No other writer can hold or end the schedule while this lease lasts.
+    this.checkSchedule(db, j);
     check(
       !j.window ||
         (!j.window.missed && now >= j.window.due && now < j.window.latest),

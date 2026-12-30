@@ -25,6 +25,7 @@ import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
+import { scheduleCommand } from "../maestro/schedules.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
@@ -131,6 +132,7 @@ export async function projectCommand({
       command,
     ) &&
       !execute) ||
+    (command.startsWith("schedule ") && !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && importCustody(root) !== null);
   const db = new Journal(root, false, readOnly);
@@ -182,6 +184,8 @@ export async function projectCommand({
       );
     if (command.startsWith("lesson "))
       return lessonCommand(db, command, args, input);
+    if (command.startsWith("schedule "))
+      return scheduleCommand(db, positionals[1], args, input);
     if (skillRoute) return await skillsCommand(db, command, args);
     if (pluginRoute) return await pluginsCommand(db, command, args);
     if (hostRoute) return await hostsCommand(db, command, args);

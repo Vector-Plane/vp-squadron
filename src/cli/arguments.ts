@@ -119,6 +119,34 @@ function validLessonArgs(raw: string, flags: Record<string, unknown>) {
   );
 }
 
+const recurrence = ["start", "every", "window", "until", "runs"];
+// Options that only some commands accept. One list, because --window is shared.
+const reserved: Record<string, string[]> = {
+  ...Object.fromEntries(recurrence.map((k) => [k, ["schedule plan"]])),
+  window: ["schedule plan", "agents limit"],
+  calls: ["agents limit"],
+};
+const scheduleOptions: Record<string, string[]> = {
+  "schedule list": [],
+  "schedule plan": ["id", "file", ...recurrence],
+  "schedule activate": ["id"],
+  "schedule hold": ["id"],
+  "schedule end": ["id"],
+};
+function validScheduleArgs(raw: string, flags: Record<string, unknown>) {
+  const required = scheduleOptions[raw];
+  if (!required) return false;
+  const allowed = ["target", "json", "offline", "non-interactive", ...required];
+  if (required.length) allowed.push("execute");
+  if (raw === "schedule activate") allowed.push("confirm");
+  return (
+    required.every((k) => String(flags[k] ?? "").trim()) &&
+    Object.keys(flags).every((k) => allowed.includes(k)) &&
+    (raw !== "schedule activate" ||
+      !!flags.execute === (flags.confirm !== undefined))
+  );
+}
+
 const options: Record<string, { type: "boolean" | "string" }> = {};
 for (const k of [
   "help",
@@ -177,6 +205,11 @@ for (const k of [
   "after",
   "due-at",
   "latest-start",
+  "start",
+  "every",
+  "window",
+  "until",
+  "runs",
   "id",
   "mission",
   "provider",
@@ -195,7 +228,6 @@ for (const k of [
   "text",
   "useful",
   "successor",
-  "window",
   "calls",
   "answer",
   "decision",
@@ -291,8 +323,13 @@ export function parseInvocation(argv: string[]) {
     )
       return rejectArguments("Use the documented agent run arguments once.");
   }
-  if ((v.window ?? v.calls) !== undefined && raw !== "agents limit")
-    return rejectArguments("Use --window and --calls with agents limit.");
+  const stray = Object.keys(reserved).find(
+    (k) => v[k] !== undefined && !reserved[k].includes(raw),
+  );
+  if (stray)
+    return rejectArguments(
+      "--" + stray + " requires " + reserved[stray].join(" or ") + ".",
+    );
 
   if (
     (/^intent (approve|reject|history)\b/.test(raw) &&
@@ -414,6 +451,11 @@ export function parseInvocation(argv: string[]) {
       reason: "Use the documented mission and checkpoint arguments once.",
     };
   }
+  if (
+    /^schedule\b/.test(raw) &&
+    (duplicateOption || !validScheduleArgs(raw, v))
+  )
+    return rejectArguments("Use the documented schedule arguments once.");
   if (raw === "setup" || raw.startsWith("config ") || !raw) {
     const allowed = new Set(["non-interactive", "json", "dry-run", "plan"]);
     if (!raw) allowed.add("target");

@@ -88,6 +88,39 @@ The first command is a preview and writes nothing. Repeat it with the `confirm` 
 
 Only a blocked mission can be marked. Stalled work, a held queue and a missed start window keep their alerts.
 
+## Recurring schedules
+
+A schedule runs the same local mission again at a fixed UTC interval. It starts as a draft, and nothing runs until you activate it.
+
+```sh
+squadron schedule plan --id nightly --file graph.yaml --start 2027-01-10T03:00:00.000Z --every 1440 --window 30 --until 2027-01-20T00:00:00.000Z --runs 9 --execute
+squadron schedule activate --id nightly
+squadron schedule activate --id nightly --execute --confirm DIGEST
+```
+
+- The interval is 15 minutes or more. `--until` is at most 30 days away. `--runs` limits how many occurrences are started. All of them are required.
+- It works only while `maestro serve` runs in this project. It installs no timer or background service.
+- Each occurrence is its own mission, such as `nightly-20270110T0300`, planned from the source at that moment, with its own limits, receipt and start window.
+- Only `inventory`, `digest` and `wait` tasks are accepted. Agent tasks and handoffs are refused.
+- Times are UTC, so the local hour moves by one when daylight saving changes. A clock that goes back repeats nothing. After a clock that jumped ahead is corrected, the schedule waits until time catches up.
+
+One occurrence at most can wait. A missed one never runs late, and `schedule list` counts the skipped ones by reason. A skipped occurrence does not stop the next one.
+
+| Reason | Meaning |
+| --- | --- |
+| `NOT_SERVED` | No supervisor handled the start window. |
+| `START_REFUSED` | Another writer, a full queue or an unreadable source prevented every attempt in the window. It does not use up one of the `--runs`. |
+| `PREVIOUS_OPEN` | The previous occurrence was still waiting, running or paused. |
+| `NOT_STARTED` | It was queued but never began: another writer was busy, its window ended, its plan no longer matched, or `maestro stop` or a new activation cancelled it. |
+| `SOURCE_CHANGED` | The source changed between its plan and its start. |
+| `ALREADY_RUN` | Its mission had already been started by hand. |
+
+The supervisor holds the schedule after `OCCURRENCE_BLOCKED`, `OUTCOME_UNKNOWN`, `POLICY_CHANGED`, `DEFINITION_CHANGED`, `PLAN_BLOCKED`, `MISSION_ID_TAKEN` or `JOURNAL_REPLACED`. It never resumes by itself. Review the reason and activate the schedule again, which is a new consent. `JOURNAL_REPLACED` also covers an older journal put back in place. When the journal file was replaced, `QUEUE_ORPHANED` also names the schedule.
+
+`recovery watch` reports `SCHEDULE_HELD` for a schedule that the supervisor held. `schedule list` shows the state of each schedule and of the queue. A `HELD` queue starts nothing: an execution that had already begun failed or has an unknown result. Review it, use `maestro stop` and start `maestro serve` again.
+
+`schedule hold` pauses a schedule and `schedule end` retires it. History stays in the journal, so a name cannot be used again. Once either is recorded, nothing of that schedule starts, not even an occurrence that was already queued. Both are refused while a mission is running. To stop at once, use `maestro stop`, wait for it to end and repeat the command. It pauses the current mission and cancels all queued work. An interrupted occurrence follows the same review as any queued mission with a start window: the supervisor holds its queue and does not repeat it.
+
 ## Check a mission before resuming
 
 From the authorized project directory, replace `demo` with the mission ID.

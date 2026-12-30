@@ -135,6 +135,14 @@ cd into the approved workspace first. --target must be an existing descendant or
   maestro submit --mission ID --due-at UTC --latest-start UTC --offline --execute
     One local claim window, UTC ISO with milliseconds and Z, within 16h.
     Missed windows require manual review. Closing the client leaves work queued.
+  schedule plan --id NAME --file graph.yaml --start UTC --every MINUTES
+    --window MINUTES --until UTC --runs N [--execute]
+    Draft a recurring local mission. Every 15 minutes or more, for up to 30 days.
+  schedule activate --id NAME [--execute --confirm DIGEST]
+    Preview the next dates, then consent to them. Also resumes a held schedule.
+  schedule hold|end --id NAME [--execute]   pause it, or retire it for good
+  schedule list                         state, next dates and skipped starts
+    Runs only while maestro serve is running. A missed start never runs late.
   maestro doctor --offline              inspect timing and required intervention
   maestro drain --offline --execute     finish current work and retain queue for restart
   maestro pause|stop --offline --execute   pause current work or cancel queue and drain

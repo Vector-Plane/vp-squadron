@@ -1,0 +1,165 @@
+import { simulate } from "../assurance/planning.js";
+import { unresolvedCommands } from "../domain/continuity.js";
+import type { Data } from "../domain/record.js";
+import { audit, enforce } from "../governance/index.js";
+import type { Graph } from "../graph/index.js";
+import { check, digest } from "../policies/files.js";
+import { queueState } from "../recovery/watch.js";
+import { journalCustody } from "../storage/custody.js";
+import type { Journal } from "../storage/journal.js";
+import { limits, type Loop } from "./index.js";
+import { schedules } from "./occurrences.js";
+import {
+  activated,
+  defineSchedule,
+  intact,
+  iso,
+  latestStart,
+  occurrenceMission,
+  schedulePath,
+  skip,
+  upcoming,
+  type Schedule,
+} from "./recurrence.js";
+
+// Operator commands. They only record consent. The supervisor starts work.
+
+const describe = (s: Schedule, now: number) => ({
+  name: s.name,
+  state: s.state,
+  reason: s.reason,
+  everyMinutes: s.everyMinutes,
+  windowMinutes: s.windowMinutes,
+  until: s.until,
+  runs: s.runs,
+  maxRuns: s.maxRuns,
+  last: s.last,
+  skipped: s.skipped,
+  lastSkip: s.lastSkip,
+  next:
+    s.state === "ENDED"
+      ? []
+      : upcoming(s, now, Math.min(3, s.maxRuns - s.runs)).map((due) => ({
+          mission: occurrenceMission(s.name, due),
+          dueAt: iso(due),
+          latestStart: iso(latestStart(s, due)),
+        })),
+});
+
+export function scheduleCommand(
+  db: Journal,
+  verb: string,
+  o: Data,
+  input: () => Data,
+) {
+  const now = Date.now();
+  if (verb === "list") {
+    enforce(db, "mission.inspect", "journal");
+    const queue = queueState(db.root, {
+      custody: journalCustody(db.root),
+      genesis: db.events[0].spec.digest,
+    });
+    return {
+      queue,
+      nextAction:
+        queue === "HELD"
+          ? "The supervisor holds its queue, so no schedule runs. Check maestro doctor and mission status. Then use maestro stop and start maestro serve again"
+          : null,
+      schedules: schedules(db).map((s) => describe(s, now)),
+    };
+  }
+  const name = String(o.id);
+  const execute = !!o.execute;
+  const path = schedulePath(name);
+  const stops = verb === "hold" || verb === "end";
+  const decision = enforce(db, stops ? "mission.pause" : "mission.plan", name);
+  const record = (next: Schedule) => {
+    if (execute)
+      db.commit([
+        audit(db, decision),
+        db.change(
+          path,
+          "Operation",
+          "schedule-" + name,
+          next,
+          "SCHEDULE_" + next.state,
+        ),
+      ]);
+    return {
+      status: execute ? "RECORDED" : "DRY_RUN",
+      ...describe(execute ? next : (current ?? next), now),
+    };
+  };
+  if (stops && execute)
+    check(
+      (db.writerStatus()?.expires ?? 0) <= now,
+      "A mission or another writer is active, so nothing was recorded. To stop now, use maestro stop, wait for it to end and repeat this command. It pauses the current mission and cancels queued work",
+    );
+  const current = db.records.get(path)?.spec as Schedule | undefined;
+  if (verb === "plan") {
+    check(!current, "Schedule names are not reused. Choose another name");
+    const { loop = limits, ...graph } = input();
+    const next = defineSchedule(
+      { ...o, name },
+      graph as Graph,
+      loop as Loop,
+      now,
+    );
+    const { blockers } = simulate(db, next.graph, next.loop, name);
+    if (blockers.length) return { status: "BLOCKED", blockers };
+    return record(next);
+  }
+  check(current, "Unknown schedule");
+  check(current.state !== "ENDED", "This schedule ended. Plan a new one");
+  if (verb === "hold") {
+    check(current.state === "ACTIVE", "Only an active schedule can be held");
+    return record({ ...current, state: "HELD", reason: "OPERATOR" });
+  }
+  if (verb === "end")
+    return record({ ...current, state: "ENDED", reason: "OPERATOR" });
+  check(verb === "activate", "Unknown command. See --help");
+  check(current.state !== "ACTIVE", "This schedule is already active");
+  check(intact(current), "The recorded schedule changed. Plan a new one");
+  enforce(db, "mission.run", name);
+  const { last } = current;
+  const state =
+    last &&
+    db.records.get("missions/" + last.mission + "/mission.yaml")?.spec.state;
+  // Consent covers later instants only. One that was still waiting is over.
+  const waiting = state === "PLANNING" && !last!.notStarted;
+  const next = activated(
+    waiting
+      ? {
+          ...skip(current, Date.parse(last!.due), { NOT_STARTED: 1 }),
+          last: { ...last!, notStarted: true },
+        }
+      : current,
+    now,
+    decision.policyHash,
+    journalCustody(db.root),
+  );
+  check(
+    upcoming(next, now, 1).length && next.runs < next.maxRuns,
+    "No occurrence is left. Plan a new schedule",
+  );
+  // Consent covers the work and limits, the policy, this journal and the
+  // situation under review.
+  const confirm = digest(
+    JSON.stringify([
+      current.definition,
+      current.state,
+      current.reason,
+      current.runs,
+      next.policyHash,
+      next.custody,
+    ]),
+  );
+  if (!execute) return { ...record(next), tasks: current.graph.tasks, confirm };
+  check(o.confirm === confirm, "Review the preview and repeat its digest");
+  const failed =
+    last &&
+    (state === "BLOCKED" || unresolvedCommands(db.records, last.mission) > 0);
+  return record(
+    failed ? { ...next, last: { ...next.last!, reviewed: true } } : next,
+  );
+}
