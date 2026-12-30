@@ -9,6 +9,7 @@ import { check, safe, pkg, digest } from "../policies/files.js";
 import { decide, enforce, audit } from "../governance/index.js";
 import { Journal } from "../storage/journal.js";
 import { admitWriter } from "../storage/quarantine.js";
+import { acknowledge, AcknowledgeRefusal } from "../maestro/acknowledge.js";
 import { Maestro } from "../maestro/index.js";
 import {
   command as change,
@@ -84,6 +85,7 @@ const actions = new Map([
   ["resume", "mission.resume"],
   ["pause", "mission.pause"],
   ["handoff", "handoff.export"],
+  ["acknowledge", "report.write"],
 ]);
 type Active = { lease: ReturnType<Journal["lease"]>; paused?: boolean };
 async function perform(
@@ -94,15 +96,20 @@ async function perform(
 ) {
   const { action, id, sequence, mission } = payload;
   const operation = actions.get(action);
-  const needsMission = ["plan", "run", "resume", "pause"].includes(action);
+  const marking = action === "acknowledge";
+  const needsMission =
+    marking || ["plan", "run", "resume", "pause"].includes(action);
   if (
     !operation ||
     !Number.isSafeInteger(sequence) ||
     typeof id !== "string" ||
     !/^[a-zA-Z0-9_-]{1,64}$/.test(id) ||
     Object.keys(payload).some(
-      (k) => !["id", "action", "sequence", "mission"].includes(k),
+      (k) =>
+        !["id", "action", "sequence", "mission"].includes(k) &&
+        !(marking && ["failure", "reason"].includes(k)),
     ) ||
+    (marking && typeof payload.failure !== "string") ||
     (needsMission
       ? typeof mission !== "string" ||
         !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(mission)
@@ -120,6 +127,19 @@ async function perform(
       error: "Restricted by project policy",
       decision: decision.decision,
     });
+  if (marking)
+    try {
+      const { status, sequence } = acknowledge(
+        db,
+        mission,
+        payload.failure,
+        payload.reason,
+      );
+      return json(res, 200, { status, sequence });
+    } catch (error) {
+      if (!(error instanceof AcknowledgeRefusal)) throw error;
+      return json(res, 409, { error: error.message, sequence: db.seq });
+    }
   const key = digest(id).slice(0, 32),
     path = commandPath(key);
   let before = db.records.get(path);

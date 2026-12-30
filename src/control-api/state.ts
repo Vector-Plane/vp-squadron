@@ -12,6 +12,7 @@ import { installations, harnesses } from "../hosts/discovery.js";
 import { decide, enforce } from "../governance/index.js";
 import { reviewCoverage } from "../specs/index.js";
 import { gates } from "../quality/index.js";
+import { failures } from "../recovery/inspect.js";
 
 // No generic record serialization. Project data is untrusted even for a local operator.
 const label = (s: unknown) =>
@@ -279,7 +280,11 @@ export function snapshot(db: Journal, after: number = 0) {
   const stack = read("discovery/technology-stack").coverage ?? {};
   const allowed = (action: string) =>
     decide(db, action, "control-center").decision === "ALLOW";
-  const missions = missionProjection(db, records);
+  const ledger = failures(db.events);
+  const missions = missionProjection(db, records).map((mission) => ({
+    ...mission,
+    failure: ledger.current(mission.id),
+  }));
   const extensions = records.filter((r) =>
     ["SkillRecord", "PluginRecord"].includes(r.kind),
   );
@@ -433,6 +438,7 @@ export function snapshot(db: Journal, after: number = 0) {
       pause: allowed("mission.pause"),
       refresh: allowed("host.read") && allowed("harness.read"),
       handoff: allowed("handoff.export"),
+      acknowledge: allowed("report.write"),
     },
     events: page.map((e) => ({
       sequence: e.spec.sequence,

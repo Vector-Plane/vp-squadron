@@ -187,6 +187,87 @@ export function verifyEvent(body: string, count: number, head: string) {
   return event;
 }
 
+export interface Failure {
+  sequence: number;
+  digest: string;
+  at: string | null;
+  seen: { at: string | null; reason: string | null } | null;
+}
+// The receipt that marks one failure, named by the event that recorded it.
+export const acknowledgement = (failure: string) =>
+  createHash("sha256")
+    .update("acknowledge/" + failure)
+    .digest("hex")
+    .slice(0, 32);
+
+// The only reading of blocked missions and of the owner's marks. A failure is
+// the event that opened the current blocked stretch, so a mission that blocks
+// again has a new one. Feed it every event in order.
+export class FailureLedger {
+  private imported = 0;
+  private readonly blocked = new Map<string, Omit<Failure, "seen">>();
+  private readonly marks = new Map<
+    string,
+    {
+      sequence: number;
+      mission: string;
+      opened: number;
+      seen: Failure["seen"];
+    }
+  >();
+  add(event: Record<string, any>) {
+    const { sequence, path, record, action, digest } = event.spec;
+    const { kind, spec } = record;
+    const at = event.metadata?.createdAt ?? null;
+    const mission = /^missions\/([^/]+)\/mission\.yaml$/.exec(path)?.[1];
+    if (mission) {
+      if (kind !== "Mission" || spec.state !== "BLOCKED")
+        this.blocked.delete(mission);
+      else if (!this.blocked.has(mission))
+        this.blocked.set(mission, { sequence, digest, at });
+    } else if (path.startsWith("operations/center/")) {
+      this.marks.delete(path);
+      if (
+        action === "CENTER_ACKNOWLEDGED" &&
+        kind === "HostRecord" &&
+        spec.category === "control-command" &&
+        spec.action === "acknowledge" &&
+        spec.status === "RECORDED" &&
+        typeof spec.failure?.digest === "string"
+      )
+        this.marks.set(path, {
+          sequence,
+          mission: spec.mission,
+          opened: spec.failure.sequence,
+          seen: {
+            at,
+            reason: typeof spec.reason === "string" ? spec.reason : null,
+          },
+        });
+    } else if (action === "CUSTODY_RELEASED")
+      this.imported = Number(spec.import?.sequence ?? sequence);
+  }
+  current(mission: string): Failure | null {
+    const failure = this.blocked.get(mission);
+    if (!failure) return null;
+    const mark = this.marks.get(
+      "operations/center/" + acknowledgement(failure.digest) + ".yaml",
+    );
+    // A mark made at the source of an imported copy is not the local owner's.
+    const own =
+      mark &&
+      mark.mission === mission &&
+      mark.opened === failure.sequence &&
+      mark.sequence > this.imported;
+    return { ...failure, seen: own ? mark.seen : null };
+  }
+}
+export function failures(events: Iterable<Record<string, any>>) {
+  const ledger = new FailureLedger();
+  for (const event of events) ledger.add(event);
+  return ledger;
+}
+
 // Structural v3 inspection only. The Kernel retains full semantic replay,
 // policy evaluation and checkpoint validation. Never return event contents.
 function journalHead(db: DatabaseSync, deadline: number) {

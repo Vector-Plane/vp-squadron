@@ -17,6 +17,7 @@ import { importCustody } from "../storage/quarantine.js";
 import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
 import { recognize, recall, find } from "../knowledge/index.js";
+import { acknowledgeCommand } from "../maestro/acknowledge.js";
 import { Maestro } from "../maestro/index.js";
 import { settleCommands } from "../maestro/commands.js";
 import { serve } from "../api/index.js";
@@ -115,6 +116,7 @@ export async function projectCommand({
     queries.has(command) ||
     v.text !== undefined ||
     (command === "mission plan" && args.dry) ||
+    (command === "mission acknowledge" && !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && importCustody(root) !== null);
   const db = new Journal(root, false, readOnly);
@@ -263,6 +265,12 @@ export async function projectCommand({
         settleCommands(db, { mission, takeover: () => resume });
         return await new Maestro(db, mission).run(resume);
       }
+      case "mission acknowledge":
+        return acknowledgeCommand(db, mission, {
+          execute: !!execute,
+          confirm: v.confirm as string | undefined,
+          reason: v.reason as string | undefined,
+        });
       case "mission status": {
         const inspect = () =>
           enforce(db, "mission.inspect", mission, { mission }).policyHash;

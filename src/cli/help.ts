@@ -61,6 +61,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
+  mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
+    Mark the current failure as seen. Stops its alert only. The mission stays blocked.
   decision status --mission ID         counts only, latest 100 local requests
   decision inbox --mission ID          local advisory requests only, no mail or approval
   decision inspect --mission ID --id HASH

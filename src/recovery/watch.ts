@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   checkStore,
+  FailureLedger,
   header,
   identity,
   importCustody,
@@ -274,6 +275,7 @@ class Store {
   private custody = "";
   private lastEvent: number | null = null;
   private records = new Map<string, Row>();
+  private failures = new FailureLedger();
   private writer: { owner: string; expires: number } | null = null;
 
   read() {
@@ -308,6 +310,7 @@ class Store {
         custody: this.custody,
         lastEvent: this.lastEvent,
         records: this.records,
+        failures: this.failures,
         writer: this.writer,
       };
     } catch (error) {
@@ -330,6 +333,7 @@ class Store {
     this.head = "GENESIS";
     this.lastEvent = null;
     this.records = new Map();
+    this.failures = new FailureLedger();
     this.writer = null;
   }
   private load(bytes: Buffer) {
@@ -393,6 +397,7 @@ class Store {
       this.lastEvent = Number.isFinite(at) ? at : null;
       if (/^(missions|operations\/budgets)\//.test(path))
         this.records.set(path, { kind: record.kind, spec: record.spec });
+      this.failures.add(event);
     }
     const [writer] = writers;
     if (
@@ -755,8 +760,9 @@ function assessMissions(
         add("ADMISSION");
       else if (writer?.owner !== session) add("LEASE_LOST");
       else add(writer.expires > 0 ? "LEASE_EXPIRED" : "LEASE_RELEASED");
-    } else if (state === "BLOCKED") add("MISSION_BLOCKED");
-    else if (!["PLANNING", "FINISHED"].includes(state))
+    } else if (state === "BLOCKED") {
+      if (!journal.failures.current(name)?.seen) add("MISSION_BLOCKED");
+    } else if (!["PLANNING", "FINISHED"].includes(state))
       add("MISSION_UNREADABLE");
   }
   return findings;
@@ -968,6 +974,12 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
       running: total("RUNNING", "VERIFYING"),
       suspended: total("SUSPENDED"),
       blocked: total("BLOCKED"),
+      acknowledged:
+        checked && !custody
+          ? missionsOf(checked).filter(
+              (m) => checked.failures.current(m.name)?.seen,
+            ).length
+          : null,
       finished: total("FINISHED"),
     },
     automaticAction: false,

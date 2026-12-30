@@ -67,6 +67,25 @@ If the supervisor refuses a request, the observer still reports a mission outsid
 
 `PROGRESSING` shows a current lease and an unexpired deadline. It does not prove that the result will be correct. A mission that stops can take up to 30 seconds to appear as `STALLED`, because its lease must expire first. The observer reads a journal of up to 64 MiB on a local Linux filesystem.
 
+## Mark a failure as seen
+
+A blocked mission alerts until you mark that failure as seen. The mark is not a fix.
+
+```sh
+squadron mission acknowledge --mission demo --reason "Known fixture gap"
+squadron mission acknowledge --mission demo --reason "Known fixture gap" --execute --confirm DIGEST
+```
+
+The first command is a preview and writes nothing. Repeat it with the `confirm` value that it returns. The Control Center offers the same action as **Mark as seen**. Both use the same receipt, so a repeated request returns `UNCHANGED` and adds no event. After a crash, run `runbook reconcile` first.
+
+- The mark covers one failure, not the mission. If the mission blocks again, or another mission blocks, the alert returns.
+- The mission stays `BLOCKED`. Nothing is resolved, released, resumed or retried. `recovery watch` still counts it in `missions.blocked`, and also in `missions.acknowledged`.
+- The reason is optional, one line of up to 200 characters. It stays in the journal and goes into its backups and exports.
+- A mark that arrived with a restored or imported copy does not count. Review the failure again in that copy.
+- The mark is refused while another mission holds the writer lease.
+
+Only a blocked mission can be marked. Stalled work, a held queue and a missed start window keep their alerts.
+
 ## Check a mission before resuming
 
 From the authorized project directory, replace `demo` with the mission ID.

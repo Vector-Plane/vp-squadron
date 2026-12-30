@@ -19,6 +19,7 @@ export interface Mission {
   tasks: Task[];
   session: string;
   at: string;
+  failure?: { seen: object | null } | null;
 }
 export type EventRow = {
   sequence: number;

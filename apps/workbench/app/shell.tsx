@@ -90,7 +90,11 @@ export default function Shell({
     .map((r) => ({ name: r.name, status: r.status }))
     .concat(
       s.missions
-        .filter((m) => ["BLOCKED", "FAILED", "SUSPENDED"].includes(m.state))
+        .filter(
+          (m) =>
+            ["BLOCKED", "FAILED", "SUSPENDED"].includes(m.state) &&
+            !m.failure?.seen,
+        )
         .map((m) => ({ name: m.id, status: m.state })),
     );
   useEffect(() => {

@@ -8,6 +8,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission run", ["execute"]],
   ["mission resume", ["execute"]],
   ["mission pause", ["execute"]],
+  ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
   ["mission passport", []],
   ["mission validation-plan", []],
@@ -28,6 +29,8 @@ function validMissionArgs(
   if (
     !extra ||
     (assuranceReader(raw) && !flags.mission) ||
+    (raw === "mission acknowledge" &&
+      (!flags.mission || !!flags.execute !== (flags.confirm !== undefined))) ||
     (flags.plan && flags["dry-run"]) ||
     (flags.execute && (flags.plan || flags["dry-run"]))
   )
@@ -136,6 +139,7 @@ for (const k of [
   "file",
   "identity",
   "output",
+  "reason",
   "run-id",
   "text",
   "useful",
@@ -298,6 +302,8 @@ export function parseInvocation(argv: string[]) {
       ))
   )
     return rejectArguments("Use docs rate --id CONSULTATION --useful yes|no.");
+  if (v.reason !== undefined && raw !== "mission acknowledge")
+    return rejectArguments("Use --reason with mission acknowledge.");
   if (/^decision\b/.test(raw)) {
     try {
       if (duplicateOption || positionals.length !== 2) throw Error();

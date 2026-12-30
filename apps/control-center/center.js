@@ -228,6 +228,14 @@ function actionLink(m) {
   if (m.state === "PLANNING") return button("run", "Start", m.id);
   return c.resumeRefusal === null ? button("resume", "Resume", m.id) : "";
 }
+const unseen = (m) => m.failure && !m.failure.seen;
+const seenNote = (m) =>
+  m.failure?.seen
+    ? '<div class="top"><p>Failure seen ' +
+      esc(stamp(m.failure.seen.at)) +
+      (m.failure.seen.reason ? " · " + esc(m.failure.seen.reason) : "") +
+      ". The mission is still blocked.</p></div>"
+    : "";
 function hero(m) {
   if (!m)
     return '<div class="hero"><div class="tag">Mission queue</div><h2>No missions planned</h2><p>Plan a local inventory, fingerprint and timer observation to begin.</p></div>';
@@ -255,7 +263,9 @@ function hero(m) {
     '</strong></div><div class="actions">' +
     badge(m.state) +
     actionLink(m) +
+    (unseen(m) ? button("acknowledge", "Mark as seen", m.id) : "") +
     "</div></div>" +
+    seenNote(m) +
     '<div class="flow" aria-label="Inspect mission tasks">' +
     m.tasks
       .map(
@@ -383,14 +393,16 @@ function render() {
           "<div>" +
           section(
             "Needs attention",
-            blocked.length
-              ? blocked
-                  .slice(0, 3)
-                  .map((g) =>
-                    row(human(g.name), "Review required", badge(g.status)),
-                  )
-                  .join("")
-              : empty("No blocked gates recorded"),
+            [
+              ...missions
+                .filter(unseen)
+                .map((m) => row(m.id, "Mission failure", badge(m.state))),
+              ...blocked.map((g) =>
+                row(human(g.name), "Review required", badge(g.status)),
+              ),
+            ]
+              .slice(0, 3)
+              .join("") || empty("No blocked gates or unseen failures"),
             link("evidence", "All gates"),
           ) +
           section(
@@ -1270,6 +1282,8 @@ const descriptions = {
   run: "Execute the planned local observations and record their results and checkpoints.",
   resume:
     "Recheck workspace drift, leases and pinned versions. Continue eligible unfinished observations.",
+  acknowledge:
+    "Stop the alert for this failure only. The mission stays blocked. Nothing is resolved, resumed or retried. A new failure alerts again.",
   pause: "Request a cooperative pause at the next scheduling boundary.",
   handoff:
     "Write a private YAML bundle under .squadron. Transfer only through an approved channel. No native chat history is included.",
@@ -1317,6 +1331,7 @@ $("#content").onclick = (e) => {
   field.disabled = action !== "plan";
   field.required = !field.disabled;
   $("#mission-field").hidden = field.disabled;
+  $("#reason-field").hidden = action !== "acknowledge";
   $("#confirm").hidden = !action;
   $("#cancel").textContent = action ? "Cancel" : "Close";
   if (action) {
@@ -1334,6 +1349,9 @@ $("#content").onclick = (e) => {
       id: crypto.randomUUID(),
       sequence: s.sequence,
       ...(mission ? { mission } : {}),
+      ...(action === "acknowledge"
+        ? { failure: s.missions.find((m) => m.id === mission).failure.digest }
+        : {}),
     };
     $("#action-title").textContent = b.textContent.trim();
     $("#description").textContent =
@@ -1378,6 +1396,8 @@ $("#prompt").onsubmit = async (e) => {
   const command = { ...details };
   const g = serial;
   if (details.action === "plan") command.mission = $("#mission").value;
+  if (details.action === "acknowledge" && $("#reason").value.trim())
+    command.reason = $("#reason").value;
   closePanel();
   if (command.action !== "pause") acting = true;
   notice("Checking policy and journal sequence…");

@@ -41,6 +41,10 @@ export const commands: readonly Command[] = [
     "recovery watch --offline --json",
     "One sample of stalled or active work",
   ),
+  read(
+    "mission acknowledge --mission ID",
+    "Preview marking a failure as seen. Applying needs --execute",
+  ),
   read("doctor", "Installation and project diagnostics"),
   read("evidence list", "Recorded evidence"),
   read("quality status", "Quality gates"),
