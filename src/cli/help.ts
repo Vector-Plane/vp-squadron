@@ -101,6 +101,9 @@ cd into the approved workspace first. --target must be an existing descendant or
   harness discover|list|inspect|plan|report     session list|export-handoff|resume|cancel
   control-center start --port 4320             mcp serve
   intent inspect --file intent.yaml         requirements validate    trace explain --id NODE
+  intent approve|reject --mission ID [--id CHANGE] [--digest HASH --execute]
+    Preview shows the exact text and its digest. Approving a change also needs --successor NEW.
+  intent history --mission ID [--json]  requests, changes and decisions, read-only
   graph export      impact plan --path FILE   mission simulate --file graph.yaml --dry-run
   policy explain --action NAME     approval status|revoke --id ID     tools list|inspect|authorize|invoke
   trust inventory|sbom    provenance record|verify --id ID --path FILE    release propose|readiness

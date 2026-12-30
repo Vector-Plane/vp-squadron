@@ -1,6 +1,7 @@
 import { continuityView } from "../domain/continuity.js";
 import { installExtension } from "../intelligence/registry.js";
 import { assurance } from "../assurance/index.js";
+import { intentHistory } from "../assurance/history.js";
 import { skillsCommand } from "../skills/index.js";
 import { pluginsCommand } from "../plugins/index.js";
 import { hostsCommand } from "../hosts/index.js";
@@ -23,13 +24,14 @@ import { settleCommands } from "../maestro/commands.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
+import { historyText } from "./intent.js";
 import { portal } from "./portal.js";
 import { verifyRun } from "./evidence.js";
 import { report } from "./reports.js";
 
 export function routeGroup(command: string) {
   const assuranceRoute =
-    /^(intent inspect|requirements validate|trace explain|graph export|impact plan|polic(?:y|ies) explain|approval (?:status|revoke)|tools (?:list|inspect|authorize|invoke)|trust (?:inventory|sbom)|provenance (?:record|verify)|release (?:propose|readiness)|mission simulate|budget (?:forecast|status)|observe (?:timeline|trace)|conformance (?:catalog|run|report))$/.test(
+    /^(intent (?:inspect|approve|reject)|requirements validate|trace explain|graph export|impact plan|polic(?:y|ies) explain|approval (?:status|revoke)|tools (?:list|inspect|authorize|invoke)|trust (?:inventory|sbom)|provenance (?:record|verify)|release (?:propose|readiness)|mission simulate|budget (?:forecast|status)|observe (?:timeline|trace)|conformance (?:catalog|run|report))$/.test(
       command,
     );
   const skillRoute = /^(skills |git |runbook skills$)/.test(command);
@@ -60,6 +62,7 @@ const queries = new Set([
   "adr list",
   "spec validate",
   "mission simulate",
+  "intent history",
 ]);
 
 // Reads that normally share the writer connection. A quarantined copy opens
@@ -117,6 +120,7 @@ export async function projectCommand({
     v.text !== undefined ||
     (command === "mission plan" && args.dry) ||
     (command === "mission acknowledge" && !execute) ||
+    (/^intent (approve|reject)$/.test(command) && !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && importCustody(root) !== null);
   const db = new Journal(root, false, readOnly);
@@ -146,6 +150,14 @@ export async function projectCommand({
     }
     if (command === "mission pause") return new Maestro(db, mission).pause();
     if (!["mission run", "mission resume"].includes(command)) db.project();
+    // Before the reference check, so a missing link shows as a gap.
+    if (command === "intent history") {
+      const view = intentHistory(db, mission);
+      if (v.json || view.status === "BLOCKED") return view;
+      console.log(historyText(view));
+      if (view.status !== "OBSERVED") process.exitCode = 2;
+      return;
+    }
     const summary = trace(records);
     const by = (kind: string) => records.filter((r) => r.kind === kind);
     if (assuranceRoute || (command === "mission plan" && args.dry))

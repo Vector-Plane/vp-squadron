@@ -6,6 +6,21 @@ import type { Journal } from "../storage/journal.js";
 import { discover } from "../discovery/index.js";
 import { commit } from "../intelligence/registry.js";
 import { enforce } from "../governance/index.js";
+import {
+  changePath,
+  compare,
+  content,
+  decisionPath,
+  decisionsOn,
+  importBoundary,
+  intact,
+  requestDecisions,
+  requestId,
+  requestOf,
+  requestPath,
+  succeeds,
+  successors,
+} from "./history.js";
 
 const validate = new Ajv({ strict: true }).compile(
   JSON.parse(readFileSync(pkg + "schemas/intent.schema.json", "utf8")),
@@ -16,7 +31,7 @@ export function inspectIntent(db: Journal, raw: Data, execute: boolean) {
     "Invalid intent. Check schemas/intent.schema.json, assertion classification and acceptance references.",
   );
   const x: Data = raw;
-  const path = "requirements/" + id(x.mission) + ".yaml";
+  const path = requestPath(id(x.mission));
   const old = db.records.get(path)?.spec;
   const seen = new Set<string>();
   for (const a of x.requirements) {
@@ -57,6 +72,8 @@ export function inspectIntent(db: Journal, raw: Data, execute: boolean) {
     : [];
   const fingerprint = digest(JSON.stringify(x));
   if (old?.fingerprint === fingerprint) return old;
+  const key = "change-" + digest(x.mission + fingerprint).slice(0, 20);
+  const decided = old && decisionsOn(db, key, fingerprint)[0];
   const status = ambiguous.length || old ? "BLOCKED" : "PROPOSED";
   const result = {
     ...x,
@@ -66,7 +83,7 @@ export function inspectIntent(db: Journal, raw: Data, execute: boolean) {
     missing,
     changed,
     reason: old
-      ? "Scope change requires independent approval and a new plan"
+      ? "Scope change requires a recorded decision and a successor mission"
       : ambiguous.length
         ? "Resolve high risk ambiguity with the decision owner"
         : "Review the proposed scope",
@@ -74,13 +91,12 @@ export function inspectIntent(db: Journal, raw: Data, execute: boolean) {
   if (execute) {
     enforce(db, "mission.plan", x.mission, { mission: x.mission });
     if (!old)
-      commit(db, [db.change(path, "Intent", "intent-" + x.mission, result)]);
+      commit(db, [db.change(path, "Intent", requestId(x.mission), result)]);
     else {
-      const key = "change-" + digest(x.mission + fingerprint).slice(0, 20);
-      if (!db.records.has("requirements/changes/" + key + ".yaml"))
+      if (!db.records.has(changePath(key)))
         commit(db, [
-          db.change("requirements/changes/" + key + ".yaml", "Change", key, {
-            target: "intent-" + x.mission,
+          db.change(changePath(key), "Change", key, {
+            target: requestId(x.mission),
             reason: result.reason,
             impact:
               "Replan affected tasks and invalidate related evidence upon approval",
@@ -92,7 +108,191 @@ export function inspectIntent(db: Journal, raw: Data, execute: boolean) {
         ]);
     }
   }
-  return result;
+  return old
+    ? { ...result, change: key, decision: decided?.spec.status }
+    : result;
+}
+
+// Recording a refusal is a success, so the verdict stays out of the status.
+const recorded = ({ status, ...decision }: Data, already: boolean) => ({
+  status: "RECORDED",
+  verdict: status,
+  alreadyRecorded: already,
+  ...decision,
+});
+const refuse = (reason: string) => ({ status: "BLOCKED", reason });
+// The proposal keeps the mission it came from. Only the successor is renamed.
+function successorOf(proposal: Data, change: string, mission: string): Data {
+  const request: Data = { ...content(proposal), mission };
+  check(validate(request) && mission.length <= 32, "Invalid successor mission");
+  return {
+    ...request,
+    fingerprint: digest(JSON.stringify(request)),
+    status: "PROPOSED",
+    ambiguous: proposal.ambiguous,
+    missing: proposal.missing,
+    changed: [],
+    reason: "Approved change of an earlier request",
+    supersedes: {
+      mission: proposal.mission,
+      change,
+      fingerprint: proposal.fingerprint,
+    },
+  };
+}
+function approvalBlocker(
+  db: Journal,
+  subject: Data,
+  successor: string | undefined,
+  isChange: boolean,
+) {
+  if (!intact(subject)) return "REQUEST_ALTERED";
+  if (subject.ambiguous?.length) return "UNRESOLVED_AMBIGUITY";
+  if (successors(db.records, subject.mission).length)
+    return "MISSION_ALREADY_REPLACED";
+  if (!isChange) return successor ? "SUCCESSOR_REQUIRES_CHANGE" : null;
+  if (!successor) return "SUCCESSOR_REQUIRED";
+  return db.records.has(requestPath(successor)) ||
+    db.records.has("missions/" + successor + "/mission.yaml")
+    ? "SUCCESSOR_ALREADY_EXISTS"
+    : null;
+}
+// Repeating an imported decision adds no scope, so only its links are checked.
+function confirmationBlocker(
+  db: Journal,
+  subject: Data,
+  successor: Data | undefined,
+) {
+  if (!intact(subject)) return "REQUEST_ALTERED";
+  if (!successor) return null;
+  const next = requestOf(db.records, successor.mission);
+  if (!next || !intact(next) || next.fingerprint !== successor.fingerprint)
+    return "SUCCESSOR_MISSING";
+  // The operator reads the proposal, so the successor must say the same.
+  return succeeds(next, subject) ? null : "SUCCESSOR_ALTERED";
+}
+// The decision and the successor it creates are one journal commit.
+function record(
+  db: Journal,
+  subject: {
+    mission: string;
+    target: string;
+    fingerprint: string;
+    status: string;
+  },
+  // The successor to create, or the one an imported approval already created.
+  next: Data | undefined,
+  confirmsImport?: string,
+) {
+  const { mission } = subject;
+  const { policyHash } = enforce(db, "mission.plan", mission, { mission });
+  if (next)
+    enforce(db, "mission.plan", next.mission, { mission: next.mission });
+  const path = decisionPath(
+    subject.target,
+    subject.fingerprint,
+    confirmsImport,
+  );
+  // A decision is final. Never record a second version in the same place.
+  if (db.records.has(path)) return refuse("DECISION_PATH_TAKEN");
+  const create = next && !db.records.has(requestPath(next.mission));
+  const decision = {
+    ...subject,
+    reason: "Operator decision on the exact recorded text",
+    impact: create
+      ? "Creates a successor mission. The earlier request stays unchanged"
+      : "Applies to this digest only. The request stays unchanged",
+    principal: "local-operator",
+    basis: "LOCAL_CONFIRMATION",
+    independent: false,
+    ...(confirmsImport ? { confirmsImport } : {}),
+    policyHash,
+    ...(next
+      ? { successor: { mission: next.mission, fingerprint: next.fingerprint } }
+      : {}),
+  };
+  commit(db, [
+    ...(create
+      ? [
+          db.change(
+            requestPath(next.mission),
+            "Intent",
+            requestId(next.mission),
+            next,
+          ),
+        ]
+      : []),
+    db.change(
+      path,
+      "Change",
+      "intent-decision-" + digest(path),
+      decision,
+      "INTENT_" + subject.status,
+    ),
+  ]);
+  return recorded(decision, false);
+}
+// An operator decision on one exact text. The request itself is never edited.
+export function decideIntent(
+  db: Journal,
+  verdict: "APPROVED" | "REJECTED",
+  o: Data,
+) {
+  const mission = id(o.mission);
+  enforce(db, "mission.inspect", mission, { mission });
+  const request = requestOf(db.records, mission);
+  if (!request) return refuse("REQUEST_MISSING");
+  const change = o.id ? db.records.get(changePath(id(o.id))) : undefined;
+  if (o.id && change?.spec.target !== requestId(mission))
+    return refuse("CHANGE_NOT_FOUND");
+  const subject: Data = change ? change.spec.proposal : request;
+  const target = change ? change.metadata.id : requestId(mission);
+  const { fingerprint } = subject;
+  if (o.digest !== undefined && o.digest !== fingerprint)
+    return refuse("DIGEST_MISMATCH");
+  const prior = change
+    ? decisionsOn(db, target, fingerprint)
+    : requestDecisions(db, request);
+  const successor = prior.find((d) => d.spec.successor)?.spec.successor;
+  if (
+    prior.some((d) => d.spec.status !== verdict) ||
+    (prior.length && o.successor && o.successor !== successor?.mission)
+  )
+    return refuse("ALREADY_DECIDED");
+  const local = prior.find((d) => d.local);
+  if (local) return recorded(local.spec, true);
+  const blocker = prior.length
+    ? confirmationBlocker(db, subject, change && successor)
+    : verdict === "APPROVED" &&
+      approvalBlocker(db, subject, o.successor, !!change);
+  // A preview without a successor still shows the text and its digest.
+  if (blocker && (o.execute || blocker !== "SUCCESSOR_REQUIRED"))
+    return refuse(blocker);
+  const next = !change
+    ? undefined
+    : prior.length
+      ? successor && requestOf(db.records, successor.mission)
+      : o.successor && successorOf(subject, target, o.successor);
+  if (!o.execute)
+    return {
+      status: "PREVIEW",
+      verdict,
+      target,
+      digest: fingerprint,
+      compared: change ? compare(request, subject) : null,
+      request: content(subject),
+      successor: next?.mission ?? null,
+      confirmsImport: prior.length > 0,
+      next: blocker
+        ? "Name the new mission with --successor, then repeat with --execute and --digest."
+        : "Review the text, then repeat with --execute and --digest.",
+    };
+  return record(
+    db,
+    { mission, target, fingerprint, status: verdict },
+    next,
+    prior.length ? importBoundary(db).importId : undefined,
+  );
 }
 interface Node {
   key: string;

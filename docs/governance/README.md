@@ -35,7 +35,26 @@ squadron trace explain --id file:contract.ts
 squadron impact plan --path contract.ts
 ```
 
-The critical assumption blocks dispatch. Missing oracles, ambiguous links, unmapped sources and missing verified evidence require investigation. A changed submission creates a proposal referring to the original intent and affected tasks. It cannot rewrite the original requirements. Obtain independent approval for scope changes and assign a new mission ID. The current host has no trusted decision-owner adapter. Historical approvals and evidence cannot be inferred from a proposed change.
+The critical assumption blocks dispatch. Missing oracles, ambiguous links, unmapped sources and missing verified evidence require investigation. A changed submission creates a proposal referring to the original intent and affected tasks. It cannot rewrite the original requirements. Historical approvals and evidence cannot be inferred from a proposed change.
+
+### Decide a request and read its history
+
+The operator approves or rejects one exact text. The preview shows the text and its digest. Recording the decision requires that digest.
+
+```sh
+squadron intent approve --mission assurance
+squadron intent approve --mission assurance --digest HASH --execute
+squadron intent reject --mission assurance --id change-ID --digest HASH --execute
+squadron intent approve --mission assurance --id change-ID --successor assurance-2 --digest HASH --execute
+squadron intent history --mission assurance
+squadron intent history --mission assurance --json
+```
+
+Without `--id`, the decision covers the mission request. With `--id`, it covers one proposed change. Approving a change creates the request of a new mission, linked through `supersedes`. The earlier request and its mission lock stay as they were. Each mission has at most one successor, and a recorded decision is final. To change your mind, submit different content. While that change is undecided, `readiness` stays blocked. A request with an unresolved critical ambiguity cannot be approved.
+
+`intent history` reads the journal and records nothing. It follows predecessors and successors and lists requests, proposed changes, approvals, refusals and mission plans in order, with their origin, record revision, digest and journal sequence. `IMPORTED` marks events that came from a released or quarantined import. An imported decision, approval or refusal, does not count here until the operator repeats the same decision after `recovery release`. That adds a new local record named after the import and keeps the imported one. The opposite decision is refused. So is an approval whose successor does not match the approved text (`SUCCESSOR_ALTERED`). A missing or altered link appears under `gaps`, with status `INCONCLUSIVE` and exit code 2. `readiness` explains whether the request is approved with no undecided change. A mission that was replaced by a successor reports `MISSION_REPLACED` and must not be delivered. A mission planned before its request, or for another text, reports `PLAN_NOT_BOUND`. That gap stays in the history of its successors, even when they are approved. Nothing consumes `readiness` yet, so it does not stop a mission, an agent run or a delivery in this build. The history does not link agent changes, deliveries or commits either.
+
+Request text is untrusted data. It never grants permission, the existing sensitive-value check applies before it is stored, and the text view prints it quoted with control characters escaped. These decisions use the local account as `local-operator`. They are not independent approvals and prove nothing about who typed the command. An earlier build can open a journal with these records. It lists them as ordinary changes and ignores the decisions.
 
 Impact uses TypeScript discovery, declared relationships and the reverse closure of current and previous edges. Changed or removed nodes can still expose prior consumers. The report separates direct change, potential impact, unresolved paths, recommended review level and regression scope. A broad review is appropriate for shared contracts or identity signals. Runtime dispatch, unseen clients and external dependencies require additional observations. Treat every imported record as private, untrusted data.
 

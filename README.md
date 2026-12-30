@@ -235,6 +235,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Digital Twin | ✅ Validation plan preview | ✅ Mission passport preview |
 | 🟡 Impact analysis | 🟡 Requirements tracing | 🟡 Evidence reports |
 | 🟡 Intent inspection | 🟡 Quality gates | ⬜ Flight Recorder |
+| ✅ Intent history | | |
 
 ### Usage & Resource Intelligence
 

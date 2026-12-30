@@ -69,6 +69,32 @@ function keyOptions(raw: string, flags: Record<string, unknown>) {
   );
 }
 
+const missionName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+function validIntentArgs(raw: string, flags: Record<string, unknown>) {
+  const decision = ["execute", "dry-run", "plan", "id", "digest"];
+  const extra: Record<string, string[]> = {
+    "intent approve": [...decision, "successor"],
+    "intent reject": decision,
+    "intent history": [],
+  };
+  const allowed = [
+    "target",
+    "json",
+    "offline",
+    "non-interactive",
+    "mission",
+    ...(extra[raw] ?? []),
+  ];
+  return (
+    Object.keys(flags).every((k) => allowed.includes(k)) &&
+    Object.values(flags).every((x) => typeof x !== "string" || x.trim()) &&
+    missionName.test(String(flags.mission ?? "")) &&
+    (flags.successor === undefined ||
+      missionName.test(String(flags.successor))) &&
+    (!flags.execute || flags.digest !== undefined)
+  );
+}
+
 const options: Record<string, { type: "boolean" | "string" }> = {};
 for (const k of [
   "help",
@@ -143,6 +169,7 @@ for (const k of [
   "run-id",
   "text",
   "useful",
+  "successor",
 ])
   options[k] = { type: "string" };
 
@@ -215,6 +242,15 @@ export function parseInvocation(argv: string[]) {
     )
       return rejectArguments("Use the documented agent run arguments once.");
   }
+
+  if (
+    (/^intent (approve|reject|history)\b/.test(raw) &&
+      (duplicateOption || !validIntentArgs(raw, v))) ||
+    (v.successor !== undefined && raw !== "intent approve")
+  )
+    return rejectArguments(
+      "Use the documented intent arguments once. Decisions need --execute with the exact --digest.",
+    );
 
   if (/^maestro\b/.test(raw)) {
     const job = raw === "maestro submit" || raw === "maestro resume";

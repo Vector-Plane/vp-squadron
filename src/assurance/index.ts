@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { traceCommand, inspectIntent } from "./intent.js";
+import { traceCommand, inspectIntent, decideIntent } from "./intent.js";
 import { simulate, budget } from "./planning.js";
 import { trust } from "./trust.js";
 import { load, type Data } from "../domain/record.js";
@@ -72,6 +72,8 @@ export function assurance(
   if (cmd.startsWith("conformance "))
     enforce(db, "conformance.read", "journal");
   if (cmd === "intent inspect") return inspectIntent(db, input(), o.execute);
+  if (cmd === "intent approve") return decideIntent(db, "APPROVED", o);
+  if (cmd === "intent reject") return decideIntent(db, "REJECTED", o);
   if (
     [
       "requirements validate",
