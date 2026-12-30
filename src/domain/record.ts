@@ -44,6 +44,19 @@ function recordCheck(r: any) {
   }
   return test;
 }
+// Records repeat a few hundred field names, so remember the accepted ones.
+const cleared = new Set<string>();
+function scanKey(k: string, depth: number) {
+  if (cleared.has(k)) return;
+  check(
+    !/^(?:__proto__|constructor|prototype|password|secret|authorization|api[_-]?key|access[_-]?token|token|cookie)$/i.test(
+      k,
+    ),
+    "Forbidden key",
+  );
+  scan(k, depth);
+  if (k.length <= 64 && cleared.size < 4096) cleared.add(k);
+}
 function scan(v: any, depth = 0) {
   check(depth < 80, "Excessive nesting");
   if (typeof v === "number") check(Number.isFinite(v), "Invalid number");
@@ -59,13 +72,7 @@ function scan(v: any, depth = 0) {
     for (const item of v) scan(item, depth + 1);
   else if (v && typeof v === "object")
     for (const k of Object.keys(v)) {
-      check(
-        !/^(?:__proto__|constructor|prototype|password|secret|authorization|api[_-]?key|access[_-]?token|token|cookie)$/i.test(
-          k,
-        ),
-        "Forbidden key",
-      );
-      scan(k, depth + 1);
+      scanKey(k, depth + 1);
       scan(v[k], depth + 1);
     }
 }

@@ -69,7 +69,7 @@ const sessionPhases = new Map([
   ["VERIFYING", "ACTIVE"],
 ]);
 
-const runs = "operations/agent-runs/";
+export const runs = "operations/agent-runs/";
 function runsOf(records: Records, mission: string) {
   const own: Data[] = [];
   for (const [path, { spec }] of records)
@@ -92,7 +92,13 @@ export function suspension(checkpoint: Data | undefined) {
 
 // The journal has already checked predecessor, sequence, digest and parent.
 // Compare against the prefix immediately before publication, never the moving tip.
-export function checkpointIntegrity(records: Records, cp: Data): Integrity {
+// A caller that checks many checkpoints passes the agent runs of that prefix, so
+// they are not searched among all records each time.
+export function checkpointIntegrity(
+  records: Records,
+  cp: Data,
+  agentRuns = records,
+): Integrity {
   if (
     cp.protocol !== "3.0.0" ||
     cp.executor !== "native-local" ||
@@ -126,7 +132,7 @@ export function checkpointIntegrity(records: Records, cp: Data): Integrity {
     cp.lease.fence < 1 ||
     !Array.isArray(cp.ambiguous) ||
     cp.ambiguous.length !== 0 ||
-    !equal(cp.openRuns ?? [], openRuns(records, cp.mission)) ||
+    !equal(cp.openRuns ?? [], openRuns(agentRuns, cp.mission)) ||
     !(
       plan.state === phases.get(cp.reason) ||
       (cp.reason === "WAVE" && plan.state === "VERIFYING")
@@ -482,24 +488,36 @@ export function continuityView(db: View) {
     string,
     { cp: Data; integrity: Integrity; dag?: Entry }
   >();
+  const agentRuns = new Map<string, Entry>();
+  // Replay has checked every cut. Only the last one describes a mission.
+  const final = new Map<string, Entry>();
+  for (const { spec } of db.events)
+    if (spec.record.kind === "Checkpoint")
+      final.set(spec.record.spec.mission, spec.record);
   for (const {
     spec: { path, record },
   } of db.events) {
     if (record.kind === "Checkpoint") {
       const cp = record.spec;
+      if (final.get(cp.mission) !== record) continue;
       latest.set(cp.mission, {
         cp,
-        integrity: checkpointIntegrity(cut, cp),
+        integrity: checkpointIntegrity(cut, cp, agentRuns),
         dag: cut.get("missions/" + cp.mission + "/dag.yaml"),
       });
     } else if (
       path.startsWith("missions/") ||
       path.startsWith("operations/budgets/") ||
       path.startsWith(runs)
-    )
+    ) {
       cut.set(path, record);
+      if (path.startsWith(runs)) agentRuns.set(path, record);
+    }
   }
   const commands = commandCounts(db.records);
+  const known = new Map(
+    [...db.records].filter(([path]) => path.startsWith(runs)),
+  );
   return (mission: string) => {
     const last = latest.get(mission);
     const cp = last?.cp;
@@ -542,9 +560,9 @@ export function continuityView(db: View) {
       resumeRefusal: resumeRefusal(db.records, mission, status),
       nextAction,
       independentAcceptance: "UNKNOWN",
-      externalEffects: !runsOf(db.records, mission).length
+      externalEffects: !runsOf(known, mission).length
         ? "NONE"
-        : openRuns(db.records, mission).length
+        : openRuns(known, mission).length
           ? "OPEN"
           : "SETTLED",
       automaticDispatch: false,

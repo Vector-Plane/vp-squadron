@@ -61,7 +61,8 @@ function missionProjection(db: Journal, records: Entry[]) {
     db.records.get(name + ".yaml")?.spec ?? {};
   // Match only the current Maestro writer. Never expose its fence to clients.
   const writer = db.writerStatus();
-  const continuity = continuityView(db);
+  // Reads the whole history, so only callers that show it pay for it.
+  let view: ReturnType<typeof continuityView> | undefined;
   return records
     .filter((r) => r.kind === "Mission")
     .map((r) => {
@@ -133,7 +134,9 @@ function missionProjection(db: Journal, records: Entry[]) {
       });
       return {
         id: label(name),
-        continuity: continuity(name),
+        get continuity() {
+          return (view ??= continuityView(db))(name);
+        },
         state: enumValue(r.spec.state),
         at: date(r.metadata.createdAt),
         tasks,

@@ -1,13 +1,19 @@
-import { checkpointIntegrity } from "../domain/continuity.js";
+import { checkpointIntegrity, runs } from "../domain/continuity.js";
 import { transition, schedule, type Graph } from "../graph/index.js";
 import { DatabaseSync } from "node:sqlite";
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
   statSync,
   readFileSync,
   readdirSync,
   mkdirSync,
 } from "node:fs";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
@@ -29,6 +35,7 @@ import type {
   Seal,
 } from "../domain/journal.js";
 export type { Change } from "../domain/journal.js";
+const unsafe = "Unsafe link or special file";
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 const encode = (n: number) => "events/" + String(n).padStart(9, "0") + ".yaml";
@@ -46,13 +53,57 @@ export function files(base: string, prefix = ""): string[] {
     .sort((a, b) => a.name.localeCompare(b.name))
     .flatMap((d) => {
       const name = prefix + d.name;
-      safe(base, name);
-      return d.isDirectory()
-        ? files(base, name + "/")
-        : name.endsWith(".yaml")
-          ? [name]
-          : [];
+      if (d.isDirectory()) return files(base, name + "/");
+      // Listing this folder has already checked every folder above the file.
+      const stat = lstatSync(join(base, name));
+      check(stat.isFile() && stat.nlink === 1, unsafe);
+      return name.endsWith(".yaml") ? [name] : [];
     });
+}
+// The bytes yaml() gives for an index. Record paths never need quotes, so the
+// list, which grows with the journal, skips the general serializer.
+function indexBytes(r: Entry) {
+  const { records, ...spec } = r.spec;
+  const open = yaml({ ...r, spec: { ...spec, records: [] } });
+  check(open.endsWith(" []\n"), "Unexpected index format");
+  const lines = records.map((path: string) => "\n    - " + path);
+  return Buffer.from(open.slice(0, -" []\n".length) + lines.join("") + "\n");
+}
+// One pass over projected files. It checks each folder once and every file
+// through the handle it reads, so a file cannot change between the two.
+class Pages {
+  private readonly folders = new Set<string>();
+  constructor(private readonly base: string) {}
+  path(name: string) {
+    const folder = dirname(name);
+    if (!this.folders.has(folder)) {
+      safe(this.base, folder);
+      this.folders.add(folder);
+    }
+    return join(this.base, name);
+  }
+  read(name: string) {
+    let fd: number;
+    try {
+      fd = openSync(
+        this.path(name),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT") return null;
+      check(code !== "ELOOP" && code !== "ENXIO", unsafe);
+      throw error;
+    }
+    try {
+      const stat = fstatSync(fd);
+      check(stat.isFile() && stat.nlink === 1, unsafe);
+      check(stat.size <= 16000000, "Oversized YAML");
+      return readFileSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  }
 }
 // Highest writer fence in the history, or null when writers could not safely
 // continue above it. The reserve keeps room for every later lease.
@@ -83,8 +134,10 @@ function advance(
 ) {
   const map = new Map(current),
     ids = new Map<string, string>(),
-    checkpoints = new Map<string, string>();
+    checkpoints = new Map<string, string>(),
+    agentRuns = new Map<string, Entry>();
   for (const [path, r] of current) {
+    if (path.startsWith(runs)) agentRuns.set(path, r);
     ids.set(r.metadata.id, path);
     if (r.kind === "Checkpoint") checkpoints.set(r.spec.mission, r.metadata.id);
   }
@@ -164,7 +217,7 @@ function advance(
                   "/checkpoints/" +
                   sequence +
                   ".yaml" &&
-              checkpointIntegrity(map, s) === "CONSISTENT",
+              checkpointIntegrity(map, s, agentRuns) === "CONSISTENT",
             "Invalid mission checkpoint cut",
           );
         checkpoints.set(s.mission, r.metadata.id);
@@ -196,6 +249,7 @@ function advance(
     );
     ids.set(r.metadata.id, path);
     map.set(path, r);
+    if (path.startsWith(runs)) agentRuns.set(path, r);
     previous = hash;
   }
   return map;
@@ -254,6 +308,8 @@ export class Journal implements MissionJournal {
   seq = 0;
   records = new Map<string, Entry>();
   events: Entry[] = [];
+  // The index file as this object last wrote it.
+  private indexed?: Buffer;
   constructor(
     readonly root: string,
     create = false,
@@ -578,15 +634,15 @@ export class Journal implements MissionJournal {
     this.transaction(() => {
       this.current();
       check(this.seq, "Empty journal");
-      const put = (p: string, r: Entry, old?: Entry) => {
-        const path = safe(this.book, p);
-        if (existsSync(path)) {
+      const pages = new Pages(this.book);
+      // An older file is accepted only where a repair can replace it.
+      const put = (p: string, r: Entry, before: () => Entry | undefined) => {
+        const path = pages.path(p);
+        const bytes = pages.read(p);
+        if (bytes) {
           // Skip expensive parsing only for byte-identical canonical serializations.
-          const size = statSync(path).size;
-          check(size <= 16000000, "Oversized YAML");
-          const bytes = readFileSync(path);
           if (seals?.matches(p, r, bytes)) return;
-          if (size > 2048 && bytes.equals(Buffer.from(yaml(r)))) {
+          if (bytes.length > 2048 && bytes.equals(Buffer.from(yaml(r)))) {
             seals?.add(p, r, bytes);
             return;
           }
@@ -595,7 +651,8 @@ export class Journal implements MissionJournal {
             if (readFileSync(path).equals(bytes)) seals?.add(p, r, bytes);
             return;
           }
-          check(repair && old && same(v, old), "Conflicting projection " + p);
+          const old = repair && before();
+          check(old && same(v, old), "Conflicting projection " + p);
         }
         check(
           repair,
@@ -603,26 +660,41 @@ export class Journal implements MissionJournal {
         );
         atomic(path, yaml(r));
       };
-      for (const e of batch ?? this.events) put(encode(e.spec.sequence), e);
+      for (const e of batch ?? this.events)
+        put(encode(e.spec.sequence), e, () => undefined);
       for (const p of batch
         ? new Set<string>(batch.map((e) => e.spec.path))
         : this.records.keys()) {
         const r = this.records.get(p)!;
-        const prior = this.events.findLast(
-          (e) =>
-            e.spec.path === p &&
-            e.spec.record.metadata.version === r.metadata.version - 1,
-        )?.spec.record;
-        put(p, r, prior);
+        put(
+          p,
+          r,
+          () =>
+            this.events.findLast(
+              (e) =>
+                e.spec.path === p &&
+                e.spec.record.metadata.version === r.metadata.version - 1,
+            )?.spec.record,
+        );
       }
-      let old: Entry | undefined;
-      const idx = safe(this.book, "index.yaml");
-      if (repair && existsSync(idx)) {
-        const n = load(idx)?.spec?.sequence;
-        if (Number.isInteger(n) && n > 0 && n < this.seq)
-          old = this.index(this.events.slice(0, n));
-      }
-      put("index.yaml", this.index(), old);
+      const name = "index.yaml";
+      const next = this.index();
+      const text = batch && indexBytes(next);
+      // Usually the file is the index from just before this batch.
+      const last =
+        batch && batch.length < this.seq
+          ? (this.indexed ??
+            indexBytes(this.index(this.events.slice(0, -batch.length))))
+          : undefined;
+      if (text && last && pages.read(name)?.equals(last))
+        atomic(pages.path(name), text);
+      else
+        put(name, next, () => {
+          const n = load(pages.path(name))?.spec?.sequence;
+          if (Number.isInteger(n) && n > 0 && n < this.seq)
+            return this.index(this.events.slice(0, n));
+        });
+      this.indexed = text;
       if (!batch)
         check(
           files(this.book).length === this.seq + this.records.size + 1,

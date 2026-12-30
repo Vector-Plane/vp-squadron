@@ -1,10 +1,9 @@
 import * as fs from "node:fs";
 import { resolve, relative, dirname, sep, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createHash, randomUUID } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
 export const pkg = fileURLToPath(new URL("../../", import.meta.url));
-export const digest = (data: string | Buffer) =>
-  createHash("sha256").update(data).digest("hex");
+export const digest = (data: string | Buffer) => hash("sha256", data);
 export function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message);
 }
@@ -29,7 +28,7 @@ export function safe(root: string, name: string) {
   }
   return dest;
 }
-export function atomic(path: string, data: string) {
+export function atomic(path: string, data: string | Buffer) {
   fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = path + "." + randomUUID() + ".tmp";
   try {
