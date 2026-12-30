@@ -47,7 +47,7 @@ The Squadron view is in the Explorer. After the first reading, the status bar re
 - When the reading fails, the view shows "Unavailable" with the reason and drops the previous reading.
 - The watch names only missions that need attention or are current. The other missions appear as totals.
 
-It reads every 30 seconds while the window has focus, one process at a time. Without focus it reads nothing and shows the age of the last reading. **Refresh** reads at once.
+It reads every 30 seconds while the window has focus, one process at a time. Without focus the timer stops and the view shows the age of the last reading. [Limits](#limits) lists what can still start one. **Refresh** reads at once.
 
 **Open Mission Detail** runs `mission status` once. This can take several seconds because it verifies the whole journal. The text does not update by itself.
 
@@ -55,7 +55,9 @@ It reads every 30 seconds while the window has focus, one process at a time. Wit
 
 ## Limits
 
-- VS Code 1.103.1 on Linux sometimes keeps reporting that a window has no focus after you return to it. The automatic reading then stays stopped, and the age of the last reading keeps growing.
+- VS Code 1.103.1 on Linux sometimes keeps reporting that a window has no focus after you return to it. The timer then stays stopped. A reading that is due starts when you type or click in a text editor, or anywhere in the window after about a minute without input. If you only look at the window, or work only in a terminal, the age can keep growing. **Refresh** still works.
+- VS Code can also keep reporting focus after you leave the window. The extension then keeps reading about every 30 seconds, and the reading on return can be up to 30 seconds late.
+- Another extension that types, moves the cursor or runs a long task can also start a reading that is due while the window has no focus. Automatic readings stay about 30 seconds apart.
 - The extension reads nothing in folders you have not trusted and in virtual workspaces.
 - A shell that takes more than 10 seconds to start, or a prompt that is slow to draw, can show the prepared command twice. It still does not run.
 - A shell that sends input by itself every time it starts never gets the command. The notice returns in each new terminal. Use another shell for this action.

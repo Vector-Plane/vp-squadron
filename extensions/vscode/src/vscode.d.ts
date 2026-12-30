@@ -66,6 +66,16 @@ declare module "vscode" {
     show(): void;
     hide(): void;
   }
+  export interface WindowState {
+    readonly focused: boolean;
+    // Turns true with a key or click, and false about a minute after the last.
+    readonly active: boolean;
+  }
+  export enum TextEditorSelectionChangeKind {
+    Keyboard = 1,
+    Mouse = 2,
+    Command = 3,
+  }
   export interface Terminal {
     // Undefined while the terminal is open.
     readonly exitStatus: { readonly code: number | undefined } | undefined;
@@ -75,8 +85,11 @@ declare module "vscode" {
   }
 
   export namespace window {
-    const state: { readonly focused: boolean };
-    const onDidChangeWindowState: Event<{ readonly focused: boolean }>;
+    const state: WindowState;
+    const onDidChangeWindowState: Event<WindowState>;
+    const onDidChangeTextEditorSelection: Event<{
+      readonly kind: TextEditorSelectionChangeKind | undefined;
+    }>;
     function createStatusBarItem(
       id: string,
       alignment?: StatusBarAlignment,

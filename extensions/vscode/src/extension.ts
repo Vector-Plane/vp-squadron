@@ -1,6 +1,7 @@
 import {
   EventEmitter,
   StatusBarAlignment,
+  TextEditorSelectionChangeKind,
   TreeItem,
   TreeItemCollapsibleState,
   Uri,
@@ -78,6 +79,7 @@ class MissionView
   #abort = new AbortController();
   #reading: Promise<void> | undefined;
   #last = 0;
+  #active = window.state.active;
   // One CLI process at a time, whoever asks for it.
   #turn: Promise<unknown> = Promise.resolve();
 
@@ -99,7 +101,19 @@ class MissionView
       commands.registerCommand("squadron.prepareCommand", (node: unknown) =>
         this.#prepare(node),
       ),
-      window.onDidChangeWindowState(() => this.#tick()),
+      window.onDidChangeWindowState(({ active }) => {
+        const input = active && !this.#active;
+        this.#active = active;
+        if (input) this.#used();
+        this.#tick();
+      }),
+      window.onDidChangeTextEditorSelection(({ kind }) => {
+        if (
+          kind === TextEditorSelectionChangeKind.Keyboard ||
+          kind === TextEditorSelectionChangeKind.Mouse
+        )
+          this.#used();
+      }),
       workspace.onDidChangeWorkspaceFolders(() => this.#restart()),
       workspace.onDidGrantWorkspaceTrust(() => this.#restart()),
       workspace.onDidChangeConfiguration((event) => {
@@ -188,9 +202,19 @@ class MissionView
     return result;
   }
 
+  #due() {
+    return Date.now() - this.#last >= interval - 1000;
+  }
+
+  // The editor can keep reporting that a window in use has no focus. A key or
+  // click in it then starts the reading that is due. The timer never does.
+  // Another extension can cause the same events with a command or a long task.
+  #used() {
+    if (this.#due()) void this.refresh();
+  }
+
   #tick() {
-    if (window.state.focused && Date.now() - this.#last >= interval - 1000)
-      void this.refresh();
+    if (window.state.focused && this.#due()) void this.refresh();
     else this.#render();
   }
 
