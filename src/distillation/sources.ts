@@ -4,6 +4,7 @@ import {
   requestPath,
   successors,
 } from "../assurance/history.js";
+import { deliveries, grantPath } from "../domain/delivery.js";
 import type { Data, Entry } from "../domain/record.js";
 import { specOf, type History } from "./family.js";
 
@@ -57,8 +58,12 @@ export function eventsOf(history: History, name: string): Entry[] {
       : origin?.kind === "run" &&
         records.get("operations/agent-runs/" + origin.id + ".yaml")?.spec
           .mission === name;
+  // A revoked approval names no mission.
+  const grants = deliveries(records)
+    .filter(({ delivery }) => delivery.mission === name)
+    .map(({ id }) => grantPath(id));
   const next = successors(records, name).map(requestPath);
-  const places = new Set([...own, ...next]);
+  const places = new Set([...own, ...next, ...grants]);
   const single = new Set([movedInventory(history, name), released(history)]);
   return events.filter(
     (event) =>

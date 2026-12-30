@@ -27,6 +27,9 @@ export interface About {
   // Null when the recorded name does not have the form of one.
   run?: string | null;
   session?: string;
+  delivery?: string;
+  check?: string;
+  command?: string;
   // Tells apart several lines of one event.
   item?: string;
 }

@@ -103,8 +103,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
   mission summary --mission ID
-    State, stops and tasks of one mission, each with its source event. Incomplete
-    for now: other records are only counted, and the exit code is then 2.
+    What one mission did, what it waits for and what is uncertain, each with its
+    source event. No AI and no change. Exit 2 when a record could not be read.
   mission drift --mission ID [--execute]
     Compare an open mission with its source, locks, policy, checkpoint and time
     budget. Changes no mission. Exit 2 on any alert. --execute records a new result.

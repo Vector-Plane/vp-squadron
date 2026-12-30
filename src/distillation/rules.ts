@@ -9,6 +9,7 @@ import {
   schedule,
   session,
 } from "./conditions.js";
+import { command, commit, delivery } from "./delivery.js";
 import type { Family } from "./family.js";
 import { graph, lock, loop, refusedPlan } from "./limits.js";
 import { mission, task } from "./progress.js";
@@ -34,6 +35,9 @@ export const families: readonly Family[] = [
   schedule,
   session,
   lesson,
+  delivery,
+  commit,
+  command,
 ];
 
 // Declared records that are counted and give no line. A record that names the
