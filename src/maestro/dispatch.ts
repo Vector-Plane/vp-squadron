@@ -1,5 +1,5 @@
 import { setImmediate as yieldToHost } from "node:timers/promises";
-import { taskEnd, type SlotReason } from "../domain/execution.js";
+import { taskEnd } from "../domain/execution.js";
 import type { Data } from "../domain/record.js";
 import {
   type Graph,
@@ -11,6 +11,7 @@ import { check } from "../policies/files.js";
 import {
   instant,
   type Instant,
+  type Obstacle,
   type SlotClock,
   type Vacancy,
 } from "./refill.js";
@@ -27,7 +28,7 @@ export interface DispatchHost {
     task: Task,
     active: readonly Task[],
     barred: readonly Task[],
-  ): SlotReason | null;
+  ): Obstacle | null;
   explain(vacancy: Vacancy | null): void;
   readonly slots: SlotClock;
 }
@@ -69,11 +70,12 @@ export async function dispatch(
   function barriers() {
     const barred: Task[] = [];
     return ({ task, after }: (typeof order)[number]) => {
-      const reason = after.every((id) => completed.has(id))
-        ? host.refusal(task, running(), barred)
-        : "WRITE_CONFLICT";
-      if (reason === "PROVIDER_LIMIT") barred.push(task);
-      return reason;
+      const by = after.filter((id) => !completed.has(id));
+      const obstacle: Obstacle | null = by.length
+        ? { reason: "WRITE_CONFLICT", by }
+        : host.refusal(task, running(), barred);
+      if (obstacle?.reason === "PROVIDER_LIMIT") barred.push(task);
+      return obstacle;
     };
   }
 
@@ -86,7 +88,9 @@ export async function dispatch(
         ? []
         : ready().map((item) => ({
             id: item.task.id,
-            reason: pausing ? "PAUSING" : barrier(item),
+            obstacle: pausing
+              ? { reason: "PAUSING", by: [...active.keys()] }
+              : barrier(item),
           })),
       graph.parallel - active.size,
       at,

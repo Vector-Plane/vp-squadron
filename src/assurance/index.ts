@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { traceCommand, inspectIntent, decideIntent } from "./intent.js";
-import { simulate, budget } from "./planning.js";
+import { budget, refusedPlan, simulate } from "./planning.js";
 import { trust } from "./trust.js";
 import type { AgentTasks } from "../domain/execution.js";
 import { load, type Data } from "../domain/record.js";
@@ -99,13 +99,16 @@ export function assurance(
   if (["mission simulate", "budget forecast"].includes(cmd)) {
     const g = o.file ? input() : load(pkg + "config/squadron.defaults.yaml");
     try {
-      return simulate(
+      const simulation = simulate(
         db,
         g,
         g.loop ?? load(pkg + "config/squadron.defaults.yaml").loop,
         mission,
         agents,
       );
+      return simulation.status === "BLOCKED"
+        ? refusedPlan(simulation)
+        : simulation;
     } catch (err) {
       return {
         status: "BLOCKED",

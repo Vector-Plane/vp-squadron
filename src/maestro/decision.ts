@@ -32,7 +32,14 @@ export function pending(
 ): Pending | null {
   const get = (key: string) =>
     records.get("missions/" + mission + "/" + key + ".yaml")?.spec;
-  const task = get("tasks/" + id);
+  const recorded = get("tasks/" + id);
+  // A later refusal of the same attempt. See MissionSession.holdAgain().
+  const later = records.get("operations/budgets/" + mission + ".yaml")?.spec
+    .holds?.[id];
+  const task =
+    recorded?.state === "ASSIGNED" && later?.attemptId === recorded.attemptId
+      ? { ...recorded, hold: later.hold, reason: later.reason }
+      : recorded;
   const plan = get("mission");
   const loop = get("loop");
   if (!task?.hold || !plan || !loop) return null;

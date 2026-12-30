@@ -82,6 +82,9 @@ interface Observed {
 }
 
 const watched = new Set(["PLANNING", "RUNNING", "SUSPENDED", "VERIFYING"]);
+// A mission that stopped for a changed project resumes once it is restored.
+const isWatched = ({ state, reason }: Data) =>
+  watched.has(state) || (state === "BLOCKED" && reason === "WORKSPACE_DRIFT");
 const riskShare = 0.2;
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -440,7 +443,7 @@ export function missionDrift(
     return found.spec;
   };
   const mission = get("mission");
-  const active = watched.has(mission.state);
+  const active = isWatched(mission);
   const alerts = active
     ? compare(
         { source: sourceOf(mission), locks: get("locks") },

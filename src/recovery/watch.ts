@@ -823,6 +823,22 @@ function deadlineOf(journal: Journal, name: string, session: string) {
   return instant(until) ? until : null;
 }
 
+// Whether one of the tasks is in the set or still depends on one that is.
+function leadsTo(
+  tasks: Spec[],
+  from: string[],
+  wanted: ReadonlySet<string>,
+  done: ReadonlyMap<string, number>,
+) {
+  const seen = new Set(from);
+  for (const id of seen) {
+    if (wanted.has(id)) return true;
+    if (done.has(id)) continue;
+    for (const d of tasks.find((t) => t.id === id)?.depends ?? []) seen.add(d);
+  }
+  return false;
+}
+
 // When the longest empty slot of a running mission became free for work that is
 // ready, or null without one. Never earlier than the records prove. The mission
 // records its reason after 10 seconds. That reason explains the wait only while
@@ -836,14 +852,16 @@ function idleSlotSince(journal: Journal, name: string, session: string) {
   )?.spec;
   if (!Array.isArray(dag?.tasks) || !whole(dag.parallel) || !opened)
     return null;
-  const reason: unknown =
-    usage?.vacancy?.session === session ? usage.vacancy.reason : null;
+  const vacancy = usage?.vacancy?.session === session ? usage.vacancy : null;
+  const reason: unknown = vacancy?.reason ?? null;
+  // Earlier builds did not record which tasks keep the reason true.
+  const by: string[] | null = Array.isArray(vacancy?.by) ? vacancy.by : null;
   const ended: number[] = [];
   const done = new Map<string, number>();
   const waiting: Spec[] = [];
   let active = 0;
-  // Active work that keeps the recorded reason true, and when it last did.
-  let support = 0;
+  // Work that keeps the recorded reason true, and when it last did.
+  const support = new Set<string>();
   let explained = opened.at;
   for (const task of dag.tasks) {
     const row = journal.records.get(base + "tasks/" + task.id + ".yaml");
@@ -853,16 +871,20 @@ function idleSlotSince(journal: Journal, name: string, session: string) {
     if (state === "BLOCKED") return null;
     if (state === "COMPLETED") done.set(task.id, row.at);
     const own = owner === session;
-    const supports = reason !== "PROVIDER_LIMIT" || task.action === "handoff";
+    const supports = by
+      ? by.includes(task.id)
+      : reason !== "PROVIDER_LIMIT" || task.action === "handoff";
     if (state === "COMPLETED" || hold) {
       // Held work waits for the operator, also when an earlier session held it.
       if (own) {
         ended.push(row.at);
         if (reason && supports) explained = Math.max(explained, row.at);
       }
+      // A held writer still keeps later writers of the same files waiting.
+      if (by && hold && reason === "WRITE_CONFLICT") support.add(task.id);
     } else if (own && state !== "PENDING") {
       active++;
-      if (supports) support++;
+      if (by || supports) support.add(task.id);
     } else waiting.push(task);
   }
   const free = dag.parallel - active;
@@ -874,7 +896,9 @@ function idleSlotSince(journal: Journal, name: string, session: string) {
         ...task.depends.map((id: string) => done.get(id) ?? NaN),
       ),
     );
-  if (free <= 0 || !ready.length || (reason && support)) return null;
+  if (free <= 0 || !ready.length) return null;
+  if (reason && (by ? leadsTo(dag.tasks, by, support, done) : support.size))
+    return null;
   // With this many slots empty now, one has been empty since that end.
   const freed = ended.sort((a, b) => b - a)[free - 1] ?? opened.at;
   const since = Math.max(freed, explained, Math.min(...ready));

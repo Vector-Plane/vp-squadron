@@ -46,6 +46,16 @@ const describe = (s: Schedule, now: number) => ({
         })),
 });
 
+// Another writer can commit between the read and the write of this command.
+export function overtaken(error: unknown) {
+  return error instanceof Error &&
+    /^(?:Stale sequence|Maestro lease busy)/.test(error.message)
+    ? Error(
+        "A mission started at this moment, or another command wrote first, so nothing was recorded. Repeat this command. If a mission is running, use maestro stop first and wait for it to end. It pauses the current mission and cancels queued work",
+      )
+    : error;
+}
+
 export function scheduleCommand(
   db: Journal,
   verb: string,
@@ -73,18 +83,23 @@ export function scheduleCommand(
   const path = schedulePath(name);
   const stops = verb === "hold" || verb === "end";
   const decision = enforce(db, stops ? "mission.pause" : "mission.plan", name);
+  const before = db.records.get(path);
   const record = (next: Schedule) => {
-    if (execute)
-      db.commit([
-        audit(db, decision),
-        db.change(
-          path,
-          "Operation",
-          "schedule-" + name,
-          next,
-          "SCHEDULE_" + next.state,
-        ),
-      ]);
+    if (execute) {
+      const change = db.change(
+        path,
+        "Operation",
+        "schedule-" + name,
+        next,
+        "SCHEDULE_" + next.state,
+      );
+      try {
+        db.commit([audit(db, decision), change]);
+      } catch (error) {
+        // The same error after the commit is about the YAML view only.
+        throw db.records.get(path) === before ? overtaken(error) : error;
+      }
+    }
     return {
       status: execute ? "RECORDED" : "DRY_RUN",
       ...describe(execute ? next : (current ?? next), now),
@@ -95,7 +110,7 @@ export function scheduleCommand(
       (db.writerStatus()?.expires ?? 0) <= now,
       "A mission or another writer is active, so nothing was recorded. To stop now, use maestro stop, wait for it to end and repeat this command. It pauses the current mission and cancels queued work",
     );
-  const current = db.records.get(path)?.spec as Schedule | undefined;
+  const current = before?.spec as Schedule | undefined;
   if (verb === "plan") {
     check(!current, "Schedule names are not reused. Choose another name");
     const { loop = limits, ...graph } = input();

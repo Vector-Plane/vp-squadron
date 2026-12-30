@@ -21,10 +21,16 @@ export interface Vacancy {
   session: string;
   since: number;
   reason: Reason;
+  // Tasks that keep the reason true. Absent in records of earlier builds.
+  by?: string[];
+}
+export interface Obstacle {
+  reason: Reason;
+  by: string[];
 }
 export interface Ready {
   id: string;
-  reason: Reason | null;
+  obstacle: Obstacle | null;
 }
 export interface Refill {
   status: "MEASURED" | "INSUFFICIENT_SAMPLE";
@@ -117,9 +123,12 @@ export class SlotClock {
   private open: {
     since: Instant;
     reason: Reason | null;
+    by: string[];
     changed: number;
   } | null = null;
   private first = true;
+  // When every recorded holder had left while the reason stayed the same.
+  private stale: number | null = null;
   constructor(
     private readonly session: string,
     // The previous execution died, so waits open at the start are gaps.
@@ -128,20 +137,20 @@ export class SlotClock {
   ) {}
   // Ready work in planned order.
   observe(ready: readonly Ready[], free: number, at: Instant) {
-    for (const { id, reason } of ready) {
+    for (const { id, obstacle } of ready) {
       let clock = this.clocks.get(id);
       if (!clock)
         this.clocks.set(id, (clock = new Clock(this.first && this.recovered)));
-      if (free > 0) clock.run(reason, at);
+      if (free > 0) clock.run(obstacle?.reason ?? null, at);
       else clock.stop(at);
     }
     this.first = false;
     if (free <= 0 || !ready.length) this.open = null;
     else {
-      const [{ reason }] = ready;
-      this.open ??= { since: at, reason, changed: at.mono };
-      if (this.open.reason !== reason)
-        this.open = { ...this.open, reason, changed: at.mono };
+      const { reason = null, by = [] } = ready[0].obstacle ?? {};
+      this.open ??= { since: at, reason, by, changed: at.mono };
+      if (this.open.reason !== reason) this.open.changed = at.mono;
+      this.open = { ...this.open, reason, by };
     }
   }
   get vacant() {
@@ -164,13 +173,23 @@ export class SlotClock {
     if (!open?.reason) return recorded ? null : undefined;
     const since = open.since.wall;
     const same = recorded?.session === session && recorded.since === since;
-    if (same && recorded.reason === open.reason) return undefined;
+    const { reason, by } = open;
+    if (same && recorded.reason === reason) {
+      // Short holders can follow each other, so this also waits its turn.
+      if (!by.length || recorded.by?.some((id) => by.includes(id)))
+        this.stale = null;
+      else this.stale ??= at.mono;
+      return this.stale !== null && at.mono - this.stale >= targetMs
+        ? { ...recorded, by }
+        : undefined;
+    }
     const from = same ? open.changed : open.since.mono;
     if (final || at.mono - from >= targetMs)
-      return { session, since, reason: open.reason };
+      return { session, since, reason, by };
     return recorded && !same ? null : undefined;
   }
   explained(vacancy: Vacancy | null) {
     this.recorded = vacancy;
+    this.stale = null;
   }
 }

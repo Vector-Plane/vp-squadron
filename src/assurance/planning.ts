@@ -307,6 +307,18 @@ export function simulate(
   };
 }
 
+// The refusal comes first. The rest only describes the plan that was refused.
+export function refusedPlan(simulation: ReturnType<typeof simulate>) {
+  const { status, blockers, ...refused } = simulation;
+  return {
+    status,
+    reason: blockers[0],
+    blockers,
+    next: "No mission was planned. Resolve every blocker and plan again with the same mission ID",
+    ...refused,
+  };
+}
+
 export function budget(db: ProjectView & ChangeBuilder, name: string) {
   const path = "operations/budgets/" + name + ".yaml";
   const p = policy(db);

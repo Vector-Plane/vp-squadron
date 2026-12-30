@@ -5,7 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { Ajv } from "ajv";
 import { privateDirectory } from "../../config/local.js";
 import { leakedLogin } from "../../domain/execution.js";
-import { atomic, check, digest } from "../../policies/files.js";
+import { atomic, check, digest, id } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import {
   bases,
@@ -142,6 +142,11 @@ export const genesis = (db: Journal): string => db.events[0].spec.digest;
 // Runs of the very first builds have no key of their own.
 export const unnamed = (journal: string, run: string) =>
   "run:" + journal + ":" + run;
+// The run ID or the key that an operator names. Only that exact key has colons.
+export function runName(value: string) {
+  const [, journal, run] = /^run:([0-9a-f]{64}):(.*)$/.exec(value) ?? [];
+  return journal ? unnamed(journal, id(run!)) : id(value);
+}
 
 function upgrade(held: Parameters<typeof wellFormedFirst>[0]): Held {
   check(wellFormedFirst(held), "Unreadable agent consent record");

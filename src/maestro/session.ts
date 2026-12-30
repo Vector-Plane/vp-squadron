@@ -88,28 +88,42 @@ export class MissionSession {
       "TASK_" + state,
     );
   }
-  // A task cannot repeat its state, so the budget record carries the reason of
-  // an empty slot. Readers of earlier builds ignore the field.
-  explain(vacancy: Vacancy | null) {
-    const { records, funds } = this.admitted;
-    const usage = { ...funds.current() };
-    if (vacancy) usage.vacancy = vacancy;
-    else delete usage.vacancy;
+  // The journal refuses a task that repeats its state, so the budget record
+  // carries what changes meanwhile. Readers of earlier builds ignore the fields.
+  private note(usage: Data, action: string) {
+    const { name } = this.admitted.records;
     this.write(
       this.db.change(
-        "operations/budgets/" + records.name + ".yaml",
+        "operations/budgets/" + name + ".yaml",
         "Budget",
-        "budget-" + records.name,
+        "budget-" + name,
         usage,
-        "BUDGET_VACANCY",
+        action,
       ),
     );
+  }
+  // The reason of an empty slot.
+  explain(vacancy: Vacancy | null) {
+    const usage = { ...this.admitted.funds.current() };
+    if (vacancy) usage.vacancy = vacancy;
+    else delete usage.vacancy;
+    this.note(usage, "BUDGET_VACANCY");
+  }
+  // A held task that is refused again for another reason. See pending().
+  holdAgain(t: Task, waits: { hold: string; reason: string }) {
+    const usage = this.admitted.funds.current();
+    const { attemptId } = this.task(t);
+    const holds = { ...usage.holds, [t.id]: { attemptId, ...waits } };
+    this.note({ ...usage, holds }, "BUDGET_HOLD");
   }
   heartbeat() {
     this.db.heartbeat(this.admitted.lease);
   }
-  private move(state: string) {
-    const current = this.admitted.records.get("mission");
+  // The reason of an earlier end does not describe the next state.
+  private move(state: string, end: { reason?: string; next?: string } = {}) {
+    const current = { ...this.admitted.records.get("mission") };
+    delete current.reason;
+    delete current.next;
     return this.admitted.records.change(
       "mission",
       "Mission",
@@ -117,6 +131,7 @@ export class MissionSession {
         ...current,
         state: transition(current.state, state, "mission"),
         session: this.id,
+        ...end,
       },
       "MISSION_" + state,
     );
@@ -227,9 +242,9 @@ export class MissionSession {
     ))
       this.checkpoint("WAVE", [], index);
   }
-  private fail(reason: string) {
+  private fail(reason: string, end?: { reason: string; next: string }) {
     this.checkpoint(reason, [
-      this.move("BLOCKED"),
+      this.move("BLOCKED", end),
       this.track("FAILED"),
       this.admitted.funds.update("BLOCKED"),
     ]);
@@ -298,11 +313,16 @@ export class MissionSession {
     recheck();
     this.write(this.move("VERIFYING"));
     const final = discover(this.db.root);
-    check(
-      final.revision === mission.revision &&
-        final.fingerprint === mission.fingerprint,
-      "Workspace drift during execution",
-    );
+    // Earlier builds know a closed list of checkpoint reasons, so the mission
+    // record names this one.
+    if (
+      final.revision !== mission.revision ||
+      final.fingerprint !== mission.fingerprint
+    )
+      return this.fail("ESCALATED", {
+        reason: "WORKSPACE_DRIFT",
+        next: "The project changed during the mission. Restore the planned files and revision, then use mission resume before the mission deadline. After it, plan a new mission. To keep the change, use discover and plan a new mission",
+      });
     if (funds.remaining() <= 0) return this.fail("BUDGET_EXHAUSTED");
     recheck();
     this.checkpoint("FINISHED", [

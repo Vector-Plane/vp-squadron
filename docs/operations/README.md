@@ -61,7 +61,7 @@ Each observation includes `reason`, `nextAction`, `guidance`, `observedAt` and `
 
 `QUEUE_ORPHANED` means that the journal file was replaced, for example by a manual copy, while its queue still held work. The queue belongs to the earlier file, so the supervisor starts with an empty one. `recovery watch` lists the old file in `queue.orphaned`, and `maestro doctor` reports the same reason. Squadron never runs, adopts or deletes it, and other missions keep running. Compare its missions with the journal, submit again what you still want, and then move the file out of the Squadron state directory to clear the notice. A mission that is `FINISHED` in this journal is left out, so the notice also clears when all of them have finished. A queue saved by an earlier build does not record its project. It counts only when this journal has one of its missions in `PLANNING` or `SUSPENDED`, so it can belong to another project that uses the same mission name. A moved project directory and an old queue file that is damaged or larger than 32 KiB are not detected.
 
-`SLOT_IDLE` means that a running mission has had ready work and an empty slot for over 60 seconds without a recorded reason. It reports `STALLED`, with `slotIdleSince` and `slotIdleMs`. A conflict between tasks, a limit, a pause or an open review is a reason, so it does not alert. An earlier reason can delay the alert while the task behind it is still active. Squadron only reports the slot. It does not restart the mission.
+`SLOT_IDLE` means that a running mission has had ready work and an empty slot for over 60 seconds without a recorded reason. It reports `STALLED`, with `slotIdleSince` and `slotIdleMs`. A conflict between tasks, a limit, a pause or an open review is a reason, so it does not alert. A recorded reason counts only while a task that causes it, or one that such a task waits for, is still at work. Squadron only reports the slot. It does not restart the mission.
 
 `COMMIT_UNSETTLED` means that a confirmed [delivery](../delivery/README.md) has no recorded result, for example because its process was killed. It reports `STALLED`, with the ID in `delivery`. Run `delivery reconcile --id ID`, which previews what the branch has. The alert appears after the writer lease ends, within 30 seconds. A delivery that waits for its checks or for your code is not reported.
 
@@ -191,7 +191,7 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 
 ### Mission drift alerts
 
-`mission drift --mission ID` tells you, before you run or resume, whether an open mission still matches its plan. It reads the source again, so run it when you need an answer rather than in a tight loop. It covers missions in `PLANNING`, `RUNNING`, `SUSPENDED` and `VERIFYING`. Any other state returns `ENDED` without alerts.
+`mission drift --mission ID` tells you, before you run or resume, whether an open mission still matches its plan. It reads the source again, so run it when you need an answer rather than in a tight loop. It covers missions in `PLANNING`, `RUNNING`, `SUSPENDED` and `VERIFYING`, and those that ended `BLOCKED` with the reason `WORKSPACE_DRIFT`. Any other state returns `ENDED` without alerts.
 
 | Alert | What moved |
 | --- | --- |
@@ -247,6 +247,7 @@ Use a single controlling writer. Exports are snapshots and edited YAML cannot ov
 | Missing local database | Inspect whether the directory is new or has existing event YAML |
 | Lease busy or stale sequence | Wait for an active operator or expiry, reopen and reconcile |
 | Workspace drift | Inspect changed and excluded sources and review the baseline again |
+| Mission `BLOCKED` with reason `WORKSPACE_DRIFT` | The project changed while the mission ran. Restore it and resume before the mission deadline. After it, plan a new mission. You can also discover and plan a new mission to keep the change |
 | Large inventory or scan budget | Narrow the product root and review additional exclusions |
 | Blocked route or verification | Inspect reasons and missing observations, use an approved independent handoff |
 | Listener denied | Request local sandbox loopback permission, never expose a public binding |

@@ -28,8 +28,8 @@ import { agentSupport } from "../adapters/runner/mission.js";
 import { optIn } from "../adapters/runner/opt-in.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
-import { scheduleCommand } from "../maestro/schedules.js";
 import { missionDrift } from "../maestro/drift.js";
+import { overtaken, scheduleCommand } from "../maestro/schedules.js";
 import { serve } from "../api/index.js";
 import { gates } from "../quality/index.js";
 import type { Invocation } from "./arguments.js";
@@ -169,7 +169,12 @@ export async function projectCommand({
     if (command === "mission pause")
       return new Maestro(db, mission).pause(!!v["cancel-agents"]);
     // These check the files themselves, once they know that no mission runs.
-    if (!/^mission (run|resume|autonomy|advance)$/.test(command)) db.project();
+    if (!/^mission (run|resume|autonomy|advance)$/.test(command))
+      try {
+        db.project();
+      } catch (error) {
+        throw command.startsWith("schedule ") ? overtaken(error) : error;
+      }
     // Before the reference check, so a missing link shows as a gap.
     if (command === "intent history") {
       const view = intentHistory(db, mission);

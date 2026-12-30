@@ -201,16 +201,22 @@ export class AgentExecutor implements TaskExecutor {
     const { state, hold } = session.task(t);
     session.refusals.push({ task: t.id, reason });
     const denied = reason === "POLICY_DENY";
+    const waits = {
+      reason,
+      hold: reason === "UNRESOLVED_COST" ? "SETTLE_COST" : "DECIDE",
+    };
     // These stay as they are. The next resume asks again.
-    if (state === "REVIEWING" || (state === "ASSIGNED" && hold && !denied))
+    if (state === "REVIEWING") return false;
+    if (state === "ASSIGNED" && hold && !denied) {
+      if (reason !== this.start.pending(t)?.reason) session.holdAgain(t, waits);
       return false;
+    }
     session.write(
       denied || state === "ASSIGNED"
         ? session.step(t, "BLOCKED", { reason })
         : session.step(t, "ASSIGNED", {
             ...assignment,
-            reason,
-            hold: reason === "UNRESOLVED_COST" ? "SETTLE_COST" : "DECIDE",
+            ...waits,
           }),
     );
     return false;

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { budget, simulate } from "../assurance/planning.js";
+import { budget, refusedPlan, simulate } from "../assurance/planning.js";
 import { isAgentTask, type AgentSupport } from "../domain/execution.js";
 import type {
   Change,
@@ -124,7 +124,7 @@ export class Maestro implements MissionRecords {
         audit(this.db, decision),
         this.change("simulation", "Simulation", simulation),
       ]);
-      return simulation;
+      return refusedPlan(simulation);
     }
     graph = { ...graph, parallel: simulation.parallel };
     const partition = schedule(graph);

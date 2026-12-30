@@ -7,7 +7,7 @@ import { check, digest, id } from "../../policies/files.js";
 import { contextRecord, renderContext } from "../../knowledge/context.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
-import { Consent } from "./consent.js";
+import { Consent, runName } from "./consent.js";
 import { execute, prepare } from "./execution.js";
 import { active, labels, RunLedger } from "./ledger.js";
 import {
@@ -253,13 +253,13 @@ export async function allowProject(root: string, options: Data, home: Homes) {
 // The operator reads the real cost at the provider. This never repeats a call.
 // A declared cost can be corrected later. A measured one cannot.
 export async function settleRun(root: string, options: Data, home: Homes) {
-  const run = id(String(options.id ?? ""));
+  const run = runName(String(options.id ?? ""));
   const cost = amount(String(options.budget ?? ""));
   if (cost === null) return blocked("DECLARE_COST_IN_USD");
   const execute = options.execute === true;
   const consent = new Consent(home.config, root);
   if (options.agent !== undefined)
-    return declareOutside(consent, run, cost, options);
+    return declareOutside(consent, id(run), cost, options);
   return withJournal(
     root,
     execute,
