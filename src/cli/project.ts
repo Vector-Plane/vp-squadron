@@ -43,6 +43,7 @@ export function routeGroup(command: string) {
 
 const queries = new Set([
   "mission status",
+  "mission summary",
   "checkpoint list",
   "quality status",
   "report executive",
@@ -435,6 +436,15 @@ export async function projectCommand({
         };
         check(inspect() === policy, "Stale mission policy");
         db.current();
+        return result;
+      }
+      case "mission summary": {
+        const { missionSummary } = await import("../distillation/index.js");
+        const { sensitive } = await import("../adapters/ask.js");
+        const result = missionSummary(db, mission, (text) =>
+          sensitive.test(text),
+        );
+        if (result.status === "PARTIAL") process.exitCode = 2;
         return result;
       }
       case "mission drift": {

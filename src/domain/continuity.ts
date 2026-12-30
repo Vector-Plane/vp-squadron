@@ -85,7 +85,9 @@ export const openRuns = (records: Records, mission: string): string[] =>
 // Whether a suspended mission waits for a decision or was paused on request.
 // Null when the last run left no suspension. Earlier builds recorded every
 // suspension as a pause, and it still reads as one.
-export function suspension(checkpoint: Data | undefined) {
+export function suspension(
+  checkpoint: Data | undefined,
+): "PAUSED" | "WAITING" | null {
   if (checkpoint?.reason !== "PAUSED") return null;
   return checkpoint.suspension === "WAITING" ? "WAITING" : "PAUSED";
 }

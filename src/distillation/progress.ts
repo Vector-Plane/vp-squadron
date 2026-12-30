@@ -1,0 +1,193 @@
+import type { Data, Entry } from "../domain/record.js";
+import type { Graph } from "../graph/index.js";
+import { answerTo, pending } from "../maestro/decision.js";
+import {
+  aboutTask,
+  began,
+  entering,
+  specOf,
+  type Context,
+  type Draft,
+  type Family,
+} from "./family.js";
+import { interrupted, reasonOf, rejected, type Named } from "./reasons.js";
+import { movedInventory } from "./sources.js";
+
+// Escalation and an exhausted budget are recorded only in the checkpoint that
+// the same commit publishes.
+function stop(event: Entry, { together, named }: Context) {
+  const own = specOf(event).reason;
+  const cut = own
+    ? undefined
+    : together(event).find((e) => e.spec.record.kind === "Checkpoint");
+  return {
+    facts: reasonOf(own ?? (cut && specOf(cut).reason), named),
+    also: cut ? [cut] : [],
+  };
+}
+export const mission: Family = {
+  id: "mission",
+  kind: "Mission",
+  path: "missions/{mission}/mission.yaml",
+  lines: {
+    MISSION_BLOCKED: ["open", true],
+    SOURCE_MOVED: ["open", false],
+    MISSION_STOPPED: ["failures", false],
+  },
+  read(versions, context) {
+    const last = versions.at(-1)!;
+    const { state } = specOf(last);
+    const drafts: Draft[] = entering(versions, "BLOCKED", "SUSPENDED")
+      // An ordinary pause or wait is no failure. The header shows it.
+      .filter((e) => specOf(e).state === "BLOCKED" || specOf(e).reason)
+      .map((source) => ({
+        code: "MISSION_STOPPED",
+        about: {},
+        source,
+        ...stop(source, context),
+      }));
+    if (state === "BLOCKED") {
+      const origin = began(versions, (s) => s.state === state);
+      drafts.push({
+        code: "MISSION_BLOCKED",
+        about: {},
+        source: last,
+        origin,
+        ...stop(origin, context),
+      });
+    }
+    const moved = movedInventory(context.history, context.mission);
+    if (moved) {
+      const now = specOf(moved);
+      const plan = specOf(last);
+      drafts.push({
+        code: "SOURCE_MOVED",
+        about: {},
+        facts: {
+          revision: now.revision !== plan.revision,
+          files: now.fingerprint !== plan.fingerprint,
+        },
+        source: moved,
+      });
+    }
+    return { drafts };
+  },
+};
+
+// The version that wrote the reason still found in the version at `index`. Each
+// step of an attempt copies it, and so does an attempt that ends without one.
+function wrote(versions: Entry[], index: number) {
+  const { reason, attemptId } = specOf(versions[index]);
+  while (index > 0) {
+    const before = specOf(versions[index - 1]);
+    if (before.reason !== reason || before.attemptId !== attemptId) break;
+    index--;
+  }
+  return versions[index];
+}
+// A task that is assigned stores the rationale of its tool in the same field.
+function stopReason(versions: Entry[], index: number, named: Named) {
+  const { state, reason, hold } = specOf(wrote(versions, index));
+  return !hold && ["ASSIGNED", "IN_PROGRESS"].includes(state)
+    ? { reason: interrupted }
+    : reasonOf(reason, named);
+}
+// A held attempt that was refused again keeps its task record. The new reason
+// is in the budget, so that is where the fact comes from.
+function heldAgain({ history, mission }: Context, task: Data) {
+  if (task.state !== "ASSIGNED") return null;
+  const path = "operations/budgets/" + mission + ".yaml";
+  const versions = history.events.filter((e) => e.spec.path === path);
+  const hold = (s: Data) => s.holds?.[task.task];
+  const last = versions.at(-1);
+  const now = last && hold(specOf(last));
+  if (now?.attemptId !== task.attemptId) return null;
+  const origin = began(
+    versions,
+    (s) =>
+      hold(s)?.attemptId === now.attemptId && hold(s)?.reason === now.reason,
+  );
+  return { source: origin, origin };
+}
+
+function openTask(versions: Entry[], context: Context): Draft | null {
+  const { history, mission: name, named } = context;
+  const last = versions.at(-1)!;
+  const spec = specOf(last);
+  const base = {
+    about: aboutTask(spec),
+    text: { field: "acceptance", value: spec.acceptance },
+    source: last,
+    origin: began(versions, (s) => s.state === spec.state),
+  };
+  if (spec.state === "COMPLETED")
+    return { ...base, code: "TASK_COMPLETED", facts: {} };
+  if (spec.state === "BLOCKED")
+    return {
+      ...base,
+      code: "TASK_BLOCKED",
+      facts: stopReason(versions, versions.indexOf(base.origin), named),
+    };
+  const waits = pending(history.records, name, spec.task);
+  if (waits)
+    return {
+      ...base,
+      ...heldAgain(context, spec),
+      code: "TASK_WAITS",
+      facts: {
+        hold: waits.hold,
+        ...reasonOf(waits.reason, named),
+        answers: waits.answers.join(", "),
+        answered: answerTo(history.records, waits)?.answer ?? null,
+      },
+    };
+  const plan = history.records.get("missions/" + name + "/dag.yaml")?.spec;
+  const depends = (plan as Graph | undefined)?.tasks.find(
+    (t) => t.id === spec.task,
+  )?.depends;
+  return {
+    ...base,
+    code: "TASK_OPEN",
+    facts: {
+      state: spec.state,
+      depends: (depends ?? []).join(", "),
+    },
+  };
+}
+export const task: Family = {
+  id: "task",
+  kind: "Task",
+  path: "missions/{mission}/tasks/{item}.yaml",
+  lines: {
+    TASK_BLOCKED: ["open", true],
+    TASK_WAITS: ["open", true],
+    TASK_OPEN: ["open", false],
+    TASK_FAILED: ["failures", false],
+    TASK_COMPLETED: ["results", false],
+  },
+  read(versions, context) {
+    const { state } = specOf(versions.at(-1)!);
+    const later = ["COMPLETED", "BLOCKED"].includes(state) ? state : "OPEN";
+    const drafts = entering(versions, "BLOCKED", "RETRYING").flatMap(
+      (source): Draft[] => {
+        const spec = specOf(source);
+        const why = reasonOf(spec.reason, context.named);
+        // A pause sends an attempt back without a reason of its own, and an
+        // answer of the operator is no failure of the task.
+        const copied = wrote(versions, versions.indexOf(source)) !== source;
+        return copied || why.reason === rejected
+          ? []
+          : [
+              {
+                code: "TASK_FAILED",
+                about: aboutTask(spec),
+                facts: { ...why, state: spec.state, later },
+                source,
+              },
+            ];
+      },
+    );
+    const now = openTask(versions, context);
+    return { drafts: now ? [now, ...drafts] : drafts };
+  },
+};
