@@ -126,11 +126,7 @@ export const drift: Family = {
   },
 };
 
-const actions = [
-  ...tools.map(({ action }) => action),
-  ...["handoff", "git.push", "network.send", "production.deploy"],
-  ...["wait", "digest"],
-];
+const actions = tools.map(({ action }) => action);
 export const denial: Family = {
   id: "denial",
   kind: "PolicyDecision",
@@ -143,7 +139,10 @@ export const denial: Family = {
       return {
         code: "DENIED",
         about: task && named(String(task)) ? { task: String(task) } : {},
-        facts: { action: oneOf(actions, action) },
+        // A record accepts any text as an action.
+        facts: {
+          action: actions.includes(action) ? action : "UNLISTED_ACTION",
+        },
         source,
       };
     }),

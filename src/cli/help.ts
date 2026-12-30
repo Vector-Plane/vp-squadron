@@ -102,7 +102,7 @@ cd into the approved workspace first. --target must be an existing descendant or
     next session. It starts nothing. The complete journal is handoff export.
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
-  mission summary --mission ID
+  mission summary --mission ID [--max-bytes 4096..65536]
     What one mission did, what it waits for and what is uncertain, each with its
     source event. No AI and no change. Exit 2 when a record could not be read.
   mission drift --mission ID [--execute]

@@ -203,6 +203,7 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 
 - `OBSERVED` means that every record was described. `PARTIAL` exits with code 2 and `next` says why. `coverage.unknown` lists the records that this version only counts, so read those in the journal.
 - The answer is private. Text that looks like a secret is withheld, but read the summary before you share it.
+- `--max-bytes` sets the size, from 4096 to 65536. Items that wait for you come first, and `omitted` counts what did not fit.
 - It describes the past. Use `mission status` for the next action and `mission handoff` to pass the mission to another session.
 
 ## Check the size of the context

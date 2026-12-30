@@ -485,8 +485,12 @@ export async function projectCommand({
       case "mission summary": {
         const { missionSummary } = await import("../distillation/index.js");
         const { sensitive } = await import("../adapters/ask.js");
-        const result = missionSummary(db, mission, (text) =>
-          sensitive.test(text),
+        const size = v["max-bytes"];
+        const result = missionSummary(
+          db,
+          mission,
+          (text) => sensitive.test(text),
+          size === undefined ? undefined : Number(size),
         );
         if (result.status === "PARTIAL") process.exitCode = 2;
         return result;

@@ -13,7 +13,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission advance", ["file", "wait", "execute"]],
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
-  ["mission summary", []],
+  ["mission summary", ["max-bytes"]],
   ["mission context", []],
   ["mission handoff", ["execute"]],
   ["mission drift", ["execute"]],
@@ -33,6 +33,10 @@ export function waitMinutes(value: unknown) {
   const minutes = /^[1-9]\d{0,2}$/.test(String(value)) ? Number(value) : 0;
   return minutes >= 1 && minutes <= 240 ? minutes : null;
 }
+const summaryLimit = (value: string | boolean) =>
+  /^[1-9]\d{3,4}$/.test(String(value)) &&
+  Number(value) >= 4096 &&
+  Number(value) <= 65536;
 
 function validMissionArgs(
   raw: string,
@@ -53,6 +57,9 @@ function validMissionArgs(
         (!flags.execute && flags.confirm !== undefined))) ||
     (raw === "mission acknowledge" &&
       (!flags.mission || !!flags.execute !== (flags.confirm !== undefined))) ||
+    (raw === "mission summary" &&
+      flags["max-bytes"] !== undefined &&
+      !summaryLimit(flags["max-bytes"])) ||
     (flags.plan && flags["dry-run"]) ||
     (flags.execute && (flags.plan || flags["dry-run"]))
   )
@@ -175,6 +182,7 @@ const reserved: Record<string, string[]> = {
   calls: ["agents limit"],
   external: ["approval revoke"],
   wait: ["mission advance"],
+  "max-bytes": ["mission summary"],
 };
 const scheduleOptions: Record<string, string[]> = {
   "schedule list": [],
@@ -285,6 +293,7 @@ for (const k of [
   "successor",
   "calls",
   "wait",
+  "max-bytes",
   "answer",
   "decision",
   "reach",

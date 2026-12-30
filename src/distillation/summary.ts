@@ -23,6 +23,7 @@ import {
   reasons,
   sentences,
 } from "./reasons.js";
+import { fit } from "./budget.js";
 import {
   formed,
   type Context,
@@ -35,7 +36,7 @@ import { eventsOf, folderOf, headerEvents } from "./sources.js";
 
 // A change to a function needs a new version. A change to the declared part
 // moves the digest by itself.
-const version = "mission-summary/1";
+const version = "mission-summary/2";
 const rules = {
   version,
   digest: digest(
@@ -279,6 +280,12 @@ function headerOf(
   };
 }
 
+// The mission, its plan or a call is restricted, or the required lines do not
+// fit even in short form.
+export type Refused =
+  | { refused: "RESTRICTED_CORE_RECORD" }
+  | { refused: "MANDATORY_LINES_EXCEED_LIMIT"; neededBytes: number };
+
 // Whether the policy lets the reader inspect a linked mission.
 export type Visible = (mission: string) => boolean;
 
@@ -287,14 +294,13 @@ function custodyOf({ through, importId }: History["boundary"]) {
   return importId === undefined ? "LOCAL" : "RELEASED";
 }
 
-// Null when the mission, its plan or one of its calls is restricted.
 export function summarize(
   recorded: History,
   mission: string,
   limit: number,
   sensitive: Sensitive,
   visible: Visible,
-): MissionSummary | null {
+): MissionSummary | Refused {
   const history = restrictedAsIn(recorded.records, recorded);
   const events = eventsOf(history, mission);
   // A released import alone says nothing about this name.
@@ -304,7 +310,8 @@ export function summarize(
     "Unknown mission " + mission,
   );
   const hidden = events.filter(restrictedEvent);
-  if (hidden.some((e) => core(e.spec.path, mission))) return null;
+  if (hidden.some((e) => core(e.spec.path, mission)))
+    return { refused: "RESTRICTED_CORE_RECORD" };
 
   const checkpoints = events.filter((e) => e.spec.record.kind === "Checkpoint");
   const commits = new Map<string, Entry[]>();
@@ -363,7 +370,10 @@ export function summarize(
     custody: custodyOf(history.boundary),
     ...headerOf(context, history, checkpoints.at(-1), sensitive, visible),
     status: partial.length ? "PARTIAL" : "COMPLETE",
-    ...{ lines, omitted: {}, partial, coverage },
+    ...{ form: "FULL", compact: [], lines, omitted: {}, partial, coverage },
   };
-  return seal(content, history.events.at(-1)!.spec);
+  const fitted = fit(content);
+  return "content" in fitted
+    ? seal(fitted.content, history.events.at(-1)!.spec)
+    : { refused: "MANDATORY_LINES_EXCEED_LIMIT", ...fitted };
 }

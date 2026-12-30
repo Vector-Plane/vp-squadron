@@ -63,6 +63,11 @@ export interface Unknown {
   count: number;
   last: number;
 }
+// A required line that did not fit whole: code, task and source event. For
+// denials: action, count, and the first and last event.
+export type Compact =
+  | [code: string, task: string | null, sequence: number]
+  | [code: string, action: string, count: number, first: number, last: number];
 export interface SummaryContent {
   version: 1;
   kind: "MissionSummary";
@@ -94,8 +99,11 @@ export interface SummaryContent {
     resumeRefusal: string | null;
   };
   status: "COMPLETE" | "PARTIAL";
+  // COMPACT when the required lines did not fit whole. They are in `compact`.
+  form: "FULL" | "COMPACT";
+  compact: Compact[];
   lines: Line[];
-  // What the limit left out. Empty while a summary that does not fit is refused.
+  // What the limit left out.
   omitted: Partial<
     Record<
       Section,
