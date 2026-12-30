@@ -159,7 +159,8 @@ export class Maestro implements MissionRecords {
       ...projections(this.db.root, this.db.records, registry),
       ...changes,
     ]);
-    return partition;
+    const { agentTasks } = simulation;
+    return { ...partition, ...(agentTasks ? { agentTasks } : {}) };
   }
   // A retry copies the wait of its task, so count one start per session.
   private waits() {
@@ -178,7 +179,10 @@ export class Maestro implements MissionRecords {
   status() {
     const mission = this.get("mission"),
       dag = this.get("dag"),
-      held = waiting(this.db.records, this.name, dag as Graph);
+      held = waiting(this.db.records, this.name, dag as Graph),
+      // A changed project stops the mission, so the plan still describes it.
+      agentTasks = this.db.records.get(this.base + "simulation.yaml")?.spec
+        .agentTasks;
     return {
       ...mission,
       state: mission.state,
@@ -188,6 +192,7 @@ export class Maestro implements MissionRecords {
       vacancy:
         this.db.records.get("operations/budgets/" + this.name + ".yaml")?.spec
           .vacancy ?? null,
+      ...(agentTasks ? { agentTasks } : {}),
       ...(held.length ? { waiting: held } : {}),
     };
   }

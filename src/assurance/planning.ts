@@ -4,6 +4,7 @@ import {
   agentOptIn,
   isAgentTask,
   maxAgentWallMs,
+  reachOf,
   type AgentTask,
   type AgentTasks,
 } from "../domain/execution.js";
@@ -54,8 +55,11 @@ function malformed({ decide }: Task) {
 }
 function malformedAgent({ agent }: AgentTask) {
   const { providers, prompt, paths, budgetUsd, totalUsd, wallMs } = agent;
+  const { reach = "selected", files = [] } = agent;
   return strings(providers) &&
     strings(paths) &&
+    ["selected", "commit"].includes(reach) &&
+    (!files.length || strings(files)) &&
     typeof prompt === "string" &&
     money(budgetUsd) &&
     (totalUsd === undefined || money(totalUsd)) &&
@@ -99,12 +103,14 @@ function buildsOnAgent(g: Graph, t: Task, seen = new Set<string>()): boolean {
   });
 }
 
-function agentBlockers(
+function inspectAgents(
   g: Graph,
   maxWallMs: number,
   agents?: Pick<AgentTasks, "plan">,
 ) {
   const blockers: string[] = [];
+  // What the operator approves to send, for each task.
+  const agentTasks: Data[] = [];
   if (g.budgetUsd !== undefined && !money(g.budgetUsd))
     blockers.push("INVALID_MISSION_BUDGET");
   for (const t of g.tasks) {
@@ -122,10 +128,11 @@ function agentBlockers(
     if (t.agent.wallMs + agentMarginMs >= maxWallMs)
       add("Minimum workload exceeds budget");
     // A mission starts with the first provider. The others are alternatives.
-    for (const reason of agents?.plan(t, t.agent.providers[0]).blockers ?? [])
-      add(reason);
+    const planned = agents?.plan(t, t.agent.providers[0]);
+    for (const reason of planned?.blockers ?? []) add(reason);
+    agentTasks.push({ task: t.id, reach: reachOf(t), ...planned?.offered });
   }
-  return blockers;
+  return { blockers, agentTasks };
 }
 
 export function lock(db: ProjectView, g: Graph, name: string) {
@@ -238,7 +245,12 @@ export function simulate(
     )
   )
     blockers.push("Missing capability or denied task");
-  blockers.push(...agentBlockers(g, p.maxWallMs - p.reserveMs, agents));
+  const { agentTasks, ...found } = inspectAgents(
+    g,
+    p.maxWallMs - p.reserveMs,
+    agents,
+  );
+  blockers.push(...found.blockers);
   const contention: string[][] = [];
   for (const [i, t] of g.tasks.entries())
     for (const other of g.tasks.slice(i + 1)) {
@@ -284,6 +296,7 @@ export function simulate(
     criticalPath,
     contention,
     blockers,
+    ...(agentTasks.length ? { agentTasks } : {}),
     decisions,
     routing: routing.selected,
     locks,

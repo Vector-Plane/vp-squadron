@@ -34,11 +34,17 @@ export interface AgentSpec {
   // The most that every attempt of this task may cost together.
   totalUsd?: number;
   wallMs: number;
+  // selected (default): only chosen files. commit: the whole revision.
+  reach?: "selected" | "commit";
+  // Offered as well, if the revision has them.
+  files?: string[];
 }
 export type AgentTask = Task & { action: "handoff"; agent: AgentSpec };
 // A handoff without an agent stays manual.
 export const isAgentTask = (task: Task): task is AgentTask =>
   task.action === "handoff" && !!(task as Partial<AgentTask>).agent;
+// The default offers the chosen files only.
+export const reachOf = ({ agent }: AgentTask) => agent.reach ?? "selected";
 // The operator's own limits for this project, read by the plan and the runner.
 export const agentOptIn = ".squadron/policies/agent-runner.yaml";
 // A pause waits for a running call, so this also bounds that wait.
@@ -118,7 +124,12 @@ export interface AgentTasks {
   plan(
     task: AgentTask,
     provider: string,
-  ): { blockers: string[]; ceilingMicroUsd: number };
+  ): {
+    blockers: string[];
+    ceilingMicroUsd: number;
+    // Only for a selection: how many files are offered, and why others are not.
+    offered?: { files: number; omitted: Record<string, number> };
+  };
   prepare(
     run: RunRequest,
     signal: AbortSignal,

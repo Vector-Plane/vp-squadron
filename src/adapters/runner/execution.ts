@@ -174,6 +174,8 @@ interface Call {
   root: string;
   directory: string;
   base: string;
+  // Files of the revision to give to the agent. Without it, all of them.
+  selected?: string[];
   signal?: AbortSignal;
   limits?: Limits;
 }
@@ -206,7 +208,7 @@ export async function execute(
   let tree: Worktree;
   try {
     privateDirectory(directory, true);
-    tree = Worktree.create(root, directory, call.base);
+    tree = Worktree.create(root, directory, call.base, call.selected);
   } catch {
     await egress.close();
     return notStarted("WORKTREE_NOT_CREATED");

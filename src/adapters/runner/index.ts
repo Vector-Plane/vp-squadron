@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { privateDirectory, type homes } from "../../config/local.js";
 import type { Data } from "../../domain/record.js";
 import { check, digest, id } from "../../policies/files.js";
+import { contextRecord, renderContext } from "../../knowledge/context.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent } from "./consent.js";
@@ -20,6 +21,8 @@ import {
 import { optIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { scopeState, started } from "./sandbox.js";
+import { countFiles } from "./repository.js";
+import { namedFiles, sourcesOf } from "./sources.js";
 import { isSettled } from "./usage.js";
 import { Worktree } from "./workspace.js";
 
@@ -61,6 +64,32 @@ async function withJournal<T>(
   }
 }
 
+// What the agent would be offered. Outside a mission no task states it, so the
+// operator has to. Every named file is offered, or the run is refused.
+function offer(root: string, data: string, options: Data) {
+  const { reach, files } = options;
+  const refuse = (refusal: string, omitted?: Data) => ({ refusal, omitted });
+  if (!reach === !files || (reach && reach !== "commit"))
+    return refuse("REACH_REQUIRED");
+  const base = Worktree.inspect(root);
+  if (options.base !== undefined && options.base !== base)
+    return refuse("BASE_REVISION_CHANGED");
+  if (reach) {
+    const context: Data = { version: 1, base, reach };
+    context.fileCount = countFiles(root, base);
+    return { context, selection: null };
+  }
+  try {
+    const sources = sourcesOf(root, data, base);
+    const selection = namedFiles(sources, String(files).split(","));
+    return Object.keys(selection.omitted).length
+      ? refuse("FILES_NOT_OFFERED", selection.omitted)
+      : { context: contextRecord(selection, base), selection };
+  } catch {
+    return refuse("CONTEXT_UNAVAILABLE");
+  }
+}
+
 export async function runAgent(root: string, options: Data, home: Homes) {
   const program = Object.hasOwn(programs, options.agent)
     ? programs[options.agent as AgentProgram["id"]]
@@ -80,9 +109,17 @@ export async function runAgent(root: string, options: Data, home: Homes) {
     const admission = new Authorization(db, limits, consent, ledger);
     const directory = runDirectory(home.data, root, run);
     const request = { root, run, directory, program, choice, options };
-    const { blockers, launch, text, plan } = admission.plan(request);
+    const { blockers, launch, text, plan: limited } = admission.plan(request);
     if (blockers.length || !launch || text === null)
-      return blocked(String(blockers[0]), { blockers, ...plan });
+      return blocked(String(blockers[0]), { blockers, ...limited });
+    const offered = offer(root, home.data, options);
+    if ("refusal" in offered) {
+      const { refusal, omitted } = offered;
+      const details = { blockers: [refusal], ...limited };
+      return blocked(refusal, omitted ? { ...details, omitted } : details);
+    }
+    const { context, selection } = offered;
+    const plan = { ...limited, context };
     if (options.execute !== true)
       return {
         version: 1,
@@ -97,6 +134,7 @@ export async function runAgent(root: string, options: Data, home: Homes) {
     if (ready.refusal !== null)
       return blocked(ready.refusal, { ...plan, ...ready.details });
     const base = Worktree.inspect(root);
+    if (context.base !== base) return blocked("BASE_REVISION_CHANGED", plan);
     const programDigest = digest(readFileSync(launch.entry));
     const ceiling = plan.ceilingMicroUsd;
     // Reserved before anything is created, so an interruption at any later
@@ -135,7 +173,8 @@ export async function runAgent(root: string, options: Data, home: Homes) {
       wallMs: plan.wallMs,
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
-      prompt: text,
+      prompt: text + (selection ? renderContext(selection) : ""),
+      ...(selection ? { selected: selection.files.map((f) => f.path) } : {}),
       root,
       directory,
       base,

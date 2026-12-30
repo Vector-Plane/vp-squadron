@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { homes } from "../../config/local.js";
 import {
+  reachOf,
   type AgentSupport,
   type AgentTask,
   type AgentTasks,
@@ -13,6 +14,13 @@ import {
 } from "../../domain/execution.js";
 import type { Change, Lease } from "../../domain/journal.js";
 import { storable } from "../../domain/record.js";
+import {
+  contextRecord,
+  renderContext,
+  selectContext,
+  type Selection,
+  type Sources,
+} from "../../knowledge/context.js";
 import { check, digest, safe } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import { Authorization } from "./authorization.js";
@@ -22,8 +30,9 @@ import { runDirectory } from "./index.js";
 import { active, RunLedger } from "./ledger.js";
 import { optIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
-import { committedBy, exceeded } from "./usage.js";
 import { started } from "./sandbox.js";
+import { sourcesOf } from "./sources.js";
+import { committedBy, exceeded } from "./usage.js";
 import { Worktree } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
@@ -69,6 +78,18 @@ class ProjectRuns {
       plan: { ...plan, wallMs },
     };
   }
+  #sources?: { base: string; value: Sources };
+  // Null when the task asked for the whole revision.
+  context({ agent, ...task }: AgentTask, base: string) {
+    if (reachOf({ agent, ...task }) === "commit") return null;
+    const { db, home } = this;
+    if (this.#sources?.base !== base)
+      this.#sources = { base, value: sourcesOf(db.root, home.data, base) };
+    return selectContext(this.#sources.value, {
+      paths: [...agent.paths, ...task.writes],
+      files: agent.files ?? [],
+    });
+  }
   // Every attempt and leg counts, with its reservation until its cost is known.
   exceeded({ mission, task, ceilings }: RunRequest, asked: number) {
     const entries = [...this.ledger.spending().entries.values()];
@@ -102,6 +123,7 @@ class ReadyRun implements PreparedRun {
     readonly intent: RunIntent,
     readonly resolved: Resolved,
     readonly login: Ready["login"],
+    readonly context: Selection | null,
   ) {}
 }
 
@@ -111,10 +133,19 @@ class RunnerTasks implements AgentTasks {
     const resolved = this.runs.resolve(task, provider, "planned-" + task.id);
     if (typeof resolved === "string")
       return { blockers: [resolved], ceilingMicroUsd: 0 };
-    return {
+    const plan = {
       blockers: resolved.blockers.map(String),
       ceilingMicroUsd: resolved.plan.ceilingMicroUsd,
     };
+    try {
+      const base = Worktree.inspect(this.runs.db.root);
+      const context = this.runs.context(task, base);
+      if (!context) return plan;
+      const { files, omitted } = context;
+      return { ...plan, offered: { files: files.length, omitted } };
+    } catch {
+      return { ...plan, blockers: [...plan.blockers, "CONTEXT_UNAVAILABLE"] };
+    }
   }
   consented() {
     const { db, consent } = this.runs;
@@ -134,6 +165,12 @@ class RunnerTasks implements AgentTasks {
     if (over) return { refusal: over };
     if (Worktree.inspect(runs.db.root) !== request.baseRevision)
       return { refusal: "BASE_REVISION_CHANGED" };
+    let context: Selection | null;
+    try {
+      context = runs.context(task, request.baseRevision);
+    } catch {
+      return { refusal: "CONTEXT_UNAVAILABLE" };
+    }
     const ready = await prepare(program, launch, plan.wallMs);
     if (ready.refusal !== null) return { refusal: ready.refusal };
     if (signal.aborted) return { refusal: "CANCELLED" };
@@ -142,13 +179,16 @@ class RunnerTasks implements AgentTasks {
       optInDigest: limits.digest,
       programVersion: ready.version,
       programDigest: digest(readFileSync(launch.entry)),
+      context: context
+        ? contextRecord(context, request.baseRevision)
+        : { version: 1, base: request.baseRevision, reach: "commit" },
     };
     const intent = { request, ceilingMicroUsd: plan.ceilingMicroUsd, pins };
-    return new ReadyRun(intent, resolved, ready.login);
+    return new ReadyRun(intent, resolved, ready.login, context);
   }
   async execute(prepared: PreparedRun, signal: AbortSignal) {
     check(prepared instanceof ReadyRun, "Run was not prepared here");
-    const { resolved, login, intent } = prepared;
+    const { resolved, login, intent, context } = prepared;
     const { program, launch, text, plan, limits, choice } = resolved;
     const { run, baseRevision: base } = intent.request;
     const { root } = this.runs.db;
@@ -158,7 +198,8 @@ class RunnerTasks implements AgentTasks {
       wallMs: plan.wallMs,
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
-      prompt: text!,
+      prompt: text! + (context ? renderContext(context) : ""),
+      ...(context ? { selected: context.files.map((f) => f.path) } : {}),
       directory: this.runs.directory(run),
     });
     const { status, reason, costBasis, costMicroUsd, diffDigest, ...observed } =

@@ -107,7 +107,7 @@ function graph(files: File[]) {
   return edges;
 }
 
-function hasProjectMarker(dir: string) {
+export function hasProjectMarker(dir: string) {
   const stat = (name: string) =>
     lstatSync(join(dir, name), { throwIfNoEntry: false });
   if (stat(".squadron")) return true;

@@ -51,7 +51,10 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents recommend --role ROLE [--provider codex|claude-code|gemini|grok] [--critical] [--exclude IDS]
     [--task routine|coding|visual|complex] [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]
     Offline planning only. A model recommendation grants no execution authority.
-  agents run --agent claude|codex --file PROMPT.md [--path DIR,DIR] [--budget USD] [--id NAME] [--execute]
+  agents run --agent claude|codex --file PROMPT.md (--files PATH,PATH | --reach commit)
+    [--base SHA] [--path DIR,DIR] [--budget USD] [--id NAME] [--execute]
+    --files offers exactly those committed files. --reach commit offers all of them.
+    --base refuses if HEAD is no longer the reviewed revision.
     Experimental, Linux with bubblewrap. Needs .squadron/policies/agent-runner.yaml
     and agents allow.
     Works in a detached worktree and returns a diff for review. Nothing is applied.

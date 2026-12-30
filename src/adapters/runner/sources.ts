@@ -1,0 +1,100 @@
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { isUtf8 } from "node:buffer";
+import ignore from "ignore";
+import { privateDirectory } from "../../config/local.js";
+import { discover, hasProjectMarker, read } from "../../discovery/index.js";
+import {
+  selectContext,
+  type Selection,
+  type Sources,
+} from "../../knowledge/context.js";
+import { check } from "../../policies/files.js";
+import { ignored, PrivateRepository } from "./repository.js";
+import { started } from "./sandbox.js";
+import { maxFiles, maxTreeBytes } from "./workspace.js";
+
+// A crash leaves a copy of the whole revision. The name holds the process that
+// made it, so a selection that is still running is never touched.
+function removeLeftovers(data: string) {
+  for (const name of readdirSync(data)) {
+    const owner = /^agent-context-(\d+)-(\d+)-/.exec(name);
+    if (owner && started(Number(owner[1])) !== owner[2])
+      rmSync(join(data, name), { recursive: true, force: true });
+  }
+}
+
+// Whether one directory of the project now takes this file away.
+function exclusion(project: string, directory: string) {
+  if (directory && hasProjectMarker(join(project, directory)))
+    return () => true;
+  const name = directory + ".squadronignore";
+  if (!lstatSync(join(project, name), { throwIfNoEntry: false })) return null;
+  const raw = read(project, name);
+  check(isUtf8(raw), "Invalid ignore file encoding");
+  const rules = ignore().add(raw.toString());
+  return (path: string) => rules.ignores(path.slice(directory.length));
+}
+
+// The exclusions that hold in the project now, committed or not. They can only
+// take files away. One that cannot be read refuses the selection.
+function excludedNow(project: string, paths: string[]) {
+  const above = (path: string) =>
+    [...path.matchAll(/\//g)].map(({ index }) => path.slice(0, index + 1));
+  const directories = new Set(["", ...paths.flatMap(above)]);
+  const rules = [...directories].flatMap((directory) => {
+    const excludes = exclusion(project, directory);
+    return excludes ? [{ directory, excludes }] : [];
+  });
+  const byRules = paths.filter((path) =>
+    rules.some((r) => path.startsWith(r.directory) && r.excludes(path)),
+  );
+  return new Set([...ignored(project, paths), ...byRules]);
+}
+
+// Reads the committed revision, never the content of the working directory. The
+// exclusions of discovery and of the project apply. The copy is private and
+// removed before returning. Digests are of the files after the checkout.
+export function sourcesOf(
+  project: string,
+  data: string,
+  base: string,
+): Sources {
+  privateDirectory(data, true);
+  removeLeftovers(data);
+  const owner = `${process.pid}-${started(process.pid) ?? 0}-`;
+  const copy = mkdtempSync(join(data, "agent-context-" + owner));
+  try {
+    const repository = new PrivateRepository(project, copy, base);
+    const tree = repository.tree();
+    const bytes = [...tree.values()].reduce((a, b) => a + b, 0);
+    check(
+      tree.size <= maxFiles && bytes <= maxTreeBytes,
+      "Revision exceeds the context limit",
+    );
+    repository.checkout();
+    const { files, architecture } = discover(copy, undefined, {
+      skipNestedProjects: true,
+    });
+    const now = excludedNow(
+      project,
+      files.map(({ path }) => path),
+    );
+    const offered = files.filter(({ path }) => !now.has(path));
+    const readable = new Set(offered.map(({ path }) => path));
+    return {
+      files: offered.map(({ path, sha256 }) => ({ path, sha256 })),
+      imports: architecture.edges.filter(
+        ({ from, to }) => readable.has(from) && readable.has(to),
+      ),
+      excluded: [...tree.keys()].filter((path) => !readable.has(path)),
+    };
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+// Exactly the files that the operator named, without their imports.
+export function namedFiles(sources: Sources, files: string[]): Selection {
+  return selectContext({ ...sources, imports: [] }, { paths: [], files });
+}

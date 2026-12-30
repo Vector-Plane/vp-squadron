@@ -17,49 +17,11 @@ import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { storable } from "../../domain/record.js";
 import { check, digest } from "../../policies/files.js";
-import { gitAvailable } from "../../skills/git.js";
+import { git, line, PrivateRepository } from "./repository.js";
 
-const maxFiles = 20000;
+export const maxFiles = 20000;
 const maxChanges = 1000;
-const maxTreeBytes = 256 * 1024 * 1024;
-
-function git(cwd: string, args: string[], env: Record<string, string> = {}) {
-  check(gitAvailable(), "Approved Git unavailable");
-  const options = [
-    "core.hooksPath=/dev/null",
-    "core.fsmonitor=false",
-    "core.fileMode=true",
-    "core.autocrlf=false",
-    "gc.auto=0",
-    "maintenance.auto=false",
-  ].flatMap((option) => ["-c", option]);
-  const result = spawnSync(
-    "/usr/bin/git",
-    ["--no-pager", ...options, ...args],
-    {
-      cwd,
-      env: {
-        PATH: "/usr/bin:/bin",
-        LANG: "C",
-        HOME: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_ATTR_NOSYSTEM: "1",
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_NO_LAZY_FETCH: "1",
-        GIT_ALLOW_PROTOCOL: "",
-        ...env,
-      },
-      stdio: ["ignore", "pipe", "ignore"],
-      // Blocks this process, which has to renew its journal lease.
-      timeout: 10000,
-      maxBuffer: 16 * 1024 * 1024,
-    },
-  );
-  check(!result.error && result.status === 0, "Git operation failed");
-  return result.stdout;
-}
-const line = (data: Buffer) => data.toString("utf8").trim();
+export const maxTreeBytes = 256 * 1024 * 1024;
 
 // The agent can remove its own permissions or nest directories beyond the path
 // limit. These tools handle both and never follow a link inside the tree.
@@ -131,27 +93,42 @@ export interface Review {
   diff: Buffer | null;
 }
 
-// A detached checkout of HEAD. It has no branch and holds no uncommitted work.
+// A detached checkout of HEAD, or of a selection of its files. It has no branch
+// and holds no uncommitted work.
 export class Worktree {
   readonly path: string;
   readonly mask: string;
+  readonly #repository: PrivateRepository;
   readonly #before: Map<string, Item>;
+  // Files of the revision that the agent was not given.
+  readonly #hidden: string[];
   private constructor(
     readonly project: string,
     readonly directory: string,
     readonly base: string,
+    selected?: string[],
   ) {
     this.path = join(directory, "workspace");
     this.mask = join(directory, "mask");
     writeFileSync(this.mask, "", { flag: "wx", mode: 0o400 });
     git(project, [
-      ...["worktree", "add", "--quiet", "--detach"],
+      ...["worktree", "add", "--quiet", "--detach", "--no-checkout"],
       ...["--", this.path, this.base],
     ]);
     const pointer = readFileSync(join(this.path, ".git"), "utf8").trim();
     const admin = pointer.replace(/^gitdir: /, "");
     check(admin !== pointer && existsSync(admin), "Unexpected worktree layout");
+    this.#repository = new PrivateRepository(
+      project,
+      join(directory, "repository"),
+      base,
+      this.path,
+    );
+    this.#repository.checkout(selected);
     this.#before = files(this.path);
+    this.#hidden = [...this.#repository.tree().keys()].filter(
+      (path) => !this.#before.has(path),
+    );
   }
   // Checks the repository without writing to it and returns the base revision.
   static inspect(project: string) {
@@ -170,9 +147,14 @@ export class Worktree {
     check(/^[0-9a-f]{40}$/.test(head), "Only SHA-1 repositories are supported");
     return head;
   }
-  static create(project: string, directory: string, base: string) {
+  static create(
+    project: string,
+    directory: string,
+    base: string,
+    selected?: string[],
+  ) {
     try {
-      return new Worktree(project, directory, base);
+      return new Worktree(project, directory, base, selected);
     } catch (error) {
       Worktree.discard(project, directory);
       throw error;
@@ -207,6 +189,16 @@ export class Worktree {
         !allowed.some((root) => path === root || path.startsWith(root + "/"))
       )
         violations.add("PATH_OUTSIDE_SCOPE");
+      // It would replace a file that the agent could not see.
+      if (
+        this.#hidden.some(
+          (name) =>
+            name === path ||
+            name.startsWith(path + "/") ||
+            path.startsWith(name + "/"),
+        )
+      )
+        violations.add("HIDDEN_PATH");
     }
     // The review names every path, so the journal has to accept all of them.
     const names = changes.map((c) => c.path);
@@ -221,7 +213,9 @@ export class Worktree {
         scanned,
         diff: null,
       };
-    if (violations.has("UNSAFE_FILE_TYPE"))
+    // Git cannot stage a path inside a submodule, which is always hidden. That
+    // error would replace the reason.
+    if (violations.has("UNSAFE_FILE_TYPE") || violations.has("HIDDEN_PATH"))
       return {
         files: changes,
         violations: [...violations],
@@ -229,58 +223,17 @@ export class Worktree {
         diff: null,
       };
 
-    const { named, diff } = await this.#compare();
+    // Each step can block for a while. The turns let the lease be renewed.
+    await turn();
+    this.#repository.stage(names);
+    await turn();
+    const named = this.#repository.changed();
+    await turn();
+    const diff = this.#repository.diff();
     // Attributes can hide a change from Git. Its answer must match the bytes.
     if (named.sort().join("\0") !== names.sort().join("\0"))
       violations.add("DIFF_INCOMPLETE");
     return { files: changes, violations: [...violations], scanned, diff };
-  }
-  // A private repository keeps the project unchanged, and the settings of the
-  // project cannot change the bytes of the diff. A delivery compares them.
-  async #compare() {
-    const repository = join(this.directory, "repository");
-    git(this.directory, ["init", "--quiet", "--template=", "--", repository]);
-    const common = line(
-      git(this.project, [
-        ...["rev-parse", "--path-format=absolute"],
-        ...["--git-path", "objects"],
-      ]),
-    );
-    const env = {
-      GIT_DIR: join(repository, ".git"),
-      GIT_WORK_TREE: this.path,
-      GIT_NO_REPLACE_OBJECTS: "1",
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: common,
-    };
-    // Each step can block for a while. The turns let the lease be renewed.
-    await turn();
-    git(this.path, ["read-tree", this.base], env);
-    await turn();
-    git(this.path, ["add", "--all", "--force", "--", "."], env);
-    await turn();
-    // Plumbing ignores the display settings of the project configuration.
-    const compare = ["diff-index", "--cached", "--no-renames", "--no-ext-diff"];
-    const named = git(
-      this.path,
-      [...compare, "--name-only", "-z", this.base],
-      env,
-    )
-      .toString("utf8")
-      .split("\0")
-      .filter(Boolean);
-    await turn();
-    // Delivery repeats this comparison. Keep the options of both the same.
-    const diff = git(
-      this.path,
-      [
-        ...compare,
-        ...["--patch", "--no-textconv", "--binary", "--full-index"],
-        ...["--no-color", "--src-prefix=a/", "--dst-prefix=b/", this.base],
-        "--",
-      ],
-      env,
-    );
-    return { named, diff };
   }
   static leftover(directory: string) {
     const path = join(directory, "workspace");

@@ -97,7 +97,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Host diagnostics | ✅ Specialist model recommendations | 🟡 ASK preview |
 | 🟡 Agent capabilities | 🟡 Model routing | 🟡 Prompt optimization preview |
 | 🟡 Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
-| 🟡 Contained agent runs | 🟡 Agent spending consent | |
+| 🟡 Contained agent runs | 🟡 Agent spending consent | 🟡 Reviewed file list for agents |
 
 ### Knowledge & Continuous Learning
 
@@ -593,7 +593,7 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 | Plan a graph | `mission simulate --file graph.yaml --dry-run`, `mission plan --mission ID --file graph.yaml` |
 | Track execution | `mission status --mission ID`, `checkpoint list --mission ID`, `events replay --after 0` |
 | [Queue local missions](docs/operations/README.md#command-receipts) | `maestro serve --offline --execute`, `maestro submit --mission ID --offline --execute`, `maestro submit --mission ID --due-at UTC --latest-start UTC --offline --execute`, `maestro doctor --offline` |
-| [Try an agent run (experimental)](docs/adapters/README.md#experimental-agent-runs) | `agents allow`, `agents run --agent claude --file task.md`, `agents settle --id ID --budget USD`, `agents clean --id ID`. Each is a preview until you add `--execute`. `agents allow` also needs `--digest SHA256`. |
+| [Try an agent run (experimental)](docs/adapters/README.md#experimental-agent-runs) | `agents allow`, `agents run --agent claude --file task.md --reach commit`, `agents settle --id ID --budget USD`, `agents clean --id ID`. Each is a preview until you add `--execute`. `agents allow` also needs `--digest SHA256`. |
 | [Back up and restore](docs/data-governance/README.md#encrypted-backups) | `backup key create --output FILE`, `backup create --id ID --encrypt`, `backup verify --id ID --identity FILE`, `backup drill --id ID --identity FILE`, `backup restore --target NEW_DIR --id ID --identity FILE --digest SHA256` |
 | [Release an imported copy](docs/data-governance/README.md#import-custody) | `recovery release`, `recovery settle` |
 | Inspect hosts | `host list`, `runtime health`, `harness list`, `session list` |

@@ -49,13 +49,13 @@ Routing filters grade, role, domain, exclusions, permissions, availability, resi
 ```sh
 squadron agents allow
 squadron agents allow --digest SHA256 --execute
-squadron agents run --agent claude --file task.md --path src --budget 0.25 --id first
-squadron agents run --agent claude --file task.md --path src --budget 0.25 --id first --execute
+squadron agents run --agent claude --file task.md --files src/a.ts --path src --budget 0.25 --id first
+squadron agents run --agent claude --file task.md --files src/a.ts --path src --budget 0.25 --id first --execute
 squadron agents settle --id first --budget 0.02 --execute
 squadron agents clean --id first --execute
 ```
 
-`agents allow` shows the project opt-in, then records consent for its digest. `agents run` without `--execute` is a preview and starts nothing. With `--execute` it sends the prompt and any committed file the agent reads to the provider, and uses the account that is signed in on this machine. `agents settle` declares a cost that the program did not report. `agents clean` removes a worktree that a run left behind.
+`agents allow` shows the project opt-in, then records consent for its digest. `agents run` without `--execute` is a preview and starts nothing. With `--execute` it sends the prompt and any offered file the agent reads to the provider, and uses the account that is signed in on this machine. State what it may see, in the preview and again with `--execute`: `--files` offers exactly the listed committed files, without the files they import, and `--reach commit` offers the whole revision. Without either the answer is `REACH_REQUIRED`. If a listed file cannot be offered, the run is refused with `FILES_NOT_OFFERED`. Both refusals happen before anything is reserved. The preview and the run record show the choice and the `base` revision, with each file and its digest for `--files` and the number of files for `--reach commit`. Repeat the reviewed revision with `--base SHA` to refuse the run if `HEAD` has changed since. `agents settle` declares a cost that the program did not report. `agents clean` removes a worktree that a run left behind.
 
 ### Project opt-in
 
@@ -146,6 +146,10 @@ squadron mission resume --mission demo
 ```
 
 The plan pins the task, the prompt and the opt-in. A later change to any of them stops the mission before a call. `totalUsd` covers every attempt of the task and `budgetUsd` at the top covers the mission. `wallMs` is at most 120000. An agent task cannot depend on another agent task, because no diff is applied between them. Calls of one mission run one at a time, each in one slot, while other tasks use the remaining slots. `mission status` explains an empty slot with `PROVIDER_LIMIT`.
+
+By default the agent receives only a selection of the committed files: those named in `files`, the task paths and `writes`, then files up to two imports away in either direction. At most 40 files are offered. Protected or unsupported files, nested projects and files that `.squadronignore`, `.gitignore` or `.git/info/exclude` exclude in the project now never are, even if the revision holds them. The list of names added to the prompt is limited to 16 KB. Files beyond that limit are not offered and count as `TEXT_LIMIT`.
+
+`mission plan`, with or without `--dry-run`, and `mission status` show `agentTasks`: the `reach` of each task, the number of files and how many were left out for each reason. The run record lists each file with its digest. Digests are of the bytes after the checkout, so line-ending conversion set by the project attributes is included and they can differ from the Git object. The record shows what was offered, not what the program read. If the agent creates a file where the project has one that was not offered, or writes inside a submodule, the result is rejected with `HIDDEN_PATH` and without a diff. Use `reach: commit` to give it the whole revision, with every committed file.
 
 A finished call holds its task until you answer. Independent tasks continue, and dependents and later writers of the same files wait. When nothing else can run, the mission is `SUSPENDED` and its clock stops. `mission decide` without `--execute` shows the diff file, its digest, the changed paths and the possible answers. An answer counts only for that exact digest. `accept` completes the task, `reject` blocks it and `retry` allows one more attempt. The answer is yours and is not an independent approval. Nothing is applied. Apply the diff yourself after the mission, because a changed project stops the resume.
 
