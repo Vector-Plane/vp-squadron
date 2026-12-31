@@ -415,6 +415,11 @@ const values: Record<string, Words> = {
     "the network access was not opened",
     "o acesso à rede não foi aberto",
   ],
+  RELEASED: [
+    "you ended the hand-over to the chat",
+    "você encerrou a entrega ao chat",
+  ],
+  ABANDONED: ["you gave the task up", "você desistiu da tarefa"],
   // Refused starts
   POLICY_DENY: ["the policy denies it", "a política não permite"],
   LESSONS_DENIED: [

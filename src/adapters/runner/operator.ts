@@ -41,6 +41,19 @@ export const nextStep: Record<string, string> = {
   COPY_CHANGED: "It changed during this command. Review agents clean again",
   COST_NOT_METERED:
     "The work of an editor chat has no cost that Squadron can record. Nothing waits for it",
+  CHAT_CLIENT_REQUIRED: "Repeat with --client and one of these chats",
+  CHAT_TEXT_CHANGED:
+    "The text is not the one that was handed over. End that hand-over, then prepare a new one",
+  CHAT_WORK_RETURNED: "Review it with mission decide",
+  COPIES_TO_CLEAN: "Review these copies, then agents clean",
+  GIVEN_UP: "This task was given up. Use mission resume",
+  JOURNAL_BUSY: "Another command writes in this project. Repeat this one later",
+  LOCK_CHANGED:
+    "The mission can no longer be resumed with the rules of its plan. Review mission drift",
+  MCP_CONFIG_CHANGED:
+    "Something changed this file. Restore it, or use agents release. The key in use stays valid unless a change was already recorded",
+  MCP_CONFIG_EXISTS: "Another file is there, and Squadron does not replace it",
+  RUN_NOT_OPEN: "It has already ended",
   AMBIGUOUS_RUN: "Repeat with --id KEY",
   CONFIRM_DIFFERS: "Leave --confirm out, or repeat the same value",
 };

@@ -211,7 +211,7 @@ export async function main() {
   if (readerCommand || exchangeRead)
     return (await import("./readers.js")).readCommand(root, invocation);
   const agentAction =
-    /^agents (run|inspect|findings|allow|settle|clean|copies|limit|usage)$/.exec(
+    /^agents (run|inspect|findings|allow|settle|clean|copies|limit|usage|release)$/.exec(
       command,
     )?.[1];
   if (agentAction) {
@@ -227,6 +227,7 @@ export async function main() {
       settle: runner.settleRun,
       clean: runner.cleanRun,
       copies: runner.agentCopies,
+      release: runner.releaseRun,
       limit: runner.limitAgents,
       usage: runner.agentUsage,
     };

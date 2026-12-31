@@ -54,7 +54,7 @@ type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
 
 // Resolves one task and provider against the opt-in, the consent and the ledger
 // of this project. The same rules as agents run.
-class ProjectRuns {
+export class ProjectRuns {
   readonly consent: Consent;
   readonly ledger: RunLedger;
   constructor(

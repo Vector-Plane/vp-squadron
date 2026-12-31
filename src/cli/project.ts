@@ -141,7 +141,7 @@ export async function projectCommand({
     (/^(lesson|squad) /.test(command) && !execute) ||
     (command === "mission plan" && args.dry) ||
     (/^(intent (approve|reject)|delivery \w+)$/.test(command) && !execute) ||
-    (/^(mission (acknowledge|decide|autonomy|advance)|agents review)$/.test(
+    (/^(mission (acknowledge|decide|autonomy|advance)|agents (review|chat))$/.test(
       command,
     ) &&
       !execute) ||
@@ -430,6 +430,19 @@ export async function projectCommand({
             agents,
           );
         });
+      case "agents chat": {
+        const { chatTask } = await import("../maestro/chat-task.js");
+        const { handOver } = await import("../adapters/runner/handover.js");
+        return await handOver(
+          db,
+          homes(),
+          () => chatTask(db, mission, agents),
+          {
+            client: v.client as string | undefined,
+            execute: !!execute,
+          },
+        );
+      }
       case "mission run":
       case "mission resume":
         return await runMission(command === "mission resume");

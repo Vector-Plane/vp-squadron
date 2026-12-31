@@ -39,6 +39,9 @@ export const restoreAccess = (path: string) => {
   if (directoryAt(path)) tool("chmod", ["--recursive", "u+rwX"], path);
 };
 
+// A copy for a chat that is not complete. No chat was told about it.
+export const preparing = "preparing";
+
 export type Item = { kind: "file" | "link" | "other"; mark: string };
 // `whole` also reads hard links and nested repositories, which a review refuses
 // without reading. Anything else that is not a file stays unread.
@@ -255,14 +258,20 @@ export class Worktree {
     return { files: changes, violations: [...violations], scanned, diff };
   }
   static leftover(directory: string) {
+    return (
+      Worktree.copied(directory) ||
+      !!lstatSync(join(directory, preparing), { throwIfNoEntry: false })
+    );
+  }
+  // Something is where a complete copy belongs.
+  static copied(directory: string) {
     const path = join(directory, "workspace");
     return !!lstatSync(path, { throwIfNoEntry: false });
   }
   // Squadron creates a directory here. Leave anything else to the operator.
   static foreign(directory: string) {
-    return (
-      Worktree.leftover(directory) && !directoryAt(join(directory, "workspace"))
-    );
+    const path = join(directory, "workspace");
+    return Worktree.copied(directory) && !directoryAt(path);
   }
   // Also used for a directory left behind by an interrupted run.
   static discard(project: string, directory: string) {
@@ -278,7 +287,7 @@ export class Worktree {
     } catch {
       // Not registered. The result states whether the directory is present.
     }
-    for (const name of ["mask", "repository"])
+    for (const name of ["mask", "repository", "tools", preparing])
       rmSync(join(directory, name), { recursive: true, force: true });
     // Keep a directory that still holds the diff or a leftover worktree.
     if (existsSync(directory) && !readdirSync(directory).length)

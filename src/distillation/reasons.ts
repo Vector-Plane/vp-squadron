@@ -58,6 +58,9 @@ export const reasons = {
     "FINDINGS_INVALID",
     "FINDINGS_EXCESSIVE",
     "FINDINGS_OUTSIDE_CHANGE",
+    // The hand-over of a task to an editor chat.
+    "RELEASED",
+    "ABANDONED",
   ],
   start: [
     "POLICY_DENY",

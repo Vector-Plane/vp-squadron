@@ -3,7 +3,13 @@ import {
   unconfirmed,
   type Confirmation,
 } from "../domain/confirmation.js";
-import { blocksWork, chatWork, isChatTask } from "../domain/chat.js";
+import {
+  blocksWork,
+  chatStanding,
+  chatWork,
+  handovers,
+  isChatTask,
+} from "../domain/chat.js";
 import { answerReason } from "./answer-reason.js";
 import { decisionScreen } from "./decision-screen.js";
 import {
@@ -145,6 +151,15 @@ function givenUp(
   return null;
 }
 
+// How far the hand-over to the chat is now. It uses the clock, so it is only
+// shown and never part of the subject of an answer.
+export function chatNow(records: Records, { hold, subject }: Pending) {
+  const { attemptId } = subject;
+  return hold === "CHAT" && attemptId
+    ? { chat: chatStanding(handovers(records, attemptId).at(-1)) }
+    : {};
+}
+
 export function waiting(records: Records, mission: string, graph: Graph) {
   return graph.tasks.flatMap(({ id }) => {
     const waits = pending(records, mission, id);
@@ -250,6 +265,7 @@ export function decideTask(
           agents,
         );
   const reason = given && "text" in given ? given : undefined;
+  const before = answerTo(db.records, waits);
   const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
@@ -267,7 +283,10 @@ export function decideTask(
       : {}),
     ...(waits.hold === "CHAT"
       ? {
-          next: "This task waits for an editor chat. Answer reject to give it up. The mission then needs mission resume",
+          ...chatNow(db.records, waits),
+          next: before
+            ? `This task was given up. Its mission needs mission resume --mission ${mission}`
+            : `This task waits for an editor chat. Hand it over with agents chat --mission ${mission}, or answer reject to give it up. After a reject the mission needs mission resume`,
         }
       : {}),
     question: dag.tasks.find((t) => t.id === task)?.decide ?? null,
@@ -315,7 +334,6 @@ export function decideTask(
     return blocked("STALE_OR_WRONG_DIGEST", view);
   if (!options.answer || !waits.answers.includes(options.answer))
     return blocked("ANSWER_NOT_OFFERED", view);
-  const before = answerTo(db.records, waits);
   if (before && before.subject !== subject)
     return before.answer === options.answer
       ? { version: 1, status: "UNCHANGED", answer: before.answer, ...view }

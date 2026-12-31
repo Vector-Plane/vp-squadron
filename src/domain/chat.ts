@@ -1,5 +1,5 @@
 import { isAgentTask, openRun } from "./execution.js";
-import type { Data } from "./record.js";
+import type { Data, Entry } from "./record.js";
 import type { Task } from "../graph/index.js";
 
 // A task that a person hands to the chat of an editor. Squadron starts no
@@ -23,6 +23,13 @@ export type ChatClient = keyof typeof chats;
 export const chatClients = Object.keys(chats) as ChatClient[];
 export const described = (clients: readonly ChatClient[]) =>
   clients.map((client) => ({ client, ...chats[client] }));
+
+// Where each chat reads the tools of one folder.
+export const chatConfig: Record<ChatClient, string> = {
+  "claude-code": ".mcp.json",
+  copilot: ".mcp.json",
+  cursor: ".cursor/mcp.json",
+};
 
 export const chatMinutes = { default: 60, max: 240 };
 // Below the only output limit that the documentation of a client states.
@@ -60,3 +67,43 @@ export const blocksWork = (run: Data) => openRun(run) && !isGuided(run);
 // Whether files may still reach a provider under this run.
 export const mayStillSend = (run: Data) =>
   isGuided(run) ? run.status === "RESERVED" : openRun(run);
+
+// The tools of one chat in a copy: which file names them, and its exact bytes.
+export interface ChatTools {
+  client: ChatClient;
+  path: string;
+  digest: string;
+}
+// A change of the tools that is recorded before the files are touched. While it
+// is there, no key is valid.
+export interface ChatChange {
+  from: ChatTools | null;
+  to: ChatTools;
+}
+
+// Every hand-over of one attempt, the latest last.
+export const handovers = (
+  records: ReadonlyMap<string, Entry>,
+  attemptId: string,
+): Data[] =>
+  [...records]
+    .filter(([path]) => path.startsWith("operations/agent-runs/"))
+    .map(([, { spec }]) => spec)
+    .filter((run) => isGuided(run) && run.attemptId === attemptId)
+    .sort((a, b) => a.handover - b.handover);
+// The task and its answer do not depend on this. Only the clock ends the time.
+export const outOfTime = ({ expiresAt }: Data, now = Date.now()) =>
+  !(now < Date.parse(expiresAt));
+export function chatStanding(run: Data | undefined) {
+  if (!run) return { state: "OFFERED" };
+  const { run: name, status, reason, expiresAt } = run;
+  const client = (run.change?.to ?? run.tools)?.client ?? null;
+  if (status !== "RESERVED")
+    return { state: "OFFERED", last: { run: name, status, reason } };
+  const state = outOfTime(run)
+    ? "EXPIRED"
+    : run.change
+      ? "INCOMPLETE"
+      : "HANDED_OVER";
+  return { state, run: name, client, expiresAt };
+}

@@ -143,7 +143,8 @@ export interface RunRefusal {
   refusal: string;
 }
 
-export type CostBasis = "MEASURED" | "DECLARED" | "NOT_STARTED" | "UNKNOWN";
+export type CostBasis =
+  "MEASURED" | "DECLARED" | "NOT_STARTED" | "UNKNOWN" | "NOT_METERED";
 export interface RunResult {
   status: "REVIEW_REQUIRED" | "REJECTED" | "FAILED" | "INCONCLUSIVE";
   reason: string;

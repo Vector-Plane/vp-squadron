@@ -81,6 +81,10 @@ cd into the approved workspace first. --target must be an existing descendant or
     State the calls that the provider allows. Used only to show a percentage.
   agents usage [--mission ID]          cost, tokens and local call counts
   agents copies                        separate working copies, their owner and expiry
+  agents chat --mission ID [--client claude-code|copilot|cursor] [--execute]
+    Prepare a separate copy of the task that waits for an editor chat, and a sentence with
+    a key to paste there. Repeating it in time gives another key. Nothing is enforced there.
+  agents release --id RUN [--execute]  end that hand-over and keep its copy
   agents clean --id NAME [--digest SHA256 | --confirm NAME] [--execute]
     Remove the worktree that an interrupted run left behind. The preview lists
     its changed files. Removing those needs the digest that it shows.

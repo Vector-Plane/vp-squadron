@@ -22,7 +22,7 @@ import { atomic, check, id, safe } from "../policies/files.js";
 import { admit, type MissionRecords } from "./admission.js";
 import { AgentExecutor } from "./agent-task.js";
 import { agentRefusal } from "./capacity.js";
-import { waiting } from "./decision.js";
+import { chatNow, pending, waiting } from "./decision.js";
 import { dispatch, type DispatchHost } from "./dispatch.js";
 import { NativeExecutor } from "./native.js";
 import { advanceSignal, PauseSignal, type AdvanceSignal } from "./pause.js";
@@ -216,7 +216,10 @@ export class Maestro implements MissionRecords {
   status() {
     const mission = this.get("mission"),
       dag = this.get("dag"),
-      held = waiting(this.db.records, this.name, dag as Graph),
+      held = waiting(this.db.records, this.name, dag as Graph).map((w) => {
+        const waits = pending(this.db.records, this.name, w.task);
+        return { ...w, ...(waits ? chatNow(this.db.records, waits) : {}) };
+      }),
       loops = reviewLoops(this.db.records, this.name),
       // A changed project stops the mission, so the plan still describes it.
       agentTasks = this.db.records.get(this.base + "simulation.yaml")?.spec

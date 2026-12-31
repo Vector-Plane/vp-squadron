@@ -188,6 +188,7 @@ const reserved: Record<string, string[]> = {
   ...Object.fromEntries(recurrence.map((k) => [k, ["schedule plan"]])),
   window: ["schedule plan", "agents limit"],
   calls: ["agents limit"],
+  client: ["agents chat"],
   external: ["approval revoke"],
   wait: ["mission advance"],
   reason: ["mission acknowledge", "mission decide", "agents review"],
@@ -312,6 +313,7 @@ for (const k of [
   "files",
   "base",
   "lessons",
+  "client",
 ])
   options[k] = { type: "string" };
 
@@ -339,7 +341,7 @@ export function parseInvocation(argv: string[]) {
   const v = single as Record<string, string | boolean | undefined>;
   const asking = positionals[0] === "ask";
   const agentRun =
-    /^agents (run|inspect|findings|allow|settle|clean|copies|review|limit|usage)$/.test(
+    /^agents (run|inspect|findings|allow|settle|clean|copies|review|limit|usage|chat|release)$/.test(
       positionals.join(" "),
     );
   if (
@@ -394,6 +396,8 @@ export function parseInvocation(argv: string[]) {
       review: ["id", "decision", "reason", "digest"],
       limit: ["budget", "confirm", "agent", "window", "calls"],
       usage: ["mission"],
+      chat: ["mission", "client"],
+      release: ["id"],
     };
     const required: Record<string, string[]> = {
       run: ["agent", "file"],
@@ -410,6 +414,8 @@ export function parseInvocation(argv: string[]) {
           ? ["budget"]
           : [],
       usage: [],
+      chat: ["mission"],
+      release: ["id"],
     };
     const action = positionals[1];
     allowed.push(...extra[action]);

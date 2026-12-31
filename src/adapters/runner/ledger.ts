@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { agents } from "../../agents/index.js";
+import { isGuided } from "../../domain/chat.js";
 import { leakedLogin } from "../../domain/execution.js";
 import type { Data } from "../../domain/record.js";
 import { check } from "../../policies/files.js";
@@ -268,6 +269,7 @@ export class RunLedger {
     return this.#leased(
       (lease) => {
         const built = build();
+        if (isGuided(built.spec)) return this.#guided(action, built, lease);
         const { entries } = this.spending();
         const key = this.#keyOf(built.spec);
         const mark = randomUUID();
@@ -301,6 +303,23 @@ export class RunLedger {
       held,
       patience,
     );
+  }
+  // The work of an editor chat has no cost, so only the journal keeps it. This
+  // reads no private record, because a release has to work without one.
+  #guided(
+    action: string,
+    { with: others, spec }: { with: Change[]; spec: Data },
+    lease: Lease,
+  ) {
+    const costRevision = (this.find(spec.run)?.costRevision ?? 0) + 1;
+    const change = this.db.change(
+      records + spec.run + ".yaml",
+      "ToolResult",
+      "agent-run-" + spec.run,
+      { ...spec, costRevision },
+      action,
+    );
+    this.db.commit([...others, change], lease);
   }
   async #leased<T>(
     work: (lease: Lease) => T,

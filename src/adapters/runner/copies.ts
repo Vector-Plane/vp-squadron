@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isGuided, outOfTime, type ChatTools } from "../../domain/chat.js";
 import { agentMarginMs } from "../../domain/execution.js";
 import type { Data } from "../../domain/record.js";
 import { check, digest, safe } from "../../policies/files.js";
@@ -28,15 +29,27 @@ export function holder(
   entries: Entry[],
   directory: string,
   expires: number | null,
+  spec: Data = {},
 ): Holder {
+  // No process of Squadron works in the copy of a chat. Its record and the clock
+  // decide, and only a release ends an expired one.
+  if (isGuided(spec))
+    return spec.status !== "RESERVED"
+      ? "LEFT_BEHIND"
+      : outOfTime(spec)
+        ? "EXPIRED"
+        : "HELD";
   const scope = scopeState(join(directory, "workspace"));
   if (entries.some(active) || scope === "ACTIVE")
     return expires !== null && Date.now() > expires ? "EXPIRED" : "HELD";
   return scope === "UNKNOWN" || !entries.length ? "UNKNOWN" : "LEFT_BEHIND";
 }
 
-const expiryOf = ({ reservedAt, wallMs }: Data) => {
-  const at = Date.parse(reservedAt) + Number(wallMs) + agentMarginMs;
+const expiryOf = (spec: Data) => {
+  const { reservedAt, wallMs, expiresAt } = spec;
+  const at = isGuided(spec)
+    ? Date.parse(expiresAt)
+    : Date.parse(reservedAt) + Number(wallMs) + agentMarginMs;
   return Number.isFinite(at) ? at : null;
 };
 
@@ -59,11 +72,15 @@ function survey(ledger: RunLedger, directory: (run: string) => string) {
   const working = [...entries.values()]
     .filter(active)
     .flatMap(({ run }) => run ?? []);
-  return [...new Set([...present, ...working])].sort().map((run) => {
+  const chats = ledger
+    .specs()
+    .filter((spec) => isGuided(spec) && spec.status === "RESERVED")
+    .map(({ run }) => String(run));
+  return [...new Set([...present, ...working, ...chats])].sort().map((run) => {
     const known = ledger.matching(run).map(({ entry }) => entry);
     const spec = ledger.find(run) ?? {};
     const expires = expiryOf(spec);
-    const state = holder(known, directory(run), expires);
+    const state = holder(known, directory(run), expires, spec);
     return {
       // Only a directory that Squadron did not create can change here.
       run: escaped(run),
@@ -77,7 +94,10 @@ function survey(ledger: RunLedger, directory: (run: string) => string) {
       baseRevision: spec.baseRevision ?? null,
       directory: join(place, escaped(run), "workspace"),
       present: present.includes(run),
-      next: advice[state](run),
+      next:
+        isGuided(spec) && state !== "LEFT_BEHIND"
+          ? "Its chat may still work. To end that: agents release --id " + run
+          : advice[state](run),
       place: join(place, run),
     };
   });
@@ -140,6 +160,10 @@ function compare(before: Map<string, Item>, after: Map<string, Item>) {
   });
 }
 
+// The files of Squadron in the copy of a chat, also of a change that stopped.
+const recordedTools = ({ tools, change }: Data): ChatTools[] =>
+  [tools, change?.from, change?.to].filter((t) => !!t);
+
 // What a copy holds beyond its starting point. Null if that cannot be told,
 // which never means that it holds nothing.
 export function uncommitted(
@@ -163,9 +187,22 @@ export function uncommitted(
       reach === "commit" ? undefined : offered.map((f: Data) => f.path),
     );
     const path = join(directory(spec.run), "workspace");
+    // Incomplete, so no chat ever saw it.
+    if (isGuided(spec) && !Worktree.copied(directory(spec.run)))
+      return { changes: [], digest: digest("[]") };
     check(lstatSync(path).isDirectory(), "Not a working copy");
     restoreAccess(path);
     const after = files(path, undefined, { whole: true });
+    if (isGuided(spec)) {
+      // The copy had no repository, and this reading leaves one out.
+      check(
+        !lstatSync(join(path, ".git"), { throwIfNoEntry: false }),
+        "Repository of the chat",
+      );
+      for (const tools of recordedTools(spec))
+        if (after.get(tools.path)?.mark.slice(1) === tools.digest)
+          after.delete(tools.path);
+    }
     // Its content has no digest, so a later change of it would not be seen.
     check(
       ![...after.values()].some(({ kind }) => kind === "other"),

@@ -15,7 +15,7 @@ import { inspectHost, locate } from "./sandbox.js";
 
 // The base policy denies outbound access by default. The project opt-in lifts
 // only that default. An explicit denial or an invalid boundary always remains.
-function authorize(db: Journal, agent: string, limits: OptIn) {
+export function authorize(db: Journal, agent: string, limits: OptIn) {
   const d = decide(db, "network.send", "agent-run/" + agent);
   const byDefault =
     d.decision === "DENY" &&

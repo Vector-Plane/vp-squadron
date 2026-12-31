@@ -68,6 +68,11 @@ export const ignored = (project: string, paths: string[]) =>
 
 const filesOf = (project: string, base: string) =>
   names(git(project, ["ls-tree", "-r", "-z", "--name-only", base]));
+// Whether the revision holds this path, or a file where it needs a folder.
+export const occupied = (project: string, base: string, path: string) =>
+  filesOf(project, base).some(
+    (file) => file === path || path.startsWith(file + "/"),
+  );
 export const countFiles = (project: string, base: string) =>
   filesOf(project, base).length;
 // Which of these files or folders the current commit does not have.

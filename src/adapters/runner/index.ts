@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { privateDirectory, type homes } from "../../config/local.js";
 import { typedInTerminal, unconfirmed } from "../../domain/confirmation.js";
-import { notCounted } from "../../domain/chat.js";
+import { isGuided, notCounted } from "../../domain/chat.js";
 import type { Data } from "../../domain/record.js";
 import { check, digest, id } from "../../policies/files.js";
 import {
@@ -541,6 +541,10 @@ export const projectCopies = (root: string, home: Homes) =>
     (db) => copiesOf(db, home),
   );
 
+const named = (changes: Change[]) =>
+  changes
+    .slice(0, 200)
+    .map(({ path, change }) => ({ path: escaped(path), change }));
 // Names chosen by the agent, at most 200. None is shown when the login of that
 // agent is in one of them, or cannot be read to find out.
 function shownFiles(changes: Change[], agent: string | null) {
@@ -551,11 +555,36 @@ function shownFiles(changes: Change[], agent: string | null) {
   if (!secrets) return { files: null, withheld: "LOGIN_NOT_READABLE" };
   if (changes.some(({ path }) => secrets.some((s) => path.includes(s))))
     return { files: null, withheld: "LOGIN_IN_FILE_NAME" };
-  return {
-    files: changes
-      .slice(0, 200)
-      .map(({ path, change }) => ({ path: escaped(path), change })),
-  };
+  return { files: named(changes) };
+}
+
+// Ends the hand-over of a task to a chat and keeps its copy. It asks only the
+// journal, so it works without the opt-in, the consent or an open mission.
+export async function releaseRun(root: string, options: Data, home: Homes) {
+  const run = id(String(options.id ?? ""));
+  const execute = options.execute === true;
+  return withJournal(root, execute, caughtUp, async (db) => {
+    const ledger = new RunLedger(db, root, new Consent(home.config, root));
+    const refusal = () => {
+      const spec = ledger.find(run);
+      if (!spec) return "UNKNOWN_RUN";
+      if (!isGuided(spec)) return "NOT_A_CHAT_RUN";
+      return spec.status === "RESERVED" ? null : "RUN_NOT_OPEN";
+    };
+    const reason = refusal();
+    if (reason) return blocked(reason, { run });
+    const view = {
+      ...{ run, resultStatus: "INCONCLUSIVE", reason: "RELEASED" },
+      warning: "The chat can no longer return its work. The copy stays",
+      next: "agents clean --id " + run,
+    };
+    if (!execute) return { version: 1, status: "PREVIEW", ...view };
+    await ledger.update(run, "AGENT_RUN_RELEASED", () => {
+      check(!refusal(), "Agent run changed. Review again");
+      return { status: "INCONCLUSIVE", reason: "RELEASED", keyDigest: null };
+    });
+    return { version: 1, status: "RECORDED", ...view };
+  });
 }
 
 // Removes a leftover worktree, and changed files only after they were shown. It
@@ -574,16 +603,22 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
       const place = (name: string) => runDirectory(home.data, root, name);
       const directory = place(run);
       const entries = found.map(({ entry }) => entry);
-      const state = holder(entries, directory, null);
+      const spec = ledger.find(run);
+      const state = holder(entries, directory, null, spec);
       if (state === "UNKNOWN") return blocked("RUN_STATE_UNKNOWN");
-      if (state !== "LEFT_BEHIND") return blocked("RUN_STILL_ACTIVE");
+      if (state !== "LEFT_BEHIND")
+        return blocked("RUN_STILL_ACTIVE", {
+          ...(spec && isGuided(spec)
+            ? { next: `agents release --id ${run} --execute` }
+            : {}),
+        });
       privateDirectory(directory);
       if (Worktree.foreign(directory))
         return blocked("WORKTREE_NOT_REMOVED", { run });
       const leftover = Worktree.leftover(directory);
       const compare = () =>
         leftover
-          ? uncommitted(root, home.data, place, ledger.find(run))
+          ? uncommitted(root, home.data, place, spec)
           : { changes: [], digest: null };
       const held = compare();
       const view = {
@@ -593,7 +628,9 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
         // Nothing searched the content of these files for a login.
         uncommitted: held && {
           count: held.changes.length,
-          ...shownFiles(held.changes, entries[0]!.agent),
+          ...(spec && isGuided(spec)
+            ? { files: named(held.changes) }
+            : shownFiles(held.changes, entries[0]!.agent)),
           digest: held.changes.length ? held.digest : null,
         },
       };

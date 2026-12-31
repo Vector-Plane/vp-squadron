@@ -9,7 +9,7 @@ import {
   type RunResult,
   type TaskExecutor,
 } from "../domain/execution.js";
-import { chatWork, isChatTask } from "../domain/chat.js";
+import { chatWork, handovers, isChatTask } from "../domain/chat.js";
 import type { Data } from "../domain/record.js";
 import type { Task } from "../graph/index.js";
 import { check } from "../policies/files.js";
@@ -50,7 +50,7 @@ export class AgentExecutor implements TaskExecutor {
       const waits = this.start.pending(t);
       const given = waits && answerTo(this.run.db.records, waits);
       if (given && given.answer !== "retry" && this.state(t) !== "READY")
-        this.apply(t, given.subject, given.answer);
+        await this.apply(t, given.subject, given.answer);
       this.finish(t);
       if (isChatTask(t)) return this.offer(t, given?.subject ?? null);
       if (this.run.pause.present() || !this.start.needsCall(t)) return;
@@ -96,15 +96,28 @@ export class AgentExecutor implements TaskExecutor {
   }
 
   // The operator's answer to a finished run or to a refused start.
-  private apply(t: Task, decision: string, answer: string) {
+  private async apply(t: Task, decision: string, answer: string) {
     const { session } = this;
-    if (this.state(t) !== "REVIEWING")
-      return session.write(
+    if (this.state(t) !== "REVIEWING") {
+      const end = () =>
         session.step(t, "BLOCKED", {
           decision,
           reason: "Rejected by the operator",
-        }),
+        });
+      const open = this.handedOver(t);
+      if (!open) return session.write(end());
+      // One commit, so no chat can return work to a task that has ended.
+      return this.agents.book.settle(
+        open,
+        {
+          ...{ status: "INCONCLUSIVE", reason: "ABANDONED" },
+          ...{ costBasis: "NOT_METERED", costMicroUsd: null },
+          ...{ diffDigest: null, observed: { keyDigest: null } },
+        },
+        () => [end()],
+        this.run.lease,
       );
+    }
     session.write(
       session.step(t, "VERIFYING", {
         decision,
@@ -113,6 +126,13 @@ export class AgentExecutor implements TaskExecutor {
           "operator review of the exact diff; not an independent approval",
       }),
     );
+  }
+  // The hand-over that a chat could still return, if there is one.
+  private handedOver(t: Task): string | null {
+    if (!isChatTask(t)) return null;
+    const { attemptId } = this.session.task(t);
+    const last = handovers(this.run.db.records, attemptId).at(-1);
+    return last?.status === "RESERVED" ? String(last.run) : null;
   }
   private finish(t: Task) {
     const { session } = this;
