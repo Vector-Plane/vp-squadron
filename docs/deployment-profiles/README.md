@@ -4,7 +4,7 @@ Use a trusted Linux x64 host and Node 24.14 through 24.x. Run the reviewed execu
 
 ## Interactive path
 
-Run `squadron` in an authorized directory. Choose Quick, Advanced, a reviewed YAML import or Offline. Remote is explicitly unavailable. Exit before choosing a local mode to leave no draft. Selecting a mode starts a recoverable local draft. Enter keeps the displayed value. Advanced settings use a short workspace alias and five numbers separated by spaces. Enter `back` to revise, `cancel` to pause or `apply` to confirm the reviewed changes. Operator settings do not authorize billing, credentials, provider sessions or migration.
+Run `squadron` in an authorized directory. Choose Quick, Advanced, a reviewed YAML import or Offline. Remote is explicitly unavailable. Exit before choosing a local mode to leave no draft. Selecting a mode starts a recoverable local draft. Enter keeps the displayed value. Advanced settings use a short workspace alias and five numbers separated by spaces. Enter `back` to revise, `cancel` to pause or `apply` to confirm the first settings. To change settings that exist, or to create them in a folder that already has a project, the wizard shows the changes and asks for [a new code](../governance/README.md#decisions-with-a-typed-code) in place of that word. Enter saves nothing, and you can then ask for another code, go back or pause. Operator settings do not authorize billing, credentials, provider sessions or migration.
 
 The console shows the current directory and registered project. Choose 1 for aliases, 2 to inspect or preview adoption, 3 for diagnostics and 4 for recovery. Choose q to exit. Type `scan` to inspect an unregistered product, `adopt` to initialize it and `register` after reviewing the private mapping. Open each intended product directory explicitly. Type `/control` for Mission Control, `/events` for the live transcript, `/palette` to search commands and `/compose` to write a longer question. Mission Control and the transcript are read-only and do not check runbook files. Use `/status` for that check. Rule file changes hide data within about a second. A restriction recorded in the journal applies at the next read, which can take longer with a large or busy journal. A palette command marked WRITE shows its exact line and runs only after you type `run`. The palette never adds `--execute`. Outside the console use `observe watch`. It prints plain text without a terminal or with `TERM=dumb`. Selection only changes a preference. Empty targets still need a reviewed [Foundry plan](../foundry.md). Existing instructions, application sources and sibling harnesses remain under your control.
 
@@ -40,6 +40,10 @@ The wizard uses plain text and accepts keyboard input without color codes. A sec
 ## Declarative path
 
 Run these commands from the reviewed checkout, adjusting the executable path. They change operator settings only on execution.
+
+With `--execute`, `config apply`, `config restore` and `setup` need [a code that you type](../governance/README.md#decisions-with-a-typed-code), because the settings apply to every project of your account. The terminal shows each change, the whole new settings and what they forbid. A new project, which is a folder without `.squadron` and `runbook`, needs no code. Its first `setup` creates the settings if the account has none. If settings exist, `setup --quick` and the Quick mode of the wizard keep them as they are and say so. Other values, from `--config` or another mode, would change the projects that you already have, so they need the code. If a confirmed change is interrupted, repeat it with the same file. It finishes without another code.
+
+Nobody can type a code in CI. On a runner without saved settings, run `setup --non-interactive --config FILE.yaml --execute` from an empty folder before you enter the project. Inside a repository that already has a `runbook` folder the answer is `TERMINAL_REQUIRED`.
 
 ```sh
 squadron profiles list

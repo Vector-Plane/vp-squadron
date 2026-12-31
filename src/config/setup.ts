@@ -13,7 +13,20 @@ import {
 import { layout, Journal } from "../storage/journal.js";
 import { atomic, safe, check, digest } from "../policies/files.js";
 import { yaml, type Data } from "../domain/record.js";
-import { validate, defaults, type Settings, plan } from "../profiles/index.js";
+import {
+  typedInTerminal,
+  unconfirmed,
+  type Confirmation,
+  type Screen,
+  type Unconfirmed,
+} from "../domain/confirmation.js";
+import {
+  validate,
+  defaults,
+  limits,
+  type Settings,
+  plan,
+} from "../profiles/index.js";
 
 const path = "installation/setup.yaml";
 const setupRoot = () => privateDirectory(join(homes().state, "setup"));
@@ -37,6 +50,8 @@ export interface Draft {
   step: number;
   mode: string;
   seq: number;
+  // Present when the owner typed the code for these exact settings.
+  confirmation?: "TYPED_IN_TERMINAL";
 }
 export function proposal(c: Settings, mode: string, seq: number): Draft {
   const baseline = rawHash(),
@@ -97,7 +112,10 @@ export function pending(): Draft | null {
     db.close();
   }
 }
-export function save(d: Draft, state: State) {
+// Records a draft. Only applySetup may change the settings.
+export const save = (d: Draft, state: Exclude<State, "APPLYING" | "READY">) =>
+  write(d, state);
+function write(d: Draft, state: State) {
   const root = privateDirectory(setupRoot(), true);
   layout(root);
   const db = new Journal(root, true);
@@ -110,7 +128,7 @@ export function save(d: Draft, state: State) {
         "Another setup advanced. Reopen before applying.",
       );
       if (db.seq) db.project(true);
-      const write = (s: State) => {
+      const record = (s: State) => {
         d.state = s;
         d.expected = digest(yaml(validate(d.proposed)));
         db.commit(
@@ -146,7 +164,7 @@ export function save(d: Draft, state: State) {
       };
       if (state !== "APPLYING") {
         check(state !== "READY", "Use reviewed apply");
-        write(state);
+        record(state);
         return;
       }
       const recovering = d.state === "APPLYING" && rawHash() === d.expected;
@@ -156,7 +174,7 @@ export function save(d: Draft, state: State) {
       );
       d.step = stages.length - 1;
       if (!recovering) {
-        write("APPLYING");
+        record("APPLYING");
         privateDirectory(homes().config, true);
         db.transaction(() => {
           db.heartbeat(lease, 30000);
@@ -169,7 +187,7 @@ export function save(d: Draft, state: State) {
         "Unexpected settings change. Reconcile manually.",
       );
       currentSettings();
-      write("READY");
+      record("READY");
     } finally {
       db.release(lease);
     }
@@ -177,13 +195,88 @@ export function save(d: Draft, state: State) {
     db.close();
   }
 }
-export function configuration(command: string, o: Data) {
+// The first settings of this user, set in a folder without a project, replace
+// nothing. Neither does the end of a change that the owner already confirmed.
+export function needsCode(d: Draft, command: string, root: string) {
+  if (rawHash() === d.expected) return false;
+  if (d.state === "APPLYING" && d.confirmation) return false;
+  return !(command === "setup" && d.previous === null && newProject(root));
+}
+const newProject = (root: string) =>
+  ![".squadron", "runbook"].some((name) => existsSync(join(root, name)));
+// The settings belong to every project of the account. A new project that asks
+// for no value of its own takes them as they are.
+export const keepsSettings = (current: Settings | null, root: string) =>
+  !!current && newProject(root);
+export const keptSettings =
+  "The existing settings were kept. To change them for all projects, use squadron config apply --config FILE.yaml --execute.";
+function settingsScreen(d: Draft, command: string): Screen {
+  const { previous, proposed } = d;
+  const lines = Object.entries(proposed).flatMap(([key, value]) => {
+    const old = previous?.[key as keyof Settings];
+    return old === value ? [] : [`${key}: ${old ?? "not set"} -> ${value}`];
+  });
+  const denied = (c: Settings | null) =>
+    (c && limits(c).deny.join(", ")) || "nothing";
+  return {
+    command,
+    subject: digest(JSON.stringify([d.baseline, d.expected])),
+    answer: "apply",
+    facts: {
+      "settings file": settingsPath(),
+      "applies to": "Every project of this user account",
+      "current digest": d.baseline ?? "No settings yet",
+      "new digest": d.expected,
+      "forbidden now": denied(previous),
+      "forbidden after": denied(proposed),
+      effect: "Replaces the settings file. Nothing is started",
+    },
+    texts: [
+      { title: "What changes", text: lines.join("\n") || "Only the layout" },
+      { title: "The whole new settings", text: yaml(proposed) },
+    ],
+  };
+}
+// Changes the settings, or returns the screen that the owner has to confirm.
+export function applySetup(
+  d: Draft,
+  command: string,
+  root: string,
+  confirmation?: Confirmation,
+): Unconfirmed | null {
+  const now = rawHash();
+  check(
+    d.baseline === now || (d.state === "APPLYING" && now === d.expected),
+    "Settings changed since review. Preserve both versions and restart setup.",
+  );
+  if (needsCode(d, command, root)) {
+    const open = unconfirmed(settingsScreen(d, command), confirmation);
+    if (open) return open;
+    Object.assign(d, typedInTerminal);
+  }
+  write(d, "APPLYING");
+  return null;
+}
+export function configuration(
+  command: string,
+  o: Data,
+  root: string,
+  confirmation?: Confirmation,
+) {
   const c = currentSettings();
   if (command === "config show")
     return { status: c ? "READY" : "NOT_INITIALIZED", settings: c };
   const old = pending();
   if (command === "config validate" && !o.config)
     return { status: c ? "VALID" : "BLOCKED", checkpoint: old?.state ?? null };
+  if (
+    command === "setup" &&
+    !o.config &&
+    o.quick &&
+    old?.state !== "APPLYING" &&
+    keepsSettings(c, root)
+  )
+    return { status: "UNCHANGED", detail: keptSettings, settings: c };
   const candidate =
     command === "config restore"
       ? old?.previous
@@ -214,7 +307,8 @@ export function configuration(command: string, o: Data) {
   if (old?.state === "READY" && d.expected === rawHash())
     return { status: "UNCHANGED" };
   const applying = old?.state === "APPLYING" ? old : d;
-  save(applying, "APPLYING");
+  const open = applySetup(applying, command, root, confirmation);
+  if (open) return open;
   return {
     status: applying.state,
     seq: applying.seq,

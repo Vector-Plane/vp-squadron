@@ -11,6 +11,10 @@ import {
   proposal,
   preview,
   save,
+  applySetup,
+  keepsSettings,
+  keptSettings,
+  needsCode,
   stages,
   type Draft,
 } from "../../config/setup.js";
@@ -30,6 +34,7 @@ import { bindProfile } from "../../profiles/limits.js";
 import { parseInvocation } from "../arguments.js";
 import { readCommand, readStatus } from "../readers.js";
 import { jsonOutput } from "../output.js";
+import { confirmed } from "../confirmation.js";
 import { wrapAscii } from "../help.js";
 import { journalCustody } from "../../storage/custody.js";
 import { Composer } from "../terminal/composer.js";
@@ -38,7 +43,8 @@ import { Prompt } from "../terminal/prompt.js";
 import { show as watch } from "../terminal/watch.js";
 
 type Ask = (prompt: string) => Promise<string>;
-// Lends the keyboard to a full-screen view, then returns it to the prompt.
+// Lends the keyboard to a full-screen view or to the reader of a code, then
+// returns it to the prompt.
 type Screen = <T>(open: () => Promise<T>) => Promise<T>;
 // Shows the same preview as squadron ask --preview. It sends nothing.
 async function compose(composer: Composer, prompt: Prompt, root: string) {
@@ -274,7 +280,22 @@ async function consoleView(
       );
   }
 }
-async function review(ask: Ask, d: Draft, root: string) {
+async function review(ask: Ask, screen: Screen, d: Draft, root: string) {
+  // The code replaces the typed word. Nobody has to answer twice.
+  const coded = () => needsCode(d, "setup", root);
+  const apply = async () => {
+    if (!coded()) return !applySetup(d, "setup", root);
+    const refused = await screen(() =>
+      confirmed(
+        (confirmation) => applySetup(d, "setup", root, confirmation),
+        true,
+        () => undefined,
+      ),
+    );
+    if (refused) console.log(refused.detail);
+    return !refused;
+  };
+  let asked = false;
   if (d.state === "APPLYING") {
     check(
       rawHash() === d.baseline || rawHash() === d.expected,
@@ -283,10 +304,10 @@ async function review(ask: Ask, d: Draft, root: string) {
     console.log(
       "Recovering previously confirmed setup. Existing effects will be checked.",
     );
+    if (coded()) return apply();
     show(preview(d));
     if ((await ask("Type resume to reconcile.")) !== "resume") return false;
-    save(d, "APPLYING");
-    return true;
+    return apply();
   }
   for (;;) {
     const stage = stages[d.step];
@@ -381,13 +402,18 @@ async function review(ask: Ask, d: Draft, root: string) {
             ". Inspect skills list and plugins list before activation.",
         );
     } else if (stage === "REVIEW_REQUIRED") {
-      show(preview(d));
-      response = await ask(
-        "Type apply to save, back to revise or cancel to pause.",
-      );
+      const code = coded();
+      if (!code) show(preview(d));
+      response =
+        code && !asked
+          ? "apply"
+          : await ask(
+              `Type apply ${code ? "for a new code" : "to save"}, back to revise or cancel to pause.`,
+            );
       if (response === "apply") {
-        save(d, "APPLYING");
-        return true;
+        if (await apply()) return true;
+        asked = true;
+        continue;
       }
       if (!response) response = "cancel";
       if (response !== "back" && !stop(response)) continue;
@@ -398,6 +424,7 @@ async function review(ask: Ask, d: Draft, root: string) {
       return false;
     }
     if (response === "back") {
+      asked = false;
       d.mode = "advanced";
       d.step = Math.max(1, d.step - 1);
       if (stages[d.step] === "VALIDATING") d.step--;
@@ -486,24 +513,27 @@ export async function terminal(
           reason: "No authenticated remote connector is configured.",
         };
       if (!["1", "2", "3", "5"].includes(choice)) return;
-      const candidate =
-        choice === "3"
-          ? readInput(
-              await ask("Reviewed settings YAML relative to this directory"),
-            )
-          : choice === "2" && c
-            ? c
-            : defaults(choice === "5" ? "OFFLINE" : "STANDALONE");
-      d = proposal(
-        candidate,
-        choice === "2" ? "advanced" : "quick",
-        old?.seq ?? 0,
-      );
-      console.log(
-        "Use Enter for defaults, back to revise and cancel to pause.",
-      );
+      if (choice === "1" && keepsSettings(c, root)) console.log(keptSettings);
+      else {
+        const candidate =
+          choice === "3"
+            ? readInput(
+                await ask("Reviewed settings YAML relative to this directory"),
+              )
+            : choice === "2" && c
+              ? c
+              : defaults(choice === "5" ? "OFFLINE" : "STANDALONE");
+        d = proposal(
+          candidate,
+          choice === "2" ? "advanced" : "quick",
+          old?.seq ?? 0,
+        );
+        console.log(
+          "Use Enter for defaults, back to revise and cancel to pause.",
+        );
+      }
     }
-    if (d && !(await review(ask, d, root))) return;
+    if (d && !(await review(ask, (open) => prompt.lend(open), d, root))) return;
     const active = currentSettings();
     check(active, "Missing setup. Run squadron setup.");
     const pin = rawHash();

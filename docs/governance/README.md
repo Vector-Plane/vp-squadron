@@ -92,6 +92,8 @@ Some decisions belong to the project owner. With `--execute`, `mission decide` a
 
 This prevents carelessness, not intent. **It does not stop an agent that can run commands in your account and decides to go around it.** Such a program can open a terminal of its own, read the code and type it. It can also change files directly. `confirmation: TYPED_IN_TERMINAL` in the record therefore says how the answer arrived, not who gave it. A stronger barrier is to run the agent under another system account.
 
+The same code is needed to `install`, `update`, `rollback` or `uninstall`, and to change settings with `config apply`, `config restore` or `setup`. See [Installation](../install-update-uninstall/README.md) and [Settings](../deployment-profiles/README.md) for what the screen shows. A new project needs no code unless it would change settings that you already have.
+
 The command needs an interactive terminal, without `CI`, `--json` or `--non-interactive`. Otherwise it answers `TERMINAL_REQUIRED` and records nothing. No option skips the code. Without `--execute` the preview works everywhere and never shows a code.
 
 Text from an agent is escaped and stays behind a `|` margin in every row, so it cannot act on the terminal or pass as a line of Squadron. A recording of the terminal keeps the code, which has no use after the request.

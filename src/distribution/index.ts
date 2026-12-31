@@ -1,11 +1,16 @@
 import * as fs from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { createInterface } from "node:readline/promises";
 import { lazySchema } from "../policies/schema.js";
 import semver from "semver";
 import { Journal, readJournalSnapshot } from "../storage/journal.js";
 import { type Data } from "../domain/record.js";
+import {
+  typedInTerminal,
+  unconfirmed,
+  type Confirmation,
+} from "../domain/confirmation.js";
+import { distributionScreen } from "./screen.js";
 import {
   outsideProjects,
   safe,
@@ -30,6 +35,8 @@ const schema = lazySchema<State>(
     fs.readFileSync(safe(pkg, "schemas/distribution.schema.json"), "utf8"),
   ),
 );
+// The ledger has a closed schema that earlier releases also read.
+const how = "Confirmation " + typedInTerminal.confirmation;
 const recordPath = "installation/distribution.yaml";
 const launcher = "bin/squadron";
 const empty: State = {
@@ -94,8 +101,6 @@ function free(folder: string) {
   const info = fs.statfsSync(existing, { bigint: true });
   return Number(info.bavail * info.bsize);
 }
-const label = (r: Reference) =>
-  r ? r.version + " (" + r.sha256.slice(0, 12) + ")" : "no managed release";
 const launch = (r: Reference) =>
   r
     ? '#!/usr/bin/env node\nimport("../releases/' +
@@ -186,36 +191,12 @@ function replaceLauncher(
   check(readLauncher(dir) === before, "Launcher changed before activation");
   fs.renameSync(tmp, file);
 }
-async function authorize(command: string, planId: string, notice: string) {
-  check(
-    process.stdin.isTTY && process.stderr.isTTY && !process.env.CI,
-    "Approval requires a local interactive operator outside CI",
-  );
-  const rl = createInterface({
-    input: process.stdin,
-    output: process.stderr,
-    terminal: false,
-  });
-  const phrase = command + " " + planId.slice(0, 12);
-  try {
-    const reply = await rl.question(
-      notice +
-        "Verify the digest and publisher independently. Close active work first. Type " +
-        phrase +
-        " to change the managed launcher, or press Enter to cancel.\n> ",
-      { signal: AbortSignal.timeout(90000) },
-    );
-    check(reply === phrase, "Cancelled without changing the distribution");
-  } finally {
-    rl.close();
-  }
-}
-
 export async function distribution(
   command: string,
   o: Data,
   root: string,
   home: string,
+  confirmation?: Confirmation,
 ) {
   if (
     process.platform !== "linux" ||
@@ -375,21 +356,17 @@ export async function distribution(
       },
     }),
   };
-  const refusal = () => {
-    const blockers = review?.activity(projects) ?? [];
-    return blockers.length
-      ? {
-          ...plan,
-          status: "BLOCKED",
-          reason: "Active or unresolved work. Nothing was changed",
-          blockers,
-        }
-      : undefined;
-  };
-  const refused = refusal();
-  if (refused) return refused;
+  // The CLI runs this again after the code, because work can start while the
+  // operator reads.
+  const blockers = review?.activity(projects) ?? [];
+  if (blockers.length)
+    return {
+      ...plan,
+      status: "BLOCKED",
+      reason: "Active or unresolved work. Nothing was changed",
+      blockers,
+    };
   if (!o.execute || o.dry) return { ...plan, status: "DRY_RUN" };
-  check(!o.json && !o["non-interactive"], "Interactive installation required");
   outsideProjects(root);
   check(
     !fs.existsSync(safe(root, ".squadron")) &&
@@ -398,33 +375,12 @@ export async function distribution(
     "Use a dedicated staging directory outside an adopted project",
   );
   check(
-    o.confirm === planId,
-    "Review the current dry run and repeat with --execute --confirm PLAN_ID. After an interrupted attempt, run distribution inspect first. The earlier change may already be complete",
+    o.confirm === undefined || o.confirm === planId,
+    "The plan is not the one in --confirm. Review the current dry run. After an interrupted attempt, run distribution inspect first. The earlier change may already be complete",
   );
-  await authorize(
-    command,
-    planId,
-    "Change from " +
-      label(state.active) +
-      " to " +
-      label(target) +
-      ". " +
-      (review
-        ? (projects.length
-            ? "Projects checked: " + projects.length + ". "
-            : "No project was checked. ") +
-          (backups?.status === "UNCHANGED"
-            ? ""
-            : "Existing backups may not open after this change. Review preflight.backups. ")
-        : ""),
-  );
-  // Work can start while the operator reads the question.
-  const late = refusal();
-  if (late) return late;
-  check(
-    validateHome(home) === dir && free(dir) > estimatedBytes,
-    "Insufficient staging space",
-  );
+  check(free(dir) > estimatedBytes, "Insufficient staging space");
+  const open = unconfirmed(distributionScreen(plan, dir), confirmation);
+  if (open) return open;
   fs.mkdirSync(dir, { mode: 0o700, recursive: true });
   validateHome(home);
   fs.mkdirSync(safe(dir, ".squadron"), { mode: 0o700, recursive: true });
@@ -459,7 +415,7 @@ export async function distribution(
           ...state,
           status: "APPLYING",
           pending: { action: command, planId, target },
-          steps: ["Approved local switch " + planId],
+          steps: ["Approved local switch " + planId, how],
         });
       if (candidate)
         stage(dir, candidate.release, candidate.files, Boolean(state.pending));
@@ -476,7 +432,7 @@ export async function distribution(
         active: target,
         previous: state.active,
         pending: null,
-        steps: [command + " applied " + planId],
+        steps: [command + " applied " + planId, how],
       };
       save(next);
       return {

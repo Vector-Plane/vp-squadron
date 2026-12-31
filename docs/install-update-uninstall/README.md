@@ -35,17 +35,17 @@ node "$cli" distribution verify --file "$artifact" --sha256 "$approved"
 node "$cli" install --file "$artifact" --sha256 "$approved" --dry-run
 ```
 
-Before proceeding, back up each affected workspace and user configuration, verify the backups, stop active work and close local services. Examine compatibility and disk space. Ensure there are no pending migrations. The installer does not drain workers, migrate user data or restart services. Update and rollback run the [preflight](#check-active-work-and-backups) below. Install and uninstall do not. The switch affects future launches. Set `plan_id` to the exact `planId` just reviewed.
+Before proceeding, back up each affected workspace and user configuration, verify the backups, stop active work and close local services. Examine compatibility and disk space. Ensure there are no pending migrations. The installer does not drain workers, migrate user data or restart services. Update and rollback run the [preflight](#check-active-work-and-backups) below. Install and uninstall do not. The switch affects future launches.
 
 ```sh
-node "$cli" install --file "$artifact" --sha256 "$approved" --execute --confirm "$plan_id"
+node "$cli" install --file "$artifact" --sha256 "$approved" --execute
 node "$cli" distribution inspect
 bin="${XDG_DATA_HOME:-$HOME/.local/share}/squadron/distribution/bin"
 "$bin/squadron" --version
 "$bin/squadron" doctor --json
 ```
 
-Apply requires local interactive confirmation within 90 seconds. Press Enter to cancel. The TTY step records local consent only. It does not authenticate organizational roles. A changed action, prior generation, installation scope, Node version or package digest needs a fresh plan. No CI activation is supported. To use `squadron` by name, opt into a session-only shell change with `export PATH="$bin:$PATH"`.
+The terminal shows both releases with their whole SHA-256, the plan ID, what changes and what stays. Then it asks for [a new code](../governance/README.md#decisions-with-a-typed-code). Type it within 30 minutes, or press Enter to stop. If the installation or the package changes meanwhile, nothing is applied. Without a terminal, in CI or with `--json` the answer is `TERMINAL_REQUIRED`. `--confirm PLAN_ID` is optional. It stops the command when the plan is not the one you reviewed, and it never replaces the code. The code shows that somebody typed it in a terminal, not who did. To use `squadron` by name, opt into a session-only shell change with `export PATH="$bin:$PATH"`.
 
 ## Update, reverse and remove
 
@@ -57,13 +57,13 @@ node "$cli" rollback --dry-run
 node "$cli" uninstall --dry-run
 ```
 
-Choose one action. For that action only, replace `--dry-run` with `--execute --confirm "$plan_id"` after reviewing its own plan and completing the preflight above. Inspect again and run the version and doctor checks after a switch. Check active mission and adapter compatibility before resuming work. If postflight fails, use the trusted checkout to plan rollback. A binary rollback cannot reverse a project or database migration.
+Choose one action. For that action only, replace `--dry-run` with `--execute` after reviewing its own plan and completing the preflight above. Inspect again and run the version and doctor checks after a switch. Check active mission and adapter compatibility before resuming work. If postflight fails, use the trusted checkout to plan rollback. A binary rollback cannot reverse a project or database migration.
 
 Uninstall removes only the exact managed launcher. Installed trees, receipts, project files, runbooks, harnesses, backups, preferences, secrets and other tools remain. It never removes source checkouts or independent package manager installations.
 
 ## Check active work and backups
 
-Update and rollback look for unfinished work before the plan is accepted and again after you type the confirmation. Name every project that uses this installation. Repeat `--project` for each one, up to 32.
+Update and rollback look for unfinished work before the code is shown and again after you type it. Name every project that uses this installation. Repeat `--project` for each one, up to 32.
 
 ```sh
 node "$cli" update --file "$artifact" --sha256 "$approved" --project ~/work/one --project ~/work/two --dry-run
@@ -97,7 +97,7 @@ The installer validates SHA-256 before parsing the gzip stream. Input is limited
 
 The private owner-only `distribution/` directory under the Squadron data root stores the local SQLite journal, YAML receipts in `runbook/installation/distribution.yaml`, a content-addressed `releases/` tree and `bin/squadron`. History is limited to 1,024 local journal events. Keep backups of this directory while idle. Protect it with filesystem permissions. No disk encryption, hostile same-user isolation, per-launch integrity verification or automatic release pruning is provided.
 
-If interrupted, inspect from the reviewed checkout. When `pending` is null and `active` is the release you wanted, the change is complete. Do not plan the rollback again, because a new rollback plan returns to the other release. The original plan ID is refused in that case. Wait for the 60-second writer lease to expire. Repeat the original dry run with the identical package, digest and Node runtime. Review the pending operation and consent again. The pending record allows matching staged files and an already-switched launcher to be reconciled. An altered tree, launcher or conflicting partial file requires manual inspection. Preserve evidence and restore a compatible verified snapshot into a fresh private location if necessary. Never overwrite the active store to force a retry.
+If interrupted, inspect from the reviewed checkout. When `pending` is null and `active` is the release you wanted, the change is complete. Do not plan the rollback again, because a new rollback plan returns to the other release. `--confirm` with the original plan ID is refused in that case, so add it when you repeat an action. Wait for the 60-second writer lease to expire. Repeat the original dry run with the identical package, digest and Node runtime. Review the pending operation and type a new code. The pending record allows matching staged files and an already-switched launcher to be reconciled. An altered tree, launcher or conflicting partial file requires manual inspection. Preserve evidence and restore a compatible verified snapshot into a fresh private location if necessary. Never overwrite the active store to force a retry.
 
 ## Implementation references
 

@@ -13,7 +13,10 @@ const usage = `Squadron ${version} | JSON output | Node 24
   workspace list|select|inspect|remove|link|impact|graph|export|import|reconcile
   workspace plan|run|resume --mission ID [--step] [--execute]
   distribution inspect|verify   install|update|rollback|uninstall
-    --file RELEASE.tgz --sha256 SHA256 [--execute --confirm PLAN_ID] (terminal approval)
+    --file RELEASE.tgz --sha256 SHA256 [--execute [--confirm PLAN_ID]]
+    These four, config apply|restore and setup of an existing project ask you for a
+    new code in a terminal when you add --execute.
+    In a new project setup --quick keeps the settings that you already have
     update|rollback also accept --project DIR, repeatable, to check for active work first
   data inventory|retention     backup create|verify|restore --id NAME [--digest SHA256]
   backup key create --output FILE [--execute]   private recovery key, new file outside the project

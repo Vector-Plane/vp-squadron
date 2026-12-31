@@ -91,8 +91,15 @@ export async function main() {
   if (
     command === "setup" ||
     /^config (show|validate|plan|apply|restore)$/.test(command)
-  )
-    return (await import("../config/setup.js")).configuration(command, o);
+  ) {
+    const { configuration } = await import("../config/setup.js");
+    const { confirmed, interactive } = await import("./confirmation.js");
+    return confirmed(
+      (confirmation) => configuration(command, o, root, confirmation),
+      interactive(v),
+      () => undefined,
+    );
+  }
   if (command === "profiles list") return profiles;
   let pin: ReturnType<typeof rawHash>;
   let c: ReturnType<typeof currentSettings>;
@@ -248,12 +255,14 @@ export async function main() {
       command,
     )
   ) {
-    check(
-      !v.execute || tty,
-      "Installation changes require an interactive terminal without CI or --json.",
-    );
     const { distribution } = await import("../distribution/index.js");
-    return distribution(command, args, root, homes().data);
+    const { confirmed, interactive } = await import("./confirmation.js");
+    return confirmed(
+      (confirmation) =>
+        distribution(command, args, root, homes().data, confirmation),
+      interactive(v),
+      () => undefined,
+    );
   }
   if (
     /^(data (inventory|retention)|backup (create|verify|restore)|export|import)$/.test(
