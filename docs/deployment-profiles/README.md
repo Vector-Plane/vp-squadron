@@ -21,12 +21,15 @@ At another console question, several lines that arrive together answer nothing a
 
 - The palette needs a terminal that marks pastes (bracketed paste). Without the marks, a pasted line break there acts like Enter.
 - A console question also recognizes lines without marks when they arrive less than about 40 ms apart. Lines that arrive further apart, for example over a slow connection, count as typed. So does one pasted line that ends in a line break.
+- One line that arrives while a command of the console runs answers the next question. Several such lines answer nothing and go to the draft.
 - A text that contains the end mark of a paste (`ESC [201~`) ends the paste early if the terminal does not remove it. What follows counts as typed.
 - Control characters in a text keep their effect at a question if the terminal does not remove them. Ctrl+Z and Ctrl+\ can suspend or close the console, and Ctrl+D can close it. The rest of the text then reaches the shell. The Ctrl+C character is handled as below.
 
 Read a text from an unknown source before you paste it, and paste it in `/compose`, where Enter only adds a line.
 
-If a paste stays open at a question, press Ctrl+C. This discards the whole paste and returns to the question. An empty line never ends a paste. After Ctrl+C the console also drops what still arrives, until the end mark or until nothing arrives for 1.5 seconds. Text of the same paste that arrives after a longer pause counts as typed. Without an open paste Ctrl+C closes the console after the same wait, or at once if you press it again. If text arrives during the wait, the console drops it and stays open.
+If a paste stays open at a question, press Ctrl+C. This discards the whole paste and returns to the question. An empty line never ends a paste. After Ctrl+C the console also drops what still arrives, until the end mark or until nothing arrives for 1.5 seconds. Text of the same paste that arrives after a longer pause counts as typed. Without an open paste Ctrl+C closes the console after the same wait. Pressing it again only restarts the wait. If text arrives during the wait, the console drops it and stays open.
+
+While the console itself reads or checks something and no question is open, Ctrl+C closes it at once. The rest of a paste then reaches the shell, which can run it. During a palette command Ctrl+C ends only that command. The console stays open, and one line that still arrives answers the next question.
 
 Outside the editor the terminal cuts a line at 4095 bytes, so a line of that length is refused whole.
 

@@ -15,7 +15,7 @@ const quietMs = 40;
 // After Ctrl+C the rest of a paste can still arrive. It is over once this long
 // passes without its end mark.
 const discardMs = 1500;
-const ctrlC = Buffer.from([3]);
+const ctrlC = 3;
 
 // The ordinary terminal mode silently drops what passes this length in one line.
 const lineBytes = 4095;
@@ -53,7 +53,15 @@ export class Prompt {
   constructor(private readonly pasted: (paste: Paste) => string) {
     process.stdin.on("data", this.forward);
     process.stdin.once("end", this.finish);
+    for (const s of [process.stdin, process.stdout]) s.on("error", this.lost);
   }
+  // The window was closed. Reading or writing can fail before its signal is
+  // handled, so the console ends as that signal ends it. This stays on after
+  // `close`, because the last write can fail later.
+  private readonly lost = (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EIO") throw error;
+    this.onSignal("SIGHUP");
+  };
   // Counts the bytes between line breaks as the terminal does.
   private readonly forward = (data: Buffer) => {
     if (this.discard) return this.discard.take(data);
@@ -84,6 +92,7 @@ export class Prompt {
   // Ctrl+C, or the same byte inside a paste. The terminal then forgets what it
   // had not delivered, so the start of a paste can be missing. What follows is
   // dropped, or a shell could run it. The console closes only if nothing follows.
+  // Another Ctrl+C can come from the same paste, so it only restarts the wait.
   private readonly onInterrupt = () => {
     if (this.discard) return;
     let paste = this.read.length + this.lines.length > 0;
@@ -98,14 +107,13 @@ export class Prompt {
       process.stdin.setRawMode(false);
       resolve();
     };
-    if (!paste) console.log("\nClosing. Press Ctrl+C again to close now.");
+    if (!paste) console.log("\nClosing. Text that still arrives is dropped.");
     let timer = setTimeout(stop, discardMs);
     this.discard = {
       done,
       take: (data) => {
         clearTimeout(timer);
-        if (!paste && data.equals(ctrlC)) return stop();
-        paste = true;
+        paste ||= data.some((byte) => byte !== ctrlC);
         tail += data.toString("latin1");
         ended ||= tail.includes(pasteEnd);
         tail = tail.slice(1 - pasteEnd.length);
