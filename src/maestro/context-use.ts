@@ -71,11 +71,7 @@ function lastCall(run: Data | undefined) {
   };
 }
 
-export function contextUse(
-  db: MissionJournal,
-  mission: string,
-  agents: AgentSupport,
-) {
+function measure(db: MissionJournal, mission: string, agents: AgentSupport) {
   const motor = new Maestro(db, mission);
   const alerts: (ContextAlert & { task: string })[] = [];
   let missing = false;
@@ -120,6 +116,9 @@ export function contextUse(
       : {}),
   };
 }
+
+export const contextUse = (...asked: Parameters<typeof measure>) =>
+  asked[2].tasks.reading(() => measure(...asked));
 
 // For a command that reports something else. Empty without an alert.
 export function contextNotice(...asked: Parameters<typeof contextUse>): {

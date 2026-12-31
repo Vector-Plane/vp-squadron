@@ -148,6 +148,9 @@ export interface RunResult {
 }
 
 export interface AgentTasks {
+  // One synchronous reading of many tasks. They share the settings and the
+  // revision that it finds first. It must not start or record anything.
+  reading<T>(read: () => T): T;
   plan(
     task: AgentTask,
     provider: string,

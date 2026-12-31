@@ -169,6 +169,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `CHECKS_FAILED`, `DELIVERY_STALE`, `DELIVERY_DISCARDED` | The last delivery ended without a commit. Use `delivery prepare` when a new one makes sense. |
 | `RESOLVE_CONFLICT`, `DELIVERY_REFUSED` | Nothing was prepared or checked. `refusal` has the reason. See [Delivery refusals](../delivery/README.md#refusals). |
 | `DELIVERY_BUSY`, `RECONCILE_COMMIT` | Checks still run, or a commit was interrupted. Use `delivery status`, then `delivery reconcile` for the commit. |
+| `MISSION_BUSY` | Another command holds the journal or this mission, and this step recorded nothing. Wait for that command, then use `mission advance` again. |
 | `NO_PROGRESS` | The last step changed no task, so a limit still holds the work. Read `refusals`, or `vacancy` in `mission status`. |
 
 ### Continue after your answer
@@ -178,6 +179,8 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 - It waits 1 to 240 minutes, counted from its first stop, and continues 10 times at most. A step that already started can end after that time.
 - While it waits it makes no agent call and does not hold the journal. Another `mission advance` of the same mission is refused. To end the wait use `mission pause`, return to `ASSISTED`, or press Ctrl+C in its terminal.
 - It ends at every other reason to stop, such as a pause, a changed policy, an open cost or a finished mission. It also ends with `CALL_FAILED` when a call failed or was refused, with `MODE_ENDED` when `CONTINUOUS` no longer applies or was recorded again, with `TIME` and with `CONTINUATIONS`. `continuation.ended` has the reason. `next`, `refused` and `current` show the mission as it was at the end of the wait.
+- If another command, such as `mission resume`, takes the mission just before the next step, it ends with `MISSION_BUSY`. If the policy file cannot be read, it ends with `POLICY_UNREADABLE`, status `BLOCKED` and exit code 2. In both cases it starts no other call.
+- If another command holds the journal when a step that already began saves its result, the command ends with that error and exit code 1. A delivery then stays `CHECKING` in `delivery status`, and the result of its checks is lost. Wait for the other command, then use `mission advance` or `delivery check --id ID --execute`. The checks run again from the start. For a mission that stopped in the middle, follow [Check a mission before resuming](#check-a-mission-before-resuming).
 - It never answers for you and never repeats a call without your `retry`.
 - If you close the terminal, nothing continues. Your answer stays recorded, and the next `mission advance` uses it.
 
@@ -226,7 +229,7 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 | --- | --- |
 | `ALERT` | At least one size is near or at its limit. Exits with 2. |
 | `UNKNOWN` | A size is missing or incomplete. `reason` in the task says why. |
-| `BLOCKED` | The sizes are fine, but a call would be refused now. `blockers` in the task says why. |
+| `BLOCKED` | The sizes are fine, but a call would be refused now. `blockers` in the task says why. Exits with 2. |
 | `CLEAR` | The sizes are fine. It says nothing else: `mission advance` can still refuse, for example when a prompt changed after the plan. |
 
 A task that starts from the work of others names them in `startsFrom`. Diffs that you accepted are counted. The others are in `notCounted` with the reason `DIFF_NOT_ACCEPTED`, because their files can still change the sizes. `mission plan` counts none, because no diff exists yet. With `reach: commit` the agent gets every file, and the files are not measured.
@@ -241,12 +244,12 @@ The plan fixes the prompt and the paths. To change them, plan a new mission.
 
 `mission handoff --mission ID` shows a summary of the recorded state for the person or session that takes over. Use it before a session ends or its context is full. With `--execute` it writes one private file of at most 16 KiB in `.squadron/` and returns its path and digest.
 
-The file has the reason and advice that `mission status` gives, the next step or the reason to stop, open receipts in `unresolvedCommands`, open costs, `externalEffects`, the checkpoint, the mode and its expiry, the delivery phase, the time limit of the mission, a `mission advance` that is open in `openAdvance`, and the status and alerts of the context sizes. Open tasks come first with their reason, what they wait for, and the question with the meaning of each answer. An open receipt comes before every step: `next.stop` is then `CHECK_COMMAND_RECEIPTS`.
+The file has the reason and advice that `mission status` gives, the next step or the reason to stop, open receipts in `unresolvedCommands`, open costs, `externalEffects`, the checkpoint, the mode and its expiry, the delivery phase, the time limit of the mission, a `mission advance` that is open in `openAdvance`, the status and alerts of the context sizes, and in `loops` the work that keeps ending in the same way. Open tasks come first with their reason, what they wait for, and the question with the meaning of each answer. An open receipt comes before every step: `next.stop` is then `CHECK_COMMAND_RECEIPTS`.
 
 - It starts nothing, records nothing in the journal and grants no permission. The next session still needs your consent and your answers.
 - It leaves out prompts, diffs, logins, the text of lessons, file names chosen by an agent, the amount spent, the history of attempts and what the delivery checks said. Use `mission status`, `mission decide`, `agents usage` and `delivery status` for them.
 - A text or path that looks like a secret or names a home directory appears as `WITHHELD`. Addresses and names of people are not detected. Text is cut after 280 characters, the advice after 600. Read the file before you share it.
-- When the state is too large, completed tasks are left out first, then refusals, context alerts and open tasks that wait for nobody. Tasks with an open cost, blocked tasks and tasks that wait for you go last. `omitted` counts each kind.
+- When the state is too large, completed tasks are left out first, then refusals, context alerts, `loops` and open tasks that wait for nobody. Tasks with an open cost, blocked tasks and tasks that wait for you go last. `omitted` counts each kind.
 - Compare its `sequence` with `sequence` in `mission status`. If the number is higher there, prepare a new file.
 - The same state gives the same file, reported as `UNCHANGED`. If that file was edited or is no longer private, the answer is `BLOCKED` with `HANDOFF_FILE_CHANGED` or `HANDOFF_FILE_MODE`, and the file is left as it is.
 

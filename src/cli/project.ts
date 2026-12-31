@@ -414,10 +414,11 @@ export async function projectCommand({
           await import("../maestro/context-use.js");
         if (command === "mission handoff") {
           const { missionHandoff } = await import("../maestro/handoff.js");
-          const read = () => ({
-            position: autonomyPosition(autonomy),
-            context: contextUse(db, mission, agents),
-          });
+          const read = () =>
+            agents.tasks.reading(() => ({
+              position: autonomyPosition(autonomy),
+              context: contextUse(db, mission, agents),
+            }));
           return missionHandoff(db, mission, read, !!execute);
         }
         const notice = () => contextNotice(db, mission, agents);
@@ -451,7 +452,11 @@ export async function projectCommand({
                 execute: !!execute,
                 confirm: v.confirm as string | undefined,
               });
-        return { ...result, ...notice() };
+        // The sizes cannot be read without the policy either.
+        const { current } = result;
+        const unread =
+          "reason" in current && current.reason === "POLICY_UNREADABLE";
+        return { ...result, ...(unread ? {} : notice()) };
       }
       case "mission context": {
         const { contextUse } = await import("../maestro/context-use.js");

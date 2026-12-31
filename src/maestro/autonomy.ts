@@ -9,7 +9,7 @@ import {
 } from "../domain/execution.js";
 import type { Change, MissionJournal } from "../domain/journal.js";
 import type { Data } from "../domain/record.js";
-import { audit, enforce } from "../governance/index.js";
+import { audit, enforce, policy } from "../governance/index.js";
 import { dispatchPlan, type Graph } from "../graph/index.js";
 import { check, digest } from "../policies/files.js";
 import { AgentStart } from "./agent-start.js";
@@ -89,6 +89,8 @@ export type Stop =
   | "MISSION_BUSY"
   | "MISSION_BLOCKED"
   | "MISSION_FINISHED"
+  // Only at the end of a wait. No decision is possible without the rules.
+  | "POLICY_UNREADABLE"
   | "TASKS_RUNNING"
   | "NOTHING_READY"
   // The last step changed no task, so repeating it would not help.
@@ -209,6 +211,31 @@ function stepRefusal(step: Step, result: unknown): StepRefusal | null {
   if (status !== "BLOCKED") return null;
   return { step, reason, ...(paths && { paths }), ...(detail && { detail }) };
 }
+// Another process took the journal between the reading and the step.
+const leaseBusy = (error: unknown) =>
+  error instanceof Error &&
+  /^(?:Stale sequence|Maestro lease busy)/.test(error.message);
+function policyReadable(db: AutonomyJournal) {
+  try {
+    policy(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+const halted = (stop: Stop): Next => ({ step: null, by: null, stop });
+// Nothing about the mission can be decided or trusted without its rules.
+const withoutPolicy = {
+  status: "BLOCKED",
+  next: halted("POLICY_UNREADABLE"),
+  refused: [],
+  delivery: null,
+  current: {
+    mode: "ASSISTED",
+    reason: "POLICY_UNREADABLE",
+    expiresAt: null,
+  } satisfies Effective,
+};
 // How often one command may continue after an answer.
 const maxContinuations = 10;
 const pollMs = 1000;
@@ -220,7 +247,6 @@ export interface Patience {
   waiting(tasks: string[]): void;
 }
 const answerable: ReadonlySet<unknown> = new Set(["REVIEW_DIFF", "DECIDE"]);
-const halted = (stop: Stop): Next => ({ step: null, by: null, stop });
 // What the operator does with a delivery that is ready.
 const deliveryNext = (view: DeliveryView | null) =>
   view && {
@@ -277,6 +303,7 @@ export interface Effective {
     | "LOCK_CHANGED"
     | "OPT_IN_CHANGED"
     | "POLICY_CHANGED"
+    | "POLICY_UNREADABLE"
     | null;
   expiresAt: string | null;
 }
@@ -694,25 +721,39 @@ export class MissionAutonomy {
     const over = () => performance.now() >= mono || Date.now() >= wall;
     let continued = 0;
     let ended: string | null = null;
-    while (!ended) {
-      if (!answerable.has(result.next.stop))
-        ended = result.next.stop ?? "MODE_ENDED";
-      else if (continued === maxContinuations) ended = "CONTINUATIONS";
-      else {
-        ended = await this.answered(over, patience, consent);
-        // The last step was read before the wait.
-        if (ended) result = { ...result, ...this.position() };
+    // The end of the journal when the last step began.
+    let began: number | null = null;
+    while (!ended)
+      try {
+        began = null;
+        if (!answerable.has(result.next.stop))
+          ended = result.next.stop ?? "MODE_ENDED";
+        else if (continued === maxContinuations) ended = "CONTINUATIONS";
+        else {
+          ended = await this.answered(over, patience, consent);
+          // The last step was read before the wait.
+          if (ended) result = { ...result, ...this.position() };
+        }
+        if (ended) break;
+        const { taken } = result;
+        began = this.db.seq;
+        result = await this.take(steps, false, consent);
+        result.taken.unshift(...taken);
+        if (result.taken.length && result.status === "STOPPED")
+          result.status = "ADVANCED";
+        continued++;
+        // The mode or a limit changed just before the step.
+        if (result.next.step) ended = "MODE_ENDED";
+      } catch (error) {
+        // A step that recorded something reports its own error.
+        if (
+          policyReadable(this.db) ||
+          (began !== null && this.db.seq !== began)
+        )
+          throw error;
+        ended = "POLICY_UNREADABLE";
+        result = { ...result, ...withoutPolicy };
       }
-      if (ended) break;
-      const { taken } = result;
-      result = await this.take(steps, false, consent);
-      result.taken.unshift(...taken);
-      if (result.taken.length && result.status === "STOPPED")
-        result.status = "ADVANCED";
-      continued++;
-      // The mode or a limit changed just before the step.
-      if (result.next.step) ended = "MODE_ENDED";
-    }
     return { ...result, continuation: { continued, ended } };
   }
   // The command of the operator covers the first step in both modes. Each other
@@ -740,10 +781,19 @@ export class MissionAutonomy {
       try {
         result = await take();
       } catch (error) {
+        // Read before the events of other processes are added.
+        const recorded = this.db.seq !== seen;
         // The pause came before the step recorded anything.
         this.db.follow();
         if (this.advancing.own() && this.db.seq === seen) {
           next = halted("PAUSE_REQUESTED");
+          break;
+        }
+        if (leaseBusy(error)) {
+          // The result of a step that began is not saved, so it is an error.
+          if (recorded) throw error;
+          state = this.observe();
+          next = halted("MISSION_BUSY");
           break;
         }
         if (

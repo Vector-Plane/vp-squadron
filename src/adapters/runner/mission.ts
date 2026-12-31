@@ -56,13 +56,36 @@ class ProjectRuns {
   directory(run: string) {
     return runDirectory(this.home.data, this.db.root, run);
   }
+  // What every task of one reading shares, because each fact starts Git. Null
+  // outside a reading, so a start always reads the facts again.
+  #facts: Map<string, unknown> | null = null;
+  reading<T>(read: () => T): T {
+    if (this.#facts) return read();
+    this.#facts = new Map();
+    try {
+      return read();
+    } finally {
+      this.#facts = null;
+    }
+  }
+  #once<T>(name: string, read: () => T): T {
+    if (!this.#facts) return read();
+    if (!this.#facts.has(name)) this.#facts.set(name, read());
+    return this.#facts.get(name) as T;
+  }
+  limits() {
+    return this.#once("limits", () => optIn(this.db.root));
+  }
+  head() {
+    return this.#once("head", () => Worktree.inspect(this.db.root));
+  }
   resolve({ agent }: AgentTask, provider: string, run: string) {
     const { db, consent, ledger } = this;
     const program = Object.hasOwn(programs, provider)
       ? programs[provider as AgentProgram["id"]]
       : null;
     if (!program) return "UNKNOWN_AGENT";
-    const limits = optIn(db.root);
+    const limits = this.limits();
     if (typeof limits === "string") return limits;
     const choice = limits.agents[program.id];
     if (!choice) return "AGENT_NOT_IN_OPT_IN";
@@ -198,6 +221,9 @@ class ReadyRun implements PreparedRun {
 
 class RunnerTasks implements AgentTasks {
   constructor(private readonly runs: ProjectRuns) {}
+  reading<T>(read: () => T) {
+    return this.runs.reading(read);
+  }
   plan(
     task: AgentTask,
     provider: string,
@@ -222,7 +248,7 @@ class RunnerTasks implements AgentTasks {
       blockers: [...plan.blockers, unmeasured],
     });
     try {
-      const head = Worktree.inspect(root);
+      const head = runs.head();
       const base = start?.baseRevision ?? head;
       if (base !== head) plan.blockers.push("BASE_REVISION_CHANGED");
       const accepted = runs.accepted({ inputs: start?.inputs ?? [] });
@@ -248,7 +274,7 @@ class RunnerTasks implements AgentTasks {
   }
   consented() {
     const { db, consent } = this.runs;
-    const limits = optIn(db.root);
+    const limits = this.runs.limits();
     return typeof limits === "string" || consent.problem(db, limits.digest)
       ? []
       : Object.keys(limits.agents);
@@ -262,7 +288,7 @@ class RunnerTasks implements AgentTasks {
     if (blockers.length || !launch) return String(blockers[0]);
     const over = runs.exceeded(request, plan.ceilingMicroUsd);
     if (over) return over;
-    return Worktree.inspect(runs.db.root) === request.baseRevision
+    return runs.head() === request.baseRevision
       ? { ...resolved, launch }
       : "BASE_REVISION_CHANGED";
   }

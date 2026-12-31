@@ -14,6 +14,7 @@ import type { contextUse } from "./context-use.js";
 import { answerTo, pending } from "./decision.js";
 import { missionStatus } from "./mission-status.js";
 import { advanceSignal } from "./pause.js";
+import type { ReviewLoop } from "./review-loop.js";
 
 const maxBytes = 16384;
 const maxText = 280;
@@ -171,6 +172,12 @@ function content(
       otherOpen: of("otherOpen"),
       refused: [...refused] as unknown[],
       context: [...context.alerts] as unknown[],
+      // The digests of the repeated results stay in mission status.
+      loops: ((status.loops ?? []) as ReviewLoop[]).map((loop) => ({
+        ...{ task: loop.task, kind: loop.kind, repeats: loop.repeats },
+        ...(loop.evidence.check ? { check: clean(loop.evidence.check) } : {}),
+        nextAction: loop.nextAction,
+      })) as unknown[],
       completed: rows
         .filter(({ row }) => row.state === "COMPLETED")
         .map(({ row: { task, call } }) => ({
@@ -184,7 +191,7 @@ type Content = ReturnType<typeof content>;
 
 // The first is cut first. What waits for the operator goes last.
 const cuts = [
-  ...(["completed", "refused", "context"] as const),
+  ...(["completed", "refused", "context", "loops"] as const),
   ...[...kinds].reverse(),
   "openCosts",
 ] as const;
