@@ -22,7 +22,7 @@ import {
   files,
   layout,
   Journal,
-  replay,
+  replayImported,
   type Change,
 } from "../storage/journal.js";
 import { beginImport } from "../storage/quarantine.js";
@@ -149,7 +149,7 @@ export function reconcile(root: string, imported?: Entry) {
     : files(safe(book, "events")).map((p) =>
         valid(load(safe(book, "events/" + p))),
       );
-  const records = replay(events);
+  const records = replayImported(events);
   check(records.get("manifest.yaml")?.kind === "Manifest", "Missing manifest");
   trace([...records.values()]);
   if (imported) {

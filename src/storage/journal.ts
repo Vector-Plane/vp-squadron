@@ -27,6 +27,7 @@ import {
   valid,
   load,
   entry,
+  metadataOf,
   yaml,
   type Entry,
   type Data,
@@ -43,6 +44,7 @@ const unsafe = "Unsafe link or special file";
 const maxUnsealed = 256;
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
+const eventId = (n: number) => "event-" + n;
 export const eventFile = (n: number) =>
   "events/" + String(n).padStart(9, "0") + ".yaml";
 function key(p: string) {
@@ -139,6 +141,24 @@ export function importedFence(events: readonly Entry[]) {
 }
 export function replay(events: Entry[]) {
   return advance(events, new Map(), []);
+}
+// For a history that comes from files. The digest of an event covers only its
+// spec, so its metadata is compared with what a commit writes. Nothing proves
+// the time of an event.
+export function replayImported(events: Entry[]) {
+  const records = replay(events);
+  for (const { metadata, spec } of events) {
+    const expected = Object.entries(metadataOf(eventId(spec.sequence)));
+    const found = new Map<string, unknown>(Object.entries(metadata));
+    const place = "Changed event " + eventFile(spec.sequence) + " at metadata";
+    for (const [field, value] of expected)
+      check(
+        field === "createdAt" || found.get(field) === value,
+        place + "." + field,
+      );
+    check(found.size === expected.length, place + ": unknown field");
+  }
+  return records;
 }
 // Transactions extend the last validated prefix. Imports always replay from genesis.
 function advance(
@@ -709,7 +729,7 @@ export class Journal implements MissionJournal {
           correlation,
         };
         previous = digest(JSON.stringify(data));
-        const event = entry("Event", "event-" + sequence, {
+        const event = entry("Event", eventId(sequence), {
           ...data,
           digest: previous,
         });

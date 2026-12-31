@@ -245,6 +245,20 @@ export function conforms(r: any): Entry {
   );
   return item;
 }
+// Restored events are compared with these values. If one ever changes, events
+// written before that must stay restorable.
+export const metadataOf = (
+  id: string,
+  version = 1,
+  classification = "PRIVATE",
+): Entry["metadata"] => ({
+  id,
+  version,
+  createdAt: new Date().toISOString(),
+  owner: "maestro",
+  classification,
+  provenance: "local-cli",
+});
 export function entry(
   kind: string,
   id: string,
@@ -255,14 +269,7 @@ export function entry(
   return valid({
     apiVersion: "squadron/v3",
     kind,
-    metadata: {
-      id,
-      version,
-      createdAt: new Date().toISOString(),
-      owner: "maestro",
-      classification,
-      provenance: "local-cli",
-    },
+    metadata: metadataOf(id, version, classification),
     spec: JSON.parse(JSON.stringify(spec)),
   });
 }

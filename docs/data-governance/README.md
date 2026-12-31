@@ -117,6 +117,8 @@ A backup restores the project policy it was created with. `policyDiffers` tells 
 
 A copy cannot know about effects, revocations or reservations recorded at the source after it was made. `backup restore`, `runbook restore` and `handoff import` therefore place the destination in quarantine. The importer writes `.squadron/import-custody.json` and flushes it to disk before it creates a database, pin, extension or event. The marker binds the import ID, the destination path and directory, and the source sequence and head. An import interrupted at any later point stays quarantined.
 
+Before that, an import compares the metadata of every event with what Squadron writes, because the digest chain covers only the content of an event. `Changed event events/000000062.yaml at metadata.classification` names the event and the field that differ, and nothing is written. Compare that event with another copy of the history. `backup create` and `backup verify` make the same comparison. The time of an event is not covered. A project that already imported such an event still opens, but it cannot be backed up, and its earlier backups are refused. Correct the field in a copy of the project without `.squadron`, then run `runbook restore` there.
+
 | State | Behavior |
 | --- | --- |
 | No marker | Ordinary project. Projects that existed before this control, fresh `init` projects and released copies are unaffected. |

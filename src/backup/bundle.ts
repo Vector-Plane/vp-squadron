@@ -5,7 +5,7 @@ import { check, digest, pkg, safe } from "../policies/files.js";
 import { settings } from "../intelligence/registry.js";
 import { render } from "../publication/index.js";
 import { trace } from "../specs/index.js";
-import { checksum, type Journal, replay } from "../storage/journal.js";
+import { checksum, type Journal, replayImported } from "../storage/journal.js";
 
 const schema = (name: string) =>
   JSON.parse(
@@ -228,7 +228,7 @@ export function verify(
     events.length === spec.sequence && events.at(-1)?.spec.digest === spec.head,
     "Snapshot sequence or head mismatch",
   );
-  const map = replay(events);
+  const map = replayImported(events);
   check(
     map.get("manifest.yaml")?.kind === "Manifest" &&
       map.get("manifest.yaml")?.spec.project === spec.project,
