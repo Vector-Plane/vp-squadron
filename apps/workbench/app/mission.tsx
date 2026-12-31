@@ -1,5 +1,6 @@
 import { human } from "./labels";
-import type { Mission } from "./types";
+import { useState } from "react";
+import type { Mission, PageProps } from "./types";
 import { when } from "./types";
 import { Table } from "./views";
 
@@ -77,6 +78,7 @@ export function MissionView({
             "state",
             "action",
             "depends",
+            "owner",
             "attempt",
             "resources",
             "documentation",
@@ -91,6 +93,66 @@ export function MissionView({
           ))}
         </dl>
       </details>
+    </>
+  );
+}
+
+// Lower comes first. The operator acts on a failure, then on a pause.
+const order = ["SUSPENDED", "BLOCKED", "RUNNING", "VERIFYING", "PLANNING"];
+const urgency = (m: Mission) =>
+  m.failure && !m.failure.seen
+    ? -1
+    : order.includes(m.state)
+      ? order.indexOf(m.state)
+      : order.length;
+export function Missions({
+  pt,
+  state: s,
+  query,
+  readOnly,
+  actions,
+}: PageProps) {
+  const [opened, open] = useState("");
+  const t = (en: string, br: string) => (pt ? br : en);
+  const find = (id: unknown) => s.missions.find((m) => m.id === id)!;
+  return (
+    <>
+      {!readOnly && (
+        <div className="row tools">
+          {actions.offer("plan")}
+          {actions.offer("handoff")}
+        </div>
+      )}
+      {s.missions.length ? (
+        <Table
+          pt={pt}
+          query={query}
+          name={t("Missions", "Missões")}
+          rows={s.missions
+            .toSorted((a, b) => urgency(a) - urgency(b))
+            .map((m) => ({
+              ...m,
+              completed:
+                m.tasks.filter((x) => x.state === "COMPLETED").length +
+                "/" +
+                m.tasks.length,
+            }))}
+          cols={["id", "state", "completed"]}
+          open={{
+            id: opened,
+            toggle: (id) => open(id === opened ? "" : id),
+            content: (id) => <MissionView mission={find(id)} pt={pt} />,
+          }}
+          action={readOnly ? undefined : (r) => actions.forMission(find(r.id))}
+        />
+      ) : (
+        <p>
+          {t(
+            "No missions yet. Create one to record a local inventory. It runs only when you start it.",
+            "Nenhuma missão ainda. Crie uma para registrar um inventário local. Ela só executa quando você inicia.",
+          )}
+        </p>
+      )}
     </>
   );
 }

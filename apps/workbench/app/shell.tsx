@@ -12,15 +12,17 @@ import { Pagination, usePagination } from "./pagination";
 import { Icon, Mark, Credit } from "./controls";
 import type { View, RequestPort } from "./types";
 import { when } from "./types";
-import { Overview, Records, Table } from "./views";
+import { Records } from "./views";
+import { Missions } from "./mission";
+import { entries, entryOf, pageOf, topics } from "./entries";
 import { useActions } from "./actions";
-import { SignOutAll } from "./access";
 import { fresh, serviceName, ServiceNotice, type Service } from "./service";
 const Planning = dynamic(() => import("../planning"), { ssr: false });
 const Room = dynamic(() => import("./room"), { ssr: false });
 const Sharing = dynamic(() => import("./sharing"), { ssr: false });
 const Exchange = dynamic(() => import("./market"), { ssr: false });
-const Replay = dynamic(() => import("./replay"), { ssr: false });
+const Activity = dynamic(() => import("./activity"), { ssr: false });
+const Environment = dynamic(() => import("./environment"), { ssr: false });
 type Props = {
   pt: boolean;
   theme: string;
@@ -32,11 +34,6 @@ type Props = {
   logoutAll: () => Promise<boolean>;
   refresh: () => void;
 };
-const groups = [
-  ["workspace", "Workspace", "Espaço de trabalho"],
-  ["assurance", "Engineering", "Engenharia"],
-  ["operations", "Operations", "Operações"],
-];
 export default function Shell({
   pt,
   theme,
@@ -50,7 +47,7 @@ export default function Shell({
 }: Props) {
   const stale = !fresh(service),
     online = service.status === "READY";
-  const [route, go] = useState("overview"),
+  const [route, go] = useState(""),
     [query, filter] = useState(""),
     [drawer, toggle] = useState(false),
     [compact, shrink] = useState(false);
@@ -89,31 +86,33 @@ export default function Shell({
   }, [panel]);
   const presentation = mode === "presentation",
     readOnly = mode !== "operator" || !online;
-  const modules = s.modules.filter(
+  const surfaces = s.modules.filter(
     (m) =>
       mode === "operator" ||
       (presentation
         ? ["overview", "settings", "architecture", "squad-room"].includes(m.id)
         : !["sharing", "git", "exchange", "sentinel"].includes(m.id)),
   );
-  const active = modules.find((m) => m.id === route);
+  const allowed = (id: string) => surfaces.some((m) => m.id === id);
+  const menu = entries.filter((e) => e.uses.some(allowed));
+  const page = pageOf(route),
+    entry = menu.find((e) => e === entryOf(page));
+  // A joined page follows its entry. Any other page is one surface.
+  const active = entry
+    ? ["activity", "environment"].includes(page) || allowed(page)
+    : !entryOf(page) && allowed(page);
   const t = (en: string, br: string) => (pt ? br : en);
-  const notices = s.quality
-    .filter((r) => r.status !== "PASSED")
-    .map((r) => ({ name: r.name, status: r.status }))
-    .concat(
-      s.missions
-        .filter(
-          (m) =>
-            ["BLOCKED", "FAILED", "SUSPENDED"].includes(m.state) &&
-            !m.failure?.seen,
-        )
-        .map((m) => ({ name: m.id, status: m.state })),
-    );
+  const alerts = s.missions
+    .filter(
+      (m) =>
+        ["BLOCKED", "FAILED", "SUSPENDED"].includes(m.state) &&
+        !m.failure?.seen,
+    )
+    .map((m) => ({ name: m.id, status: m.state }));
   const closeReview = useRef(() => {});
   useEffect(() => {
     function change() {
-      go(location.hash.slice(1) || "overview");
+      go(location.hash.slice(1));
       filter("");
       toggle(false);
       open("");
@@ -207,42 +206,106 @@ export default function Shell({
     request,
     actions,
   };
+  const display = (
+    <div className="row tools">
+      <label>
+        {t("Presentation", "Visualização")}{" "}
+        <select value={mode} onChange={(e) => choose(e.target.value)}>
+          <option value="operator">{t("Operator", "Operador")}</option>
+          <option value="observer">{t("Observer", "Observador")}</option>
+          <option value="presentation">
+            {t("Presentation", "Apresentação")}
+          </option>
+        </select>
+      </label>
+      <button aria-pressed={compact} onClick={() => shrink(!compact)}>
+        {t("Compact", "Compacto")}
+      </button>
+    </div>
+  );
   const pages: Record<string, () => ReactNode> = {
-    overview: () => <Overview {...props} />,
+    overview: () => <Missions {...props} />,
     pipeline: () => <Planning {...props} sequence={s.sequence} agile={false} />,
     agile: () => <Planning {...props} sequence={s.sequence} agile />,
     "squad-room": () => <Room {...props} key={theme} stale={stale} />,
     exchange: () => <Exchange {...props} />,
     sharing: () => <Sharing {...props} />,
-    replay: () => (stale ? null : <Replay {...props} key={s.project.id} />),
+    activity: () => (
+      <Activity
+        {...props}
+        {...{ stale, alerts }}
+        replay={false}
+        gates={allowed("sentinel")}
+      />
+    ),
+    replay: () => (
+      <Activity {...props} {...{ stale, alerts }} replay gates={false} />
+    ),
+    environment: () => (
+      <Environment {...props} {...{ route, allowed, display, logoutAll }} />
+    ),
   };
-  const results = modules
-    .flatMap((m) => {
-      const row = {
-        name: pt ? m.pt : m.en,
-        url: m.route,
-        group: pt ? m.pt : m.en,
-      };
-      const list =
-        m.id === "architecture"
-          ? s.missions.flatMap((a) => a.tasks.map((i) => a.id + " / " + i.id))
-          : m.id === "knowledge"
-            ? s.sources.map((r) => String(r.id))
-            : m.id === "docs"
-              ? [...s.specs, ...s.adrs].map((r) => String(r.id))
-              : [];
-      return [row, ...list.map((name) => ({ ...row, name }))];
-    })
-    .filter((i) => i.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const results = [
+    ...menu.map((e) => ({
+      name: t(e.en, e.pt),
+      group: "",
+      url: "#" + e.page,
+      filter: "",
+    })),
+    ...topics
+      .filter(([, surface]) => allowed(surface))
+      .map(([url, surface, en, br]) => {
+        const target = entryOf(pageOf(url)),
+          own = s.modules.find((m) => m.id === surface)!;
+        return {
+          name: t(en, br),
+          group: target ? t(target.en, target.pt) : t(own.en, own.pt),
+          url: "#" + url,
+          filter: "",
+        };
+      }),
+    ...(allowed("overview")
+      ? s.missions.flatMap((m) =>
+          m.tasks.map((task) => ({
+            name: m.id + " / " + task.id,
+            group: t("Missions", "Missões"),
+            url: "#overview",
+            filter: m.id,
+          })),
+        )
+      : []),
+    ...(
+      [
+        ["knowledge", s.sources],
+        ["docs", [...s.specs, ...s.adrs]],
+      ] as const
+    ).flatMap(([id, rows]) => {
+      const own = surfaces.find((m) => m.id === id);
+      return own
+        ? rows.map((r) => ({
+            name: String(r.id),
+            group: t(own.en, own.pt),
+            url: own.route,
+            filter: String(r.id),
+          }))
+        : [];
+    }),
+  ].filter((i) =>
+    (i.name + " " + i.group)
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
+  );
   const found = usePagination(results, 12, search);
-  const name = active
-    ? t(active.en, active.pt)
-    : t("Unavailable page", "Página indisponível");
-  const group = groups.find(([id]) => id === active?.group);
+  const surface = surfaces.find((m) => m.id === page);
+  const label = entry ?? surface;
+  const name =
+    active && label
+      ? t(label.en, label.pt)
+      : t("Unavailable page", "Página indisponível");
   useEffect(() => {
     document.title = name + " · Squadron";
   }, [name]);
-  const searchable = !["overview", "sharing"].includes(route);
+  const searchable = active && !["sharing"].includes(page);
   const stamp = new Date(s.at).toLocaleTimeString(pt ? "pt-BR" : "en", {
     hour: "2-digit",
     minute: "2-digit",
@@ -285,39 +348,28 @@ export default function Shell({
             <Icon id="close" />
           </button>
         </div>
-        {!presentation && (
-          <button className="project" onClick={() => open("workspace")}>
-            <Icon id="infrastructure" />
-            <span>{s.project.id}</span>
-            <Icon id="down" />
-          </button>
-        )}
         <nav aria-label={t("Pages", "Páginas")}>
-          {groups.map(([group, en, br]) => (
-            <section
-              hidden={!modules.some((m) => m.group === group)}
-              key={group}
+          {menu.map((e) => (
+            <a
+              key={e.page}
+              href={"#" + e.page}
+              aria-current={entry === e ? "page" : undefined}
+              onClick={() => {
+                toggle(false);
+                open("");
+              }}
             >
-              <small>{t(en, br)}</small>
-              {modules
-                .filter((m) => m.group === group)
-                .map((m) => (
-                  <a
-                    key={m.id}
-                    href={m.route}
-                    aria-current={route === m.id ? "page" : undefined}
-                    onClick={() => {
-                      toggle(false);
-                      open("");
-                    }}
-                  >
-                    <Icon id={m.id} />
-                    <span>{pt ? m.pt : m.en}</span>
-                  </a>
-                ))}
-            </section>
+              <Icon id={e.icon} />
+              <span>{t(e.en, e.pt)}</span>
+            </a>
           ))}
         </nav>
+        {!presentation && allowed("infrastructure") && (
+          <a className="project" href="#projects">
+            <small>{t("Project", "Projeto")}</small>
+            <span>{s.project.id}</span>
+          </a>
+        )}
         <Credit pt={pt} />
       </aside>
       <div className="workspace">
@@ -331,10 +383,6 @@ export default function Shell({
           >
             <Icon id="menu" />
           </button>
-          <div className="crumb">
-            <Icon id={active?.id ?? "overview"} />
-            <b>{group ? t(group[1], group[2]) : "Squadron"}</b>
-          </div>
           <span className="grow" />
           <button
             className="search"
@@ -364,15 +412,18 @@ export default function Shell({
             <span className="pulse" />
             <span className="connection">{serviceName(service, pt)}</span>
           </button>
-          <button
-            aria-label={t("Attention", "Atenção") + " · " + notices.length}
-            onClick={() => open("alerts")}
-          >
-            <Icon id="bell" />
-            {notices.length > 0 && (
-              <span className="count">{notices.length}</span>
-            )}
-          </button>
+          {allowed("replay") && (
+            <a
+              className="bell"
+              href="#activity"
+              aria-label={t("Alerts", "Alertas") + " · " + alerts.length}
+            >
+              <Icon id="bell" />
+              {alerts.length > 0 && (
+                <span className="count">{alerts.length}</span>
+              )}
+            </a>
+          )}
           {controls}
           <button
             id="logout"
@@ -388,12 +439,27 @@ export default function Shell({
             if (panel) open("");
           }}
           className="content"
-          data-route={active?.id ?? "denied"}
+          data-route={active ? page : "denied"}
         >
           <div className="title">
             <h1 id="content" tabIndex={-1} ref={title}>
               {name}
             </h1>
+            {entry?.tabs && active && (
+              <nav className="tabs" aria-label={name}>
+                {entry.tabs
+                  .filter(([id]) => id === "activity" || allowed(id))
+                  .map(([id, en, br]) => (
+                    <a
+                      key={id}
+                      href={"#" + id}
+                      aria-current={page === id ? "page" : undefined}
+                    >
+                      {t(en, br)}
+                    </a>
+                  ))}
+              </nav>
+            )}
             <small title={when(s.at, pt)}>
               {t("Updated", "Atualizado")} {stamp} · #{s.sequence}
             </small>
@@ -417,38 +483,18 @@ export default function Shell({
               {t("Read only", "Somente leitura")} · {mode}
             </p>
           )}
-          {route === "settings" && active && (
-            <section className="sheet row">
-              <label>
-                {t("Presentation", "Visualização")}{" "}
-                <select value={mode} onChange={(e) => choose(e.target.value)}>
-                  <option value="operator">{t("Operator", "Operador")}</option>
-                  <option value="observer">
-                    {t("Observer", "Observador")}
-                  </option>
-                  <option value="presentation">
-                    {t("Presentation", "Apresentação")}
-                  </option>
-                </select>
-              </label>
-              <button aria-pressed={compact} onClick={() => shrink(!compact)}>
-                {t("Compact", "Compacto")}
-              </button>
-              <SignOutAll pt={pt} end={logoutAll} />
-            </section>
-          )}
           {!active ? (
             <a href="#overview">
-              {t("Return to overview", "Voltar ao início")}
+              {t("Return to missions", "Voltar às missões")}
             </a>
-          ) : pages[route] ? (
-            route === "squad-room" ? (
-              <div className="room-frame">{pages[route]()}</div>
+          ) : pages[page] ? (
+            page === "squad-room" ? (
+              <div className="room-frame">{pages[page]()}</div>
             ) : (
-              pages[route]()
+              pages[page]()
             )
           ) : (
-            <Records key={route} route={route} {...props} />
+            <Records key={page} route={page} {...props} />
           )}
         </main>
       </div>
@@ -457,63 +503,35 @@ export default function Shell({
           key={panel}
           pt={pt}
           close={() => open("")}
-          title={
-            panel === "find"
-              ? t("Search workspace", "Buscar no projeto")
-              : panel === "alerts"
-                ? t("Needs attention", "Requer atenção")
-                : t("Workspace", "Projeto")
-          }
+          title={t("Search workspace", "Buscar no projeto")}
         >
-          {panel === "find" ? (
-            <>
-              <input
-                type="search"
-                placeholder={t(
-                  "Pages, tasks and documents",
-                  "Páginas, tarefas e documentos",
-                )}
-                aria-label={t("Search", "Buscar")}
-                value={search}
-                onChange={(e) => find(e.target.value)}
-              />
-              {found.rows.map((r, i) => (
-                <a
-                  key={i}
-                  href={r.url}
-                  onClick={() => {
-                    open("");
-                    if (r.name !== r.group)
-                      setTimeout(() => filter(r.name.split(" / ").at(-1)!), 50);
-                  }}
-                >
-                  {r.name}
-                  {r.name !== r.group ? (
-                    <small>{r.group}</small>
-                  ) : (
-                    <Icon id="arrow" />
-                  )}
-                </a>
-              ))}
-              <Pagination {...found.controls} pt={pt} />
-              {!results.length && <p>{t("No matches", "Sem resultados")}</p>}
-            </>
-          ) : panel === "alerts" ? (
-            <Table rows={notices} pt={pt} />
-          ) : (
-            <>
-              <p>
-                {s.federation.workspace} · {s.project.id}
-              </p>
-              <Table rows={s.federation.members} pt={pt} />
-              <p>
-                {t(
-                  "For a different project, run squadron ui in that project on another port.",
-                  "Para trocar de projeto, execute squadron ui no outro projeto em outra porta.",
-                )}
-              </p>
-            </>
-          )}
+          <>
+            <input
+              type="search"
+              placeholder={t(
+                "Pages, tasks and documents",
+                "Páginas, tarefas e documentos",
+              )}
+              aria-label={t("Search", "Buscar")}
+              value={search}
+              onChange={(e) => find(e.target.value)}
+            />
+            {found.rows.map((r, i) => (
+              <a
+                key={i}
+                href={r.url}
+                onClick={() => {
+                  open("");
+                  if (r.filter) setTimeout(() => filter(r.filter), 50);
+                }}
+              >
+                {r.name}
+                {r.group ? <small>{r.group}</small> : <Icon id="arrow" />}
+              </a>
+            ))}
+            <Pagination {...found.controls} pt={pt} />
+            {!results.length && <p>{t("No matches", "Sem resultados")}</p>}
+          </>
         </Drawer>
       )}
     </div>

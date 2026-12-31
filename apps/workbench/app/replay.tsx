@@ -151,7 +151,7 @@ export default function Replay({ pt, request, state, query }: PageProps) {
         <output>
           {position} / {state.sequence}
         </output>
-        <a href="#overview">{pt ? "Voltar ao atual" : "Return to live"}</a>
+        <a href="#activity">{pt ? "Voltar ao atual" : "Return to live"}</a>
       </div>
       <Range
         key={state.sequence + "/" + after}

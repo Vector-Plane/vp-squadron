@@ -10,3 +10,7 @@ Map 51 color roles per theme into the versioned token package. The historical pu
 This revision supersedes the baseline placement and corner measurements above. Keep the Squadron name in the header. Place the existing VectorPlane symbol and localized trademark reservation in the footer. Retain the measured cyan, status colors and bundled typefaces. No separate Squadron logo was supplied.
 
 Use a quieter rail of 226px, a 54px toolbar and 4px control corners. Use line icons with native buttons and selects for language and theme. Keep effects and actual status separate. Place record details in a side drawer, switching to a bottom sheet at 680px. Remove blocking confirmation dialogs and keep a deliberate confirmation inside the action panel. Preserve focus, cancellation and reduced motion. Reuse the same paging control for data tables, boards, task stations, viewers, catalog and search. Keep each page local to its filter. Do not imply that a bounded owner projection covers the entire journal.
+
+## Interaction revision 3 · 2026-12-30
+
+The menu has five entries: Missions, Plan, Room, Activity and Environment. Search opens every other page. Show each fact once on a page and keep details closed. A mission opens under its row, because the row is its heading and the side drawer stays free for the review of an action. Other records keep the side drawer of revision 2.

@@ -44,8 +44,8 @@ const texts: Record<Action, [string, string, string, string]> = {
     "Encerrar o alerta apenas desta falha. A missão continua bloqueada. Nada é resolvido, retomado ou repetido. Uma nova falha alerta de novo.",
   ],
   handoff: [
-    "Export handoff",
-    "Exportar transição",
+    "Export to another session",
+    "Exportar para outra sessão",
     "Write a private YAML bundle under .squadron. Transfer only through an approved channel. No native chat history is included.",
     "Gravar um pacote YAML privado em .squadron. Transfira apenas por um canal aprovado. Nenhum histórico de conversa é incluído.",
   ],
@@ -56,6 +56,9 @@ export interface Actions {
   close: () => void;
   view: ReactNode;
 }
+// The title of an action, as its button shows it.
+export const title = (name: string, pt: boolean) =>
+  Object.hasOwn(texts, name) ? texts[name as Action][pt ? 1 : 0] : name;
 // The step that the recorded state allows. The service decides again.
 function next(m: Mission): Action | undefined {
   if (m.state === "RUNNING") return "pause";
