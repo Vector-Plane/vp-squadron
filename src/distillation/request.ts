@@ -7,9 +7,9 @@ import {
   requestOf,
   successors,
 } from "../assurance/history.js";
+import { itemName } from "../domain/names.js";
 import type { Data } from "../domain/record.js";
 import {
-  itemName,
   type Context,
   specOf,
   type Draft,

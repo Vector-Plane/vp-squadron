@@ -7,12 +7,11 @@ import {
   type Delivery,
   type DeliveryStatus,
 } from "../domain/delivery.js";
+import { formed, itemName } from "../domain/names.js";
 import type { Entry } from "../domain/record.js";
 import { acknowledgement, failures } from "../recovery/inspect.js";
 import {
   began,
-  formed,
-  itemName,
   nameIn,
   oneOf,
   specOf,

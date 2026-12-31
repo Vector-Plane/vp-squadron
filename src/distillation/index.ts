@@ -1,5 +1,10 @@
 import { importBoundary } from "../assurance/history.js";
-import { measured } from "../domain/distillation.js";
+import {
+  InconsistentSummary,
+  measured,
+  type MissionSummary,
+  type NoSummary,
+} from "../domain/distillation.js";
 import type { Sensitive } from "../domain/excerpt.js";
 import type { MissionJournal } from "../domain/journal.js";
 import { decide, enforce, readsGit } from "../governance/index.js";
@@ -116,6 +121,26 @@ export const missionSummary = (
         ].join(" ") || null,
     };
   });
+
+// The summary for another file, or the reason why it goes without one. What
+// refuses a reading of the mission still refuses the whole file.
+export function summaryFor(
+  db: MissionJournal,
+  mission: string,
+  sensitive: Sensitive,
+  limit: number,
+): MissionSummary | NoSummary {
+  try {
+    const found = missionSummary(db, mission, sensitive, { limit });
+    if ("summary" in found) return found.summary;
+    check(found.reason !== "IMPORT_CUSTODY_UNREADABLE", found.next);
+    return found;
+  } catch (error) {
+    if (error instanceof InconsistentSummary)
+      return { reason: "SUMMARY_INCONSISTENT" };
+    throw error;
+  }
+}
 
 // Whether a saved copy still says what this journal says.
 export const checkSummary = (

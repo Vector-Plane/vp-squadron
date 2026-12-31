@@ -1,13 +1,13 @@
 import type { Failure } from "../adapters/runner/programs.js";
 import { decisionPath, leakedLogin, openRun } from "../domain/execution.js";
 import type { About, Fact } from "../domain/distillation.js";
+import { formed } from "../domain/names.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
 import {
   aboutTask,
   amount,
   began,
-  formed,
   keysOf,
   oneOf,
   specOf,

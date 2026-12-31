@@ -3,6 +3,7 @@ import { requestOf, successors } from "../assurance/history.js";
 import { continuityView, suspension } from "../domain/continuity.js";
 import {
   lineId,
+  InconsistentSummary,
   seal,
   sections,
   type Counted,
@@ -13,8 +14,9 @@ import {
   type Unknown,
 } from "../domain/distillation.js";
 import { excerpt, type Sensitive } from "../domain/excerpt.js";
+import { formed, optionName } from "../domain/names.js";
 import type { Data, Entry } from "../domain/record.js";
-import { check, digest } from "../policies/files.js";
+import { digest } from "../policies/files.js";
 import {
   blockers,
   interrupted,
@@ -25,8 +27,6 @@ import {
 } from "./reasons.js";
 import { fit } from "./budget.js";
 import {
-  formed,
-  optionName,
   type Context,
   type Draft,
   type Family,
@@ -311,6 +311,10 @@ function custodyOf({ through, importId }: History["boundary"]) {
   return importId === undefined ? "LOCAL" : "RELEASED";
 }
 
+function consistent(ok: boolean, message: string) {
+  if (!ok) throw new InconsistentSummary(message);
+}
+
 export function summarize(
   recorded: History,
   mission: string,
@@ -358,7 +362,7 @@ export function summarize(
   const { drafts, coverage } = fold(events, context);
   const counts = Object.values(coverage.notExtracted);
   const strange = coverage.unknown.map(({ count }) => count);
-  check(
+  consistent(
     [coverage.used, ...counts, ...strange].reduce((a, b) => a + b) ===
       coverage.events,
     "Mission summary does not account for every event",
@@ -372,7 +376,7 @@ export function summarize(
         a.source.sequence - b.source.sequence ||
         (a.id < b.id ? -1 : 1),
     );
-  check(
+  consistent(
     new Set(lines.map(({ id }) => id)).size === lines.length,
     "Mission summary repeats a line",
   );

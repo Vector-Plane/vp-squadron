@@ -131,6 +131,14 @@ export interface MissionSummary extends SummaryContent {
   digest: string;
 }
 
+// The summary failed its own tests, so nobody can rely on it.
+export class InconsistentSummary extends Error {}
+// Why another file goes out without a summary of the mission.
+export interface NoSummary {
+  reason: string;
+  neededBytes?: number;
+}
+
 const encode = (value: unknown) => JSON.stringify(value);
 
 export const lineId = (

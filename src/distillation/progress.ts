@@ -1,3 +1,4 @@
+import { formed, itemName, optionName } from "../domain/names.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
 import { answerTo, pending } from "../maestro/decision.js";
@@ -6,9 +7,6 @@ import {
   aboutTask,
   began,
   entering,
-  formed,
-  itemName,
-  optionName,
   specOf,
   type Context,
   type Draft,

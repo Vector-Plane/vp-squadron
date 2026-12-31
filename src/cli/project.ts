@@ -448,10 +448,15 @@ export async function projectCommand({
           await import("../maestro/context-use.js");
         if (command === "mission handoff") {
           const { missionHandoff } = await import("../maestro/handoff.js");
+          const { summaryFor } = await import("../distillation/index.js");
+          const { sensitive } = await import("../adapters/ask.js");
+          const withhold = (text: string) => sensitive.test(text);
           const read = () =>
             agents.tasks.reading(() => ({
               position: autonomyPosition(autonomy),
               context: contextUse(db, mission, agents),
+              summary: (limit: number) =>
+                summaryFor(db, mission, withhold, limit),
             }));
           return missionHandoff(db, mission, read, !!execute);
         }

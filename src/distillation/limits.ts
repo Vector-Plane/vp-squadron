@@ -1,8 +1,9 @@
 import type { Fact } from "../domain/distillation.js";
+import { formed, itemName } from "../domain/names.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
 import { isAgentTask } from "../domain/execution.js";
-import { formed, itemName, specOf, type Draft, type Family } from "./family.js";
+import { specOf, type Draft, type Family } from "./family.js";
 import { planBlocker } from "./reasons.js";
 
 const number = (value: unknown): Fact =>

@@ -20,7 +20,11 @@ export type Sensitive = (text: string) => boolean;
 // The only way for words of the operator to enter a summary. The text is
 // cleaned before it is judged, so nothing removed can split a credential, and
 // judged before the cut, which could otherwise hide half of one.
-export function excerpt(value: unknown, sensitive: Sensitive): Excerpt | null {
+export function excerpt(
+  value: unknown,
+  sensitive: Sensitive,
+  most = longest,
+): Excerpt | null {
   if (typeof value !== "string") return null;
   const text = value.replace(emojiForm, "").trim();
   if (!text) return null;
@@ -34,10 +38,10 @@ export function excerpt(value: unknown, sensitive: Sensitive): Excerpt | null {
     return { value: null, state: "WITHHELD" };
   const cleaned = text !== value;
   const points = [...text];
-  if (points.length <= longest)
+  if (points.length <= most)
     return { value: text, state: cleaned ? "CLEANED" : "EXACT" };
   return {
-    value: points.slice(0, longest).join(""),
+    value: points.slice(0, most).join(""),
     state: cleaned ? "CLEANED_AND_CUT" : "CUT",
   };
 }
