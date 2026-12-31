@@ -39,6 +39,8 @@ export const whys = [
   "RESULT_DIFFERS",
   "DOCS_MISSING",
   "MANUAL_STEP",
+  "CHAT_OFFERED",
+  "IN_EDITOR",
   "INTERRUPTED",
   "LOW_DISK",
   "PAUSING",

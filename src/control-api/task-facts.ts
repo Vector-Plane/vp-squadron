@@ -9,7 +9,12 @@ import {
   type Planned,
   type Task,
 } from "../graph/index.js";
-import { answerTo, pending } from "../maestro/decision.js";
+import {
+  answerTo,
+  chatNow,
+  pending,
+  type Pending,
+} from "../maestro/decision.js";
 import type { TaskChecks, TaskFacts, Waits, Why } from "./contracts.js";
 
 const codes: Partial<Record<Why, string[]>> = {
@@ -94,8 +99,7 @@ const codes: Partial<Record<Why, string[]>> = {
   ],
   RESULT_DIFFERS: ["unmet observation"],
   DOCS_MISSING: ["Matching version evidence required"],
-  // The operator hands the task to the chat of an editor.
-  MANUAL_STEP: ["manual intervention required", "CHAT_WORK"],
+  MANUAL_STEP: ["manual intervention required"],
   INTERRUPTED: [
     "RUNNER_INTERRUPTED",
     "CANCELLED",
@@ -125,6 +129,16 @@ function whyOf(reason: unknown): Why {
   return (
     exact.get(text) ?? forms.find(([form]) => form.test(text))?.[1] ?? "OTHER"
   );
+}
+// What the owner has to do. A hand-over that stopped in the middle is repeated
+// with the same command, and work that is out of time can still be returned.
+function whyOwner(records: History["records"], asked: Pending): Why {
+  if (asked.subject.kind === "QUESTION") return "QUESTION";
+  if (asked.hold !== "CHAT") return whyOf(asked.reason);
+  const { chat } = chatNow(records, asked);
+  return chat && ["HANDED_OVER", "EXPIRED"].includes(chat.state)
+    ? "IN_EDITOR"
+    : "CHAT_OFFERED";
 }
 
 interface History {
@@ -329,10 +343,7 @@ export class TaskReader {
           ? { for: "REVIEWER" }
           : {
               for: "OWNER",
-              why:
-                asked.subject.kind === "QUESTION"
-                  ? "QUESTION"
-                  : whyOf(asked.reason),
+              why: whyOwner(records, asked),
             };
       if (active.has(task.id))
         return isAgentTask(task) ? { for: "AGENT" } : undefined;
