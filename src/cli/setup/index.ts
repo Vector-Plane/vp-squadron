@@ -1,5 +1,3 @@
-import { createInterface } from "node:readline";
-import { PassThrough } from "node:stream";
 import { existsSync } from "node:fs";
 import {
   currentSettings,
@@ -29,16 +27,34 @@ import { installations } from "../../hosts/discovery.js";
 import { safe, check } from "../../policies/files.js";
 import { init } from "../../runbook/index.js";
 import { bindProfile } from "../../profiles/limits.js";
-import { readStatus } from "../readers.js";
+import { parseInvocation } from "../arguments.js";
+import { readCommand, readStatus } from "../readers.js";
 import { jsonOutput } from "../output.js";
 import { wrapAscii } from "../help.js";
 import { journalCustody } from "../../storage/custody.js";
+import { Composer } from "../terminal/composer.js";
 import { palette } from "../terminal/palette.js";
+import { Prompt } from "../terminal/prompt.js";
 import { show as watch } from "../terminal/watch.js";
 
 type Ask = (prompt: string) => Promise<string>;
 // Lends the keyboard to a full-screen view, then returns it to the prompt.
 type Screen = <T>(open: () => Promise<T>) => Promise<T>;
+// Shows the same preview as squadron ask --preview. It sends nothing.
+async function compose(composer: Composer, prompt: Prompt, root: string) {
+  const text = await composer.open(prompt);
+  if (text === null) {
+    console.log("Nothing was submitted. /compose reopens the draft.");
+    return;
+  }
+  const request = parseInvocation(["ask", "--preview", "--", text]);
+  const result =
+    "command" in request ? await readCommand(root, request) : request;
+  show(result);
+  if (result && "status" in result && result.status === "PREVIEW")
+    composer.accepted(text);
+  else console.log("The draft was kept. /compose reopens it.");
+}
 const show = (value: unknown) => console.log(jsonOutput(value));
 const stop = (s: string) => ["cancel", "exit", "q"].includes(s);
 
@@ -51,13 +67,15 @@ function snapshotScope(root: string) {
 }
 
 async function consoleView(
-  ask: Ask,
-  screen: Screen,
+  prompt: Prompt,
+  composer: Composer,
   root: string,
   c: Settings,
   pin: string | null,
 ) {
   const home = homes().data;
+  const ask: Ask = (text) => prompt.ask(text);
+  const screen: Screen = (open) => prompt.lend(open);
   for (;;) {
     const project = currentProject(home, root);
     const here = project?.root ?? root;
@@ -88,20 +106,24 @@ async function consoleView(
             : state.adopted
               ? "Register"
               : "Preview adoption") +
-          "   [3] Doctor   [4] Recovery   [q] Exit\n/control   /events   /palette   /status   /help   /exit",
+          "   [3] Doctor   [4] Recovery   [q] Exit\n/control   /events   /palette   /compose   /status   /help   /exit",
       ),
     );
     if (!choice || stop(choice) || choice === "/exit") return;
     if (choice === "/help") {
       console.log(
         wrapAscii(
-          "/control  Mission Control, read-only and updated from the journal\n/events   Live transcript of journal events\n/palette  Search commands. Writing ones ask before running\n/status   Read a local mission snapshot\n/help     Show console commands\n/exit     Close this console only",
+          "/control  Mission Control, read-only and updated from the journal\n/events   Live transcript of journal events\n/palette  Search commands. Writing ones ask before running\n/compose  Write or paste a question of several lines and preview it\n/status   Read a local mission snapshot\n/help     Show console commands\n/exit     Close this console only",
         ),
       );
       continue;
     }
     if (choice === "/palette") {
       await palette(ask, here, screen);
+      continue;
+    }
+    if (choice === "/compose") {
+      await compose(composer, prompt, here);
       continue;
     }
     if (["/status", "/control", "/events"].includes(choice)) {
@@ -397,32 +419,9 @@ export async function terminal(
   configure: boolean,
   quick: boolean,
 ) {
-  const { stdin } = process;
-  const typed = new PassThrough();
-  const forward = (data: Buffer) => typed.write(data);
-  const finish = () => typed.end();
-  stdin.on("data", forward);
-  stdin.once("end", finish);
-  const screen: Screen = async (open) => {
-    stdin.off("data", forward);
-    try {
-      return await open();
-    } finally {
-      stdin.on("data", forward);
-      stdin.resume();
-    }
-  };
-  const rl = createInterface({
-    input: typed,
-    terminal: false,
-    crlfDelay: Infinity,
-  });
-  const lines = rl[Symbol.asyncIterator]();
-  const ask: Ask = async (prompt) => {
-    process.stdout.write(prompt + "\n> ");
-    const line = await lines.next();
-    return line.done ? "cancel" : line.value.trim();
-  };
+  const composer = new Composer();
+  const prompt = new Prompt((paste) => composer.keep(paste));
+  const ask: Ask = (text) => prompt.ask(text);
   try {
     console.log(
       "\nVECTORPLANE  /  SQUADRON    " +
@@ -512,11 +511,8 @@ export async function terminal(
       check(rawHash() === pin, "Configuration changed. Reopen the console.");
       return limits(active);
     });
-    await consoleView(ask, screen, root, active, pin);
+    await consoleView(prompt, composer, root, active, pin);
   } finally {
-    rl.close();
-    stdin.off("data", forward);
-    stdin.off("end", finish);
-    stdin.pause();
+    prompt.close();
   }
 }

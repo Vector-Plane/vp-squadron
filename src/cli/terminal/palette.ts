@@ -119,6 +119,11 @@ function pickOnScreen() {
         },
       ];
     },
+    // A pasted line break never chooses a command.
+    paste({ text }) {
+      query = plain((query + (text ?? "")).replace(/\s+/g, " ")).slice(0, 60);
+      at = 0;
+    },
     key({ name, text, ctrl }, done) {
       if (name === "escape" || (ctrl && name === "c")) done(null);
       else if (name === "return" || name === "enter") {

@@ -4,6 +4,8 @@ export type Tone = "title" | "selected" | "muted" | "warning";
 export interface Line {
   text: string;
   tone?: Tone;
+  // The view already cut this text to the width and removed its controls.
+  measured?: boolean;
 }
 export interface Key {
   name: string;
@@ -13,6 +15,10 @@ export interface Key {
 export interface View<T> {
   frame(columns: number, rows: number): Line[];
   key(key: Key, done: (value: T) => void): void;
+  // Receives a whole paste. Without this a paste does nothing.
+  paste?(paste: Paste): void;
+  // Row and column of the visible cursor, from zero.
+  cursor?(): [number, number];
   // Runs once a second.
   tick?(): void;
   // Receives a callback that repaints after data arrives between ticks.
@@ -24,6 +30,33 @@ export interface View<T> {
 // Data can carry terminal controls. Styles are added only after this step.
 export const plain = (text: string) =>
   text.replace(/[^\x20-\x7e]/gu, (c) => (/[\p{C}\p{Z}]/u.test(c) ? "?" : c));
+
+export interface Paste {
+  // Null when the paste passed the limit. It is never cut.
+  text: string | null;
+  // Control sequences and invisible direction marks taken out.
+  removed: number;
+}
+const pasteLimit = 65536;
+export const pasteStart = "\x1b[200~";
+export const pasteEnd = "\x1b[201~";
+export const pasteMode = { on: "\x1b[?2004h", off: "\x1b[?2004l" };
+const controls =
+  /\x1b[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b|[^\P{Cc}\t\n]|[\p{Bidi_Control}\p{Cs}]/gu;
+
+// Pasted text is data. Only line breaks and tabs keep their effect.
+export function cleanPaste(raw: string): Paste {
+  if (raw.length > pasteLimit) return { text: null, removed: 0 };
+  const text = raw.replace(/\r\n?|[\u2028\u2029]/g, "\n");
+  const removed = text.match(controls)?.length ?? 0;
+  return { text: text.replace(controls, ""), removed };
+}
+
+// For lines read outside a full-screen view, where the markers stay visible.
+export const pasteOpen = (text: string) =>
+  text.lastIndexOf(pasteStart) > text.lastIndexOf(pasteEnd);
+export const unmarked = (text: string) =>
+  text.replaceAll(pasteStart, "").replaceAll(pasteEnd, "");
 
 export function fit(text: string, columns: number) {
   // One column per character. Full-screen text is ASCII, so nothing is lost.
@@ -48,7 +81,7 @@ const styles: Record<Tone, string> = {
   muted: "\x1b[2m",
   warning: "\x1b[33m",
 };
-const signals = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
+export const signals = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 
 // Owns raw mode and the alternate screen until the view finishes. The signals
 // above, SIGTSTP, errors and a normal exit restore the terminal first. SIGKILL,
@@ -60,8 +93,10 @@ export function runScreen<T>(view: View<T>) {
     let open = true;
     let suspended = false;
     let painted: string[] = [];
+    // Collects one paste. Its keys must not act as commands.
+    let pasting: { raw: string; at: number } | null = null;
     const enter = () => {
-      stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J");
+      stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J" + pasteMode.on);
       stdin.setRawMode(true);
       painted = [];
     };
@@ -69,7 +104,9 @@ export function runScreen<T>(view: View<T>) {
       try {
         stdin.setRawMode(false);
       } finally {
-        stdout.write((color ? "\x1b[0m" : "") + "\x1b[?25h\x1b[?1049l");
+        stdout.write(
+          pasteMode.off + (color ? "\x1b[0m" : "") + "\x1b[?25h\x1b[?1049l",
+        );
       }
     };
     const restore = () => {
@@ -106,8 +143,8 @@ export function runScreen<T>(view: View<T>) {
       const next = view
         .frame(columns, rows)
         .slice(0, rows)
-        .map(({ text, tone }) => {
-          const line = fit(text, columns);
+        .map(({ text, tone, measured }) => {
+          const line = measured ? text : fit(text, columns);
           return color && tone ? styles[tone] + line + "\x1b[0m" : line;
         });
       let output = "";
@@ -115,6 +152,8 @@ export function runScreen<T>(view: View<T>) {
         if (next[i] !== painted[i])
           output += "\x1b[" + (i + 1) + ";1H\x1b[2K" + (next[i] ?? "");
       painted = next;
+      const at = view.cursor?.();
+      if (at) output += `\x1b[${at[0] + 1};${at[1] + 1}H\x1b[?25h`;
       if (output) stdout.write(output);
     };
     const done = (value: T) => {
@@ -123,9 +162,36 @@ export function runScreen<T>(view: View<T>) {
     };
     const onKey = (
       text: string | undefined,
-      key: { name?: string; ctrl?: boolean; meta?: boolean },
+      key: {
+        name?: string;
+        ctrl?: boolean;
+        meta?: boolean;
+        sequence?: string;
+      },
     ) =>
       guard(() => {
+        if (key.name === "paste-start") {
+          pasting = { raw: "", at: Date.now() };
+          return;
+        }
+        if (pasting) {
+          const quiet = Date.now() - pasting.at;
+          if (key.name === "paste-end") {
+            const { raw } = pasting;
+            pasting = null;
+            view.paste?.(cleanPaste(raw));
+            return paint();
+          }
+          // A paste arrives in one burst. A later Ctrl+C is the operator, who
+          // must not stay locked in when the end of a paste was lost.
+          if (!(key.ctrl && key.name === "c" && quiet > 1000)) {
+            pasting.at = Date.now();
+            if (pasting.raw.length <= pasteLimit)
+              pasting.raw += key.sequence ?? text ?? "";
+            return;
+          }
+          pasting = null;
+        }
         view.key(
           {
             name: key.name ?? "",

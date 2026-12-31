@@ -59,6 +59,7 @@ export function agentCapabilities(db: Journal) {
 }
 
 const maxBytes = 8192;
+export const questionBytes = 4096;
 const question =
   /private[ _-]?key|bearer\s+\S|(?:authorization|cookie|token|password|passwd|secret|credential|api[ _-]?key|access[ _-]?key)["']?\s*[:=]|:\/\/[^\s/]+@|(?:gh[pousr]_|github_pat_|AKIA|ASIA|sk-|AIza|xox[baprs]-)[\w-]{8,}|[\w+/=-]{42,}/i;
 // The formats keep their real case. The rest ignores case.
@@ -74,6 +75,21 @@ function blocked(reason: string) {
     dispatch: "BLOCKED",
     reason,
   } as const;
+}
+
+// Why this text cannot be a question, or null.
+export function questionRefusal(question: unknown) {
+  if (
+    typeof question !== "string" ||
+    question.length > questionBytes ||
+    !question.trim() ||
+    Buffer.byteLength(question) > questionBytes ||
+    /[^\P{Cc}\t\n\r]|[\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(question)
+  )
+    return "Use a nonempty text question of at most 4096 UTF-8 bytes";
+  return sensitive.test(question.normalize("NFKC").replace(/\p{Cf}/gu, ""))
+    ? "Potentially sensitive input withheld. Supply a sanitized question"
+    : null;
 }
 
 export function askPreview(
@@ -106,18 +122,8 @@ export function askPreview(
     )
   )
     return blocked("Unsupported ASK option");
-  if (
-    typeof question !== "string" ||
-    question.length > 4096 ||
-    !question.trim() ||
-    Buffer.byteLength(question) > 4096 ||
-    /[^\P{Cc}\t\n\r]|[\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(question)
-  )
-    return blocked("Use a nonempty text question of at most 4096 UTF-8 bytes");
-  if (sensitive.test(question.normalize("NFKC").replace(/\p{Cf}/gu, "")))
-    return blocked(
-      "Potentially sensitive input withheld. Supply a sanitized question",
-    );
+  const refusal = questionRefusal(question);
+  if (refusal) return blocked(refusal);
 
   const limit = options.budget ?? String(maxBytes);
   if (

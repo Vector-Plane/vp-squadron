@@ -6,7 +6,31 @@ Use a trusted Linux x64 host and Node 24.14 through 24.x. Run the reviewed execu
 
 Run `squadron` in an authorized directory. Choose Quick, Advanced, a reviewed YAML import or Offline. Remote is explicitly unavailable. Exit before choosing a local mode to leave no draft. Selecting a mode starts a recoverable local draft. Enter keeps the displayed value. Advanced settings use a short workspace alias and five numbers separated by spaces. Enter `back` to revise, `cancel` to pause or `apply` to confirm the reviewed changes. Operator settings do not authorize billing, credentials, provider sessions or migration.
 
-The console shows the current directory and registered project. Choose 1 for aliases, 2 to inspect or preview adoption, 3 for diagnostics and 4 for recovery. Choose q to exit. Type `scan` to inspect an unregistered product, `adopt` to initialize it and `register` after reviewing the private mapping. Open each intended product directory explicitly. Type `/control` for Mission Control, `/events` for the live transcript and `/palette` to search commands. Mission Control and the transcript are read-only and do not check runbook files. Use `/status` for that check. Rule file changes hide data within about a second. A restriction recorded in the journal applies at the next read, which can take longer with a large or busy journal. A palette command marked WRITE shows its exact line and runs only after you type `run`. The palette never adds `--execute`. Outside the console use `observe watch`. It prints plain text without a terminal or with `TERM=dumb`. Selection only changes a preference. Empty targets still need a reviewed [Foundry plan](../foundry.md). Existing instructions, application sources and sibling harnesses remain under your control.
+The console shows the current directory and registered project. Choose 1 for aliases, 2 to inspect or preview adoption, 3 for diagnostics and 4 for recovery. Choose q to exit. Type `scan` to inspect an unregistered product, `adopt` to initialize it and `register` after reviewing the private mapping. Open each intended product directory explicitly. Type `/control` for Mission Control, `/events` for the live transcript, `/palette` to search commands and `/compose` to write a longer question. Mission Control and the transcript are read-only and do not check runbook files. Use `/status` for that check. Rule file changes hide data within about a second. A restriction recorded in the journal applies at the next read, which can take longer with a large or busy journal. A palette command marked WRITE shows its exact line and runs only after you type `run`. The palette never adds `--execute`. Outside the console use `observe watch`. It prints plain text without a terminal or with `TERM=dumb`. Selection only changes a preference. Empty targets still need a reviewed [Foundry plan](../foundry.md). Existing instructions, application sources and sibling harnesses remain under your control.
+
+### Compose a question
+
+`/compose` opens an editor for text of several lines. Enter adds a line. Ctrl+D submits the text and shows the same private preview as `squadron ask --preview`. Nothing is sent to an agent. Esc or Ctrl+C returns to the console and keeps the draft. Ctrl+P and Ctrl+N recall texts that you submitted, Ctrl+Z undoes a change, Ctrl+U clears to the start of the line and Ctrl+X clears everything.
+
+- A paste goes into the text as data. Control sequences are removed and counted. A paste that would pass 4096 bytes is refused whole.
+- Text that looks like a credential is refused. It stays in the draft for you to correct and never enters the history.
+- The draft and up to 50 recalled texts stay in memory until the console closes. They are not written to disk.
+- With `TERM=dumb`, type or paste line by line. Type `.` alone to submit, or `.show`, `.last`, `.clear` and `.cancel`.
+
+At another console question, several lines that arrive together answer nothing and go to the draft. In the palette a pasted line break chooses no command. Both protections have limits:
+
+- The palette needs a terminal that marks pastes (bracketed paste). Without the marks, a pasted line break there acts like Enter.
+- A console question also recognizes lines without marks when they arrive less than about 40 ms apart. Lines that arrive further apart, for example over a slow connection, count as typed. So does one pasted line that ends in a line break.
+- A text that contains the end mark of a paste (`ESC [201~`) ends the paste early if the terminal does not remove it. What follows counts as typed.
+- Control characters in a text keep their effect at a question if the terminal does not remove them. Ctrl+Z and Ctrl+\ can suspend or close the console, and Ctrl+D can close it. The rest of the text then reaches the shell. The Ctrl+C character is handled as below.
+
+Read a text from an unknown source before you paste it, and paste it in `/compose`, where Enter only adds a line.
+
+If a paste stays open at a question, press Ctrl+C. This discards the whole paste and returns to the question. An empty line never ends a paste. After Ctrl+C the console also drops what still arrives, until the end mark or until nothing arrives for 1.5 seconds. Text of the same paste that arrives after a longer pause counts as typed. Without an open paste Ctrl+C closes the console after the same wait, or at once if you press it again. If text arrives during the wait, the console drops it and stays open.
+
+Outside the editor the terminal cuts a line at 4095 bytes, so a line of that length is refused whole.
+
+Wide characters and combining marks keep their position. Joined emoji and characters that show nothing, such as fillers, appear as `?` in the editor and stay unchanged in the text. The layout of right-to-left text depends on the terminal.
 
 The wizard uses plain text and accepts keyboard input without color codes. A second bare invocation opens the console. Run `squadron setup` to reconfigure. A pending checkpoint offers resume, review or confirmed restart. A crash during APPLYING requires reconciliation. An unchanged baseline allows the approved write, a matching installed digest finalizes the receipt and a divergent file blocks recovery. Restart never discards the journal. Manual editing during setup is unsupported.
 
