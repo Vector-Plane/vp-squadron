@@ -23,6 +23,7 @@ import {
   type Selection,
   type Sources,
 } from "../../knowledge/context.js";
+import { sharePolicy } from "../../governance/index.js";
 import { check, digest, safe } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import { Authorization, promptSize } from "./authorization.js";
@@ -63,7 +64,7 @@ class ProjectRuns {
     if (this.#facts) return read();
     this.#facts = new Map();
     try {
-      return read();
+      return sharePolicy(this.db, read);
     } finally {
       this.#facts = null;
     }
@@ -271,6 +272,10 @@ class RunnerTasks implements AgentTasks {
     } catch {
       return without("CONTEXT_UNAVAILABLE");
     }
+  }
+  optInDigest() {
+    const limits = this.runs.limits();
+    return typeof limits === "string" ? null : limits.digest;
   }
   consented() {
     const { db, consent } = this.runs;

@@ -15,7 +15,6 @@ import { missionStatus } from "../maestro/mission-status.js";
 import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
 import { missionCopies, runDirectory } from "../adapters/runner/index.js";
-import { optIn } from "../adapters/runner/opt-in.js";
 import { readProposal } from "../adapters/runner/proposals.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
@@ -397,17 +396,16 @@ export async function projectCommand({
         const { autonomyCommand, autonomyPosition, MissionAutonomy } =
           await import("../maestro/autonomy.js");
         const { deliverySteps } = await import("./delivery.js");
-        enforce(db, "mission.inspect", mission, { mission });
+        const inspect = () =>
+          enforce(db, "mission.inspect", mission, { mission }).policyHash;
+        const policy = inspect();
         const file = v.file as string | undefined;
         // An unusable file stops here, before any step.
         if (file !== undefined) messageFile(root, file);
         const delivery = deliverySteps(db, homes(), { mission, file });
         const autonomy = new MissionAutonomy(db, mission, {
           delivery: delivery.view,
-          optInDigest: () => {
-            const found = optIn(root);
-            return typeof found === "string" ? null : found.digest;
-          },
+          optInDigest: () => agents.tasks.optInDigest(),
           agents,
         });
         const { contextNotice, contextUse } =
@@ -422,11 +420,25 @@ export async function projectCommand({
           return missionHandoff(db, mission, read, !!execute);
         }
         const notice = () => contextNotice(db, mission, agents);
+        const answer = () =>
+          autonomyCommand(autonomy, {
+            mode: v.mode as string | undefined,
+            execute: !!execute,
+            confirm: v.confirm as string | undefined,
+          });
+        const minutes = waitMinutes(v.wait);
+        if (!execute) {
+          const view = agents.tasks.reading(() => ({
+            ...answer(),
+            ...notice(),
+          }));
+          check(inspect() === policy, "Stale mission policy");
+          return view;
+        }
         // Before the call. The result stays the only text on the standard output.
-        const early = command === "mission advance" && execute ? notice() : {};
+        const early = command === "mission advance" ? notice() : {};
         if (early.context)
           console.error(JSON.stringify({ mission, context: early.context }));
-        const minutes = waitMinutes(v.wait);
         const patience = minutes
           ? {
               minutes,
@@ -438,7 +450,7 @@ export async function projectCommand({
             }
           : undefined;
         const result =
-          command === "mission advance" && execute
+          command === "mission advance"
             ? await autonomy.advance(
                 {
                   START_TASK: () => runMission(false),
@@ -447,11 +459,7 @@ export async function projectCommand({
                 },
                 patience,
               )
-            : autonomyCommand(autonomy, {
-                mode: v.mode as string | undefined,
-                execute: !!execute,
-                confirm: v.confirm as string | undefined,
-              });
+            : answer();
         // The sizes cannot be read without the policy either.
         const { current } = result;
         const unread =

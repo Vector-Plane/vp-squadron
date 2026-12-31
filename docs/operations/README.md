@@ -133,7 +133,7 @@ Before each mission, the supervisor compares every file in `runbook/` with the j
 
 ## Choose who takes the next step
 
-`mission autonomy --mission ID` shows the mode of a mission and the next allowed step or the reason to stop. It writes nothing. `mission advance --mission ID --execute` takes that step, in the foreground.
+`mission autonomy --mission ID` shows the mode of a mission and the next allowed step or the reason to stop. It writes nothing. It reads the policy, the agent limits and the revision once for all tasks, and refuses with `Stale mission policy` if the policy changed meanwhile. A command with `--execute` reads them again before each effect. `mission advance --mission ID --execute` takes that step, in the foreground.
 
 | | `ASSISTED`, the default | `CONTINUOUS` |
 | --- | --- | --- |

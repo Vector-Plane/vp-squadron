@@ -96,7 +96,7 @@ const schema = lazySchema(
     readFileSync(pkg + "schemas/governance-policy.schema.json", "utf8"),
   ),
 );
-export function policy(db: Snapshot) {
+function readPolicy(db: Snapshot) {
   const file = safe(db.root, ".squadron/policies/governance.yaml");
   const config = load(
     existsSync(file) ? file : pkg + "config/governance/policy.yaml",
@@ -137,6 +137,23 @@ export function validatePolicy(config: unknown) {
       scopes: { scope: string; id: string; deny: string[] }[];
     },
   );
+}
+type Policy = ReturnType<typeof readPolicy>;
+// The policy that the parts of one synchronous query share. Absent outside a
+// query, so a write or a start always reads the file again.
+const shared = new WeakMap<object, { policy?: Policy }>();
+export function policy(db: Snapshot): Policy {
+  const query = shared.get(db);
+  return query ? (query.policy ??= readPolicy(db)) : readPolicy(db);
+}
+export function sharePolicy<T>(db: Snapshot, query: () => T): T {
+  if (shared.has(db)) return query();
+  shared.set(db, {});
+  try {
+    return query();
+  } finally {
+    shared.delete(db);
+  }
 }
 export type Decision = "ALLOW" | "DENY" | "REQUIRE_APPROVAL" | "BLOCKED";
 export interface Scope {
@@ -228,6 +245,8 @@ export function decideFromPolicy(
   };
 }
 export function audit(db: ChangeBuilder, d: ReturnType<typeof decide>) {
+  // Every recorded decision needs the policy as it is now.
+  check(!shared.has(db), "A query cannot record a decision");
   return db.change(
     "governance/decisions/" + d.id + ".yaml",
     "PolicyDecision",

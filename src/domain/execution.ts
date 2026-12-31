@@ -148,8 +148,8 @@ export interface RunResult {
 }
 
 export interface AgentTasks {
-  // One synchronous reading of many tasks. They share the settings and the
-  // revision that it finds first. It must not start or record anything.
+  // One synchronous reading of many tasks. They share the settings, the policy
+  // and the revision that it finds first. It must not start or record anything.
   reading<T>(read: () => T): T;
   plan(
     task: AgentTask,
@@ -178,6 +178,8 @@ export interface AgentTasks {
     run: RunRequest,
     signal: AbortSignal,
   ): Promise<PreparedRun | RunRefusal>;
+  // Null without valid agent limits in the project.
+  optInDigest(): string | null;
   // Providers of the opt-in, while the operator consent is current.
   consented(): string[];
   // Does not touch the journal.
