@@ -25,6 +25,7 @@ import {
   verify,
   parameters,
   members,
+  label,
 } from "./shared.ts";
 import { inventory } from "./inventory.ts";
 import { checkContents, stageInputs } from "./content.ts";
@@ -161,7 +162,7 @@ function assemble(
     join(debroot, "DEBIAN/control"),
     [
       "Package: squadron",
-      "Version: " + version + "~dev1",
+      "Version: " + version + label.suffix,
       "Architecture: amd64",
       "Section: devel",
       "Priority: optional",
@@ -169,7 +170,9 @@ function assemble(
       "Depends: nodejs (>= 24.14.0), nodejs (<< 25)",
       "Homepage: https://vectorplane.ai",
       "Description: VectorPlane Squadron local engineering coordinator",
-      " Unsigned development candidate. Requires a compatible external Node.js runtime.",
+      label.suffix
+        ? " Unsigned development candidate. Requires a compatible external Node.js runtime."
+        : " Requires a compatible external Node.js runtime.",
       "",
     ].join("\n"),
   );
@@ -195,14 +198,14 @@ function assemble(
   };
   const candidate = {
     apiVersion: "squadron/v3",
-    kind: "DevelopmentCandidate",
+    kind: label.kind,
     version,
     workbench: web,
     source,
     npm: release,
     target: "linux-x64",
     engine: "Node 24.14 through 24.x, external",
-    channel: "development",
+    channel: label.channel,
     tools: {
       node: process.version,
       npm: npmVersion,
@@ -210,8 +213,8 @@ function assemble(
       deb: call(dpkg, ["--version"]).split("\n")[0],
     },
     policy: digest(readFileSync(safe(base, "policy.json"))),
-    signature: "UNSIGNED",
-    release: "BLOCKED",
+    signature: label.signature,
+    release: label.release,
     gates: policy.gates,
     r2: { enabled: false, bucket: null, credentials: null },
   };
@@ -230,8 +233,8 @@ function assemble(
     sha256,
     version,
     workbench: web,
-    signature: "UNSIGNED",
-    release: "BLOCKED",
+    signature: label.signature,
+    release: label.release,
     files: [...members, "SHA256SUMS"],
   };
 }
@@ -266,7 +269,7 @@ command(() => {
       effects: ["Private build and scratch files"],
       network: false,
       install: false,
-      release: "BLOCKED",
+      release: label.release,
     };
   for (const dir of [base, "/tmp"]) {
     const info = statfsSync(dir);

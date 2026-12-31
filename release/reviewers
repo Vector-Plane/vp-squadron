@@ -1,0 +1,4 @@
+# People who can sign a release record. OpenSSH allowed_signers format, one key each:
+# name namespaces="squadron-release" sk-ssh-ed25519@openssh.com PUBLIC_KEY
+# Only keys in a security device. Exactly one person has the name "owner".
+# Empty on purpose. While it is empty no record is valid.

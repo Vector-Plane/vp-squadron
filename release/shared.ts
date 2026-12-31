@@ -6,6 +6,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { check, digest, safe } from "../dist/policies/files.js";
 import { archive, readBounded } from "../dist/distribution/archive.js";
 import { checkContents } from "./content.ts";
+import { Refusal, policyState } from "./authority.ts";
 
 export const base = dirname(fileURLToPath(import.meta.url));
 export const root = dirname(base);
@@ -16,9 +17,35 @@ export const policy = JSON.parse(
 export const version: string = JSON.parse(
   readFileSync(safe(root, "package.json"), "utf8"),
 ).version;
+const refused = (() => {
+  try {
+    return { state: policyState(policy), reason: null };
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    return { state: "CLOSED" as const, reason: error.message };
+  }
+})();
+// The labels a candidate carries. Only an open policy drops the development
+// ones, and even then nothing is authorized without a signed record.
+export const label =
+  refused.state === "OPEN"
+    ? {
+        kind: "ReleaseCandidate",
+        channel: "release",
+        signature: "ATTESTATION_REQUIRED",
+        release: "RECORD_REQUIRED",
+        suffix: "",
+      }
+    : {
+        kind: "DevelopmentCandidate",
+        channel: "development",
+        signature: "UNSIGNED",
+        release: "BLOCKED",
+        suffix: "~dev1",
+      };
 export const names = {
   npm: "vectorplane-squadron-" + version + ".tgz",
-  deb: "squadron_" + version + "~dev1_amd64.deb",
+  deb: "squadron_" + version + label.suffix + "_amd64.deb",
   portable: "squadron-" + version + "-linux-x64.tar.gz",
   notices: "THIRD-PARTY-NOTICES.txt",
   license: "LICENSE.md",
@@ -40,22 +67,7 @@ export function where(name: string | undefined) {
       Number(process.versions.node.split(".")[1]) >= 14,
     "Use Squadron v3 and Node 24.14 through 24.x",
   );
-  check(
-    policy.version === 1 &&
-      policy.channel === "development" &&
-      policy.signature === "UNSIGNED" &&
-      policy.publish === false &&
-      policy.r2?.enabled === false &&
-      policy.r2.bucket === null &&
-      policy.r2.credentials === null &&
-      Array.isArray(policy.gates) &&
-      policy.gates.length >= 7 &&
-      policy.gates.every(
-        (gate: unknown) =>
-          typeof gate === "string" && /^[a-z-]{5,65}$/.test(gate),
-      ),
-    "Remote or signed release policy unavailable",
-  );
+  check(!refused.reason, refused.reason ?? "");
   check(
     name && /^[a-z][a-z0-9-]{0,47}$/.test(name),
     "Provide --candidate with a new lowercase local identifier",
@@ -109,9 +121,11 @@ export function verify(folder: string, anchor: string | undefined) {
   check(
     result.version === version &&
       result.policy === digest(readFileSync(safe(base, "policy.json"))) &&
-      result.signature === "UNSIGNED" &&
+      result.kind === label.kind &&
+      result.channel === label.channel &&
+      result.signature === label.signature &&
       result.r2?.enabled === false &&
-      result.release === "BLOCKED",
+      result.release === label.release,
     "Incompatible policy or version",
   );
   return result;
@@ -200,6 +214,7 @@ export function inspectDevelopmentBuild(
   folder: string,
   anchor: string | undefined,
 ) {
+  check(refused.state === "CLOSED", "Expected the development policy");
   const result = inspectCandidate(folder, anchor);
   const { meta, workbench } = result;
   const target = process.platform + "-" + process.arch;

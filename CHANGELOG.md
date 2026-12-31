@@ -4,6 +4,11 @@
 
 Initial reference protocol and local runtime. Added static recognition, typed record validation, SQLite scheduling, replay, local calibration, manual handoff, loopback HTTP observation, an independent rule evaluator and private-by-default static documentation. Qualification of external agents, automatic cloud publication and production recovery are outstanding.
 
+## Release pipelines · unreleased
+
+- Added release records signed by people with security keys. Each record covers one commit and the exact files. Publication stays blocked.
+- Added release channels and withdrawal without replacing files.
+
 ## Foundry and Documentation Intelligence 1.0.0 companion · unreleased
 
 - Added lifecycle classification, scoped detectors, version locks, compatibility analysis, targeted public lookups and automatic task packs.

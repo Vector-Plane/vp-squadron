@@ -37,7 +37,7 @@ The assembly report includes the SHA-256 of SHA256SUMS. Require a separately aut
 node release/verify.ts --candidate local-ui --sha256 "$reviewed_digest"
 ```
 
-Exit 0 returns PLAN, CANDIDATE or MATCH according to operation. Exit 2 means BLOCKED. The verifier requires a private owner-only directory, compares every expected artifact with the anchored checksum list, checks policy and version and rereads the bounded npm archive. It does not establish runtime health, provenance or package-manager compatibility. Adding `--release` always blocks. No switch enables publication. The existing managed launcher accepts the npm tarball only. Follow the [local release workflow](../install-update-uninstall/README.md) for dry-run, local authorization, previous version recovery and removal.
+Exit 0 returns PLAN, CANDIDATE or MATCH according to operation. Exit 2 means BLOCKED. The verifier requires a private owner-only directory, compares every expected artifact with the anchored checksum list, checks policy and version and rereads the bounded npm archive. It does not establish runtime health, provenance or package-manager compatibility. Adding `--release` always blocks. These two commands never publish. Publication has its own tools and a signed record. The existing managed launcher accepts the npm tarball only. Follow the [local release workflow](../install-update-uninstall/README.md) for dry-run, local authorization, previous version recovery and removal.
 
 Each candidate uses one immutable-by-convention name. A concurrent builder cannot reserve the same name after another has done so. Members move into the new directory one at a time, with SHA256SUMS last. Incomplete output has no valid seal. After interruption preserve the directory, check for an active builder and review scratch files before approved cleanup. Retry with a new name. Never auto-restore user files, rewrite the journal, erase an installation or downgrade evidence policy. A build does not change the active launcher.
 
@@ -59,6 +59,25 @@ The application license is the VectorPlane Squadron Community License 1.0. Its r
 
 The build normalizes tar ordering, owner, group and timestamps. A fixed SOURCE_DATE_EPOCH of 946684800 is an encoding choice. It does not describe a release date. Byte reproducibility still requires two isolated builds of one reviewed source revision, identical toolchain and dependency inputs, clean output and comparison of all artifacts. Git revision may be null and cleanliness unverified. These conditions block publication.
 
+## SPEC REL-2 · Publication contract
+
+1. A tag builds nothing unless its form, version, lockfile, changelog, branch and checkout agree.
+2. Two isolated builds of the same commit are identical, and the published bytes are the tested bytes.
+3. A record signed by each named person covers all seven gates, the reviewed commit and the digest of every package file. Only the owner passes the authorization gate, and another person verifies. A missing, partial, expired or changed record blocks.
+4. Nothing becomes public until every uploaded digest matches. A failed run leaves no public release.
+5. A repeated run never replaces a published file. Promotion and withdrawal never change a file or a tag. A promotion needs an open policy and an immutable release that holds exactly the signed files.
+6. No signing key or registry token is stored. GitHub identifies the workflow for the attestation.
+
+## ADR REL-2 · One path from commit to public files
+
+Building again at publication would release bytes nobody tested, so the workflow carries one verified candidate to the end. Previews use the final version number, because a suffix would change the bytes and the installer accepts only `3.x.y`. A third-party release action would add outside code to the only job that can write. The cost is a new number for each broken preview and a build that must stay reproducible.
+
+## ADR REL-3 · Approval bound to the exact files
+
+An environment approval alone names no file and no evidence. An unsigned record could be written by anyone, or any agent, with push access. The record therefore uses OpenSSH signatures from security keys, and each signature must show a PIN and a touch. Two people with two keys are needed. Keys stored in a file were rejected, because any program in the same account can use them.
+
+GitHub does not hold the root of trust. Someone with write access can change these tools, and the owner's login can change the environment. The digest of the reviewer list in the environment only catches mistakes. Each release therefore includes its signed record, so people can check it with a list of keys that they got outside GitHub. This finds a false release but cannot prevent it.
+
 ## Platform and governance matrix
 
 | Host | Local candidate | Native install / upgrade / rollback | Next evidence |
@@ -74,7 +93,7 @@ The [policy](../../release/policy.json) records closed gates. The R2 mirror stay
 
 ## Public distribution boundary
 
-Use the [offline reconciliation preview](mirror.md) to compare only allowlisted candidate objects. Actual GitHub Releases remain the proposed canonical channel. R2 would be optional after a versioned canonical release is independently signed, downloaded and verified. The current policy denies all publication. Do not bind the live Worker to a release mirror. Confirm the owner, signing identity, cost limits and isolated runner scope before evaluating a protected release job. The manual validation workflow checks the Workbench source on its Linux job and packages the exported static files.
+Use the [offline reconciliation preview](mirror.md) to compare only allowlisted candidate objects. GitHub Releases are the canonical channel. R2 would be optional after a versioned canonical release is independently signed, downloaded and verified. The current policy denies all publication. Do not bind the live Worker to a release mirror. The manual validation workflow checks the Workbench source on its Linux job and packages the exported static files.
 
 ## External observation
 

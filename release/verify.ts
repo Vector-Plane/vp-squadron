@@ -1,4 +1,10 @@
-import { command, parameters, inspectCandidate, policy } from "./shared.ts";
+import {
+  command,
+  parameters,
+  inspectCandidate,
+  label,
+  policy,
+} from "./shared.ts";
 command(() => {
   const opts = parameters(false);
   inspectCandidate(opts.folder, opts.sha256);
@@ -9,8 +15,8 @@ command(() => {
   return {
     status: "MATCH",
     scope: "local artifact bytes and npm archive structure",
-    signature: "UNSIGNED",
-    release: "BLOCKED",
+    signature: label.signature,
+    release: label.release,
     gates: policy.gates,
   };
 });
