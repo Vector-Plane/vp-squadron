@@ -64,8 +64,18 @@
   color: #0d1518;
   font-size: 13px;
 }
+.card .person {
+  margin-top: 5px;
+  font-weight: 400;
+}
+.card b {
+  font-weight: 650;
+}
 .card strong {
   font-size: 14.5px;
+}
+.leave {
+  margin-top: 18px;
 }
 @media (max-width: 680px) {
   .board {

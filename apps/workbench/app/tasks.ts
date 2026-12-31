@@ -1,4 +1,5 @@
 import { human } from "./labels";
+import { areaName, personOf, plateArea } from "./squad";
 import type { Mission, Task, View } from "./types";
 
 // What the record says about the tasks of a mission, in words. The board of the
@@ -28,6 +29,11 @@ export interface Station {
   headline: string;
   owner: string;
   who: string;
+  // The member of the squad who has this task, and the area. Both are empty
+  // when nobody told them. `hint`: it is only the area that the member prefers.
+  person: string;
+  area: string;
+  hint: boolean;
   spent: string;
   facts: [label: string, value: string][];
   // Position in the named steps. Null when the state does not tell it.
@@ -402,6 +408,8 @@ export function stationsOf(
     const began = Number.isFinite(told) ? told : seen?.change ? seen.at : 0;
     // Both times come from the service, so the clock of this screen is no part.
     const least = !began && seen ? at - seen.at : 0;
+    const member = personOf(view.squad, task),
+      plate = plateArea(task, member);
     return {
       id,
       name: names ? task.id : (pt ? "Estação " : "Station ") + (i + 1),
@@ -428,6 +436,10 @@ export function stationsOf(
         .filter((x) => x && x !== "UNKNOWN")
         .map((x) => named(x!, pt))
         .join(" · "),
+      person: names ? (member?.name ?? "") : "",
+      // Without a member and an area of the task, there is nothing to say.
+      area: member || plate.declared ? areaName(plate.area, pt) : "",
+      hint: !!member && !plate.declared,
       spent: began
         ? span(Math.max(0, at - began))
         : least >= 60000

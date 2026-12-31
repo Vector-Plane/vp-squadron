@@ -68,7 +68,7 @@ export default function Board({
   const all = stationsOf(view, mission, online, now, pt, true, seen.memory);
   const wanted = query.trim().toLowerCase();
   const tasks = all.filter((s) =>
-    [s.name, s.headline, s.who, s.state]
+    [s.name, s.headline, s.who, s.state, s.person, s.area]
       .join(" ")
       .toLowerCase()
       .includes(wanted),
@@ -76,7 +76,8 @@ export default function Board({
   const lanes: typeof columns = inColumn(tasks, "off").length
     ? [...columns, ["off", "Other", "Outras"]]
     : columns;
-  const current = all.find((s) => s.id === opened);
+  const current = all.find((s) => s.id === opened),
+    run = mission.tasks.find((task) => mission.id + "/" + task.id === opened);
   return (
     <div
       ref={root}
@@ -134,9 +135,18 @@ export default function Board({
             {[
               [t("State", "Estado"), current.state],
               [t("In this state for", "Neste estado há"), current.spent],
+              [t("Squad member", "Integrante"), current.person],
+              [
+                current.hint
+                  ? t("Preferred area", "Área preferida")
+                  : t("Area", "Área"),
+                current.area,
+              ],
               [t("Worker", "Quem executa"), current.who],
               [t("Action", "Ação"), current.action],
               ...current.facts,
+              [t("Program", "Programa"), run?.program],
+              [t("Model", "Modelo"), run?.model],
             ]
               .filter(([, value]) => value)
               .map(([name, value]) => (
@@ -146,7 +156,7 @@ export default function Board({
                 </div>
               ))}
           </dl>
-          <button onClick={() => see(mission.id)}>
+          <button className={css.leave} onClick={() => see(mission.id)}>
             {t("Open the mission", "Abrir a missão")}
           </button>
         </Drawer>
@@ -166,6 +176,13 @@ function Card({ station: s, open }: { station: Station; open: () => void }) {
       <strong>{s.name}</strong>
       <span>{s.headline}</span>
       <span>{[s.state, s.spent].filter(Boolean).join(" · ")}</span>
+      {(s.person || s.area) && (
+        <span className={css.person}>
+          {s.person && <b>{s.person}</b>}
+          {s.person && s.area && " · "}
+          {s.area && (s.hint ? s.area : <b>{s.area}</b>)}
+        </span>
+      )}
     </button>
   );
 }
