@@ -278,7 +278,7 @@ The file has the reason and advice that `mission status` gives, the next step or
 - Compare its `sequence` with `sequence` in `mission status`. If the number is higher there, prepare a new file.
 - The same state gives the same file, reported as `UNCHANGED`. If that file was edited or is no longer private, the answer is `BLOCKED` with `HANDOFF_FILE_CHANGED` or `HANDOFF_FILE_MODE`, and the file is left as it is.
 
-It needs the policy actions `mission.inspect` and `handoff.export`. It is not a backup and cannot be imported. `handoff export` writes the complete journal.
+It needs the policy actions `mission.inspect` and `handoff.export`. If the policy denies `git.read`, `revision` reads `NOT_ALLOWED` here and in the answers of `mission status`, `mission run` and `mission resume`. It is not a backup and cannot be imported. `handoff export` writes the complete journal.
 
 ## Check a mission before resuming
 

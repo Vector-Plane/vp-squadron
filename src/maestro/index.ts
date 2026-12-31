@@ -13,7 +13,7 @@ import type {
   MissionJournal,
 } from "../domain/journal.js";
 import { entry, type Data, type Entry } from "../domain/record.js";
-import { audit, enforce } from "../governance/index.js";
+import { audit, decide, enforce, withheld } from "../governance/index.js";
 import { schedule, type Graph, type Task } from "../graph/index.js";
 import { collect, commit, projections } from "../intelligence/registry.js";
 import { atomic, check, id, safe } from "../policies/files.js";
@@ -195,6 +195,18 @@ export class Maestro implements MissionRecords {
     const shown = spec ? lessonsReceived(spec) : lessons;
     return { ...planned, ...(shown ? { lessons: shown } : {}) };
   }
+  // The commit comes from Git. An unreadable policy withholds it too, so a run
+  // that has ended still gives its result.
+  private readsGit() {
+    try {
+      const scope = { mission: this.name };
+      return (
+        decide(this.db, "git.read", "repository", scope).decision === "ALLOW"
+      );
+    } catch {
+      return false;
+    }
+  }
   status() {
     const mission = this.get("mission"),
       dag = this.get("dag"),
@@ -205,6 +217,7 @@ export class Maestro implements MissionRecords {
         .agentTasks;
     return {
       ...mission,
+      ...(this.readsGit() ? {} : { revision: withheld }),
       state: mission.state,
       mission: this.name,
       tasks: (dag.tasks as Task[]).map((t) => this.get("tasks/" + t.id)),

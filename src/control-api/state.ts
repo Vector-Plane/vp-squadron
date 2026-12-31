@@ -9,7 +9,7 @@ import { check } from "../policies/files.js";
 import type { Data, Entry } from "../domain/record.js";
 import { agents } from "../agents/index.js";
 import { installations, harnesses } from "../hosts/discovery.js";
-import { decide, enforce } from "../governance/index.js";
+import { decide, enforce, withheld } from "../governance/index.js";
 import { reviewCoverage } from "../specs/index.js";
 import { gates } from "../quality/index.js";
 import { failures } from "../recovery/inspect.js";
@@ -29,8 +29,6 @@ const date = (s: unknown) =>
     : null;
 const hash = (s: unknown) =>
   typeof s === "string" && /^[0-9a-f]{64}$/.test(s) ? s.slice(0, 12) : null;
-const withheld = "NOT_ALLOWED";
-
 // The event tail spans resource categories. Partial filtering cannot safely
 // distinguish all correlations, so withhold the aggregate on a narrower deny.
 export function mayInspect(db: Journal) {

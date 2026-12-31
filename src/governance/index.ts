@@ -155,6 +155,8 @@ export function sharePolicy<T>(db: Snapshot, query: () => T): T {
     shared.delete(db);
   }
 }
+// Shown in place of a value that the policy does not let the reader see.
+export const withheld = "NOT_ALLOWED";
 export type Decision = "ALLOW" | "DENY" | "REQUIRE_APPROVAL" | "BLOCKED";
 export interface Scope {
   mission?: string;
