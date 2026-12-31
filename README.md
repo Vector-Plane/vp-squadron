@@ -71,7 +71,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Mission recovery | ✅ Context limit alerts | ⬜ Cross-node handoff |
 | ✅ Source drift checks on resume | 🟡 Intent change proposals | 🟡 Interrupted claim reconciliation |
 | ⬜ Continuous operation profiles | ✅ Preventive context handoff | ✅ Automatic mission continuation |
-| ✅ Crash-safe mission checkpoints | ✅ Pause requires a live run | |
+| ✅ Crash-safe mission checkpoints | ✅ Pause requires a live run | ✅ Mission summary in text and handoff |
 
 </details>
 
@@ -337,7 +337,7 @@ The [default mission](config/squadron.defaults.yaml) counts eligible files. Once
 
 ### First-run setup
 
-A project can use repository defaults without personal setup. For a reusable operator configuration, run `node "$CLI"` in an interactive terminal. Choose **Quick**, **Advanced**, **Import** or **Offline**, review the proposed settings and type `apply` to save. Use `back` to revise or `cancel` to pause. The next invocation opens the workspace console or offers recovery of an unfinished setup. It starts no mission.
+A project can use repository defaults without personal setup. For a reusable operator configuration, run `node "$CLI"` in an interactive terminal. Choose **Quick**, **Advanced**, **Import** or **Offline**, review the proposed settings and type `apply` to save. To change existing settings, or to create them in a folder that already has a project, type the new code that the terminal shows instead. Use `back` to revise or `cancel` to pause. The next invocation opens the workspace console or offers recovery of an unfinished setup. It starts no mission.
 
 For a noninteractive preview, run this from the source checkout.
 
@@ -611,7 +611,7 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 | Review Git changes | `git status --dry-run`, `git validate-message --file message.txt --dry-run`, `git commit-message --dry-run` |
 | Review outcomes | `evidence list`, `quality status`, `report technical`, `report executive`, `release readiness` |
 
-The [Git guard](docs/skill-engine/README.md#git-guard) checks a proposed message against repository policy and the authorized staged changes. Review the diff and final message yourself. The standalone CLI can add one local commit to your current branch, through [`delivery commit`](docs/delivery/README.md), after you type its code in a terminal. It never pushes.
+The [Git guard](docs/skill-engine/README.md#git-guard) checks a proposed message against repository policy and the authorized staged changes. Review the diff and final message yourself. The standalone CLI can add one local commit to your current branch, through [`delivery commit`](docs/delivery/README.md), after you type a new code in a terminal. It never pushes.
 
 ## External evidence
 

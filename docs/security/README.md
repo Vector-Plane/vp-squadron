@@ -35,6 +35,10 @@ Limits to know before you rely on this:
 
 New journal records are checked against the format list in `src/policies/disclosure.ts`, in addition to the older rule. A refusal names the field, and the project file when the record holds one, never the value. Existing journals, backups, runbooks, handoffs and installed packages keep the older rule and remain readable, so an old value can still be present and may be carried into later records. The discovery inventory also keeps its own rule because it feeds the project fingerprint.
 
+## Decisions of the project owner
+
+Consent, spending limits, accepted diffs, commits and changes of the installation need [a code that the owner types](../governance/README.md#decisions-with-a-typed-code). This avoids a decision made by mistake or by a script. It is not a boundary against a program of the same user, which can open a terminal, call the modules without the CLI or edit the files.
+
 ## Agent run spending record
 
 The private configuration directory holds one record for each project, with its runs, their cost and whether that cost is final. `agent-limit.json` holds the operator limit and the costs declared outside every project. Each change of a run gets a higher revision, and the highest revision counts everywhere. So these cases keep the known spending:

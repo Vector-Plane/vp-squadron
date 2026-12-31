@@ -86,21 +86,37 @@ Only the two generic gateway operations above are callable through tools invoke.
 
 ## Decisions with a typed code
 
-Some decisions belong to the project owner. With `--execute`, `mission decide` and `agents review` show everything that the decision covers, including the whole diff, and then a new code of six digits. So do `agents allow`, `agents settle`, `agents limit` with a higher limit, `mission autonomy --mode CONTINUOUS` and `schedule activate`. Lowering a limit, `agents limit --calls`, `--mode ASSISTED`, holding and ending need no code. Type it to record the answer. Enter, a wrong code or 30 minutes end the request without a record, and the next request has another code.
+Some decisions belong to the project owner. With `--execute`, the commands below show everything that the decision covers and then a new code of six digits. Type it to record the decision. Enter, a wrong code or 30 minutes end the request without a record, and the next request has another code.
 
-`intent approve`, `intent reject`, `lesson approve`, `delivery commit`, `recovery release` and `recovery settle` ask for a code in the same way. Pausing and revoking never do.
+| Decision | Commands that ask for a code | No code |
+| --- | --- | --- |
+| Work of an agent | `mission decide` and `agents review`, for every answer | |
+| Consent and spending | `agents allow`, `agents settle`, `agents limit` with a higher limit | A lower limit, `agents limit --calls` |
+| Work without you | `mission autonomy --mode CONTINUOUS`, `schedule activate` | `--mode ASSISTED`, `mission pause`, holding or ending a schedule |
+| Requests and lessons | `intent approve`, `intent reject`, `lesson approve` | `lesson revoke` |
+| Commits | `delivery commit` | `approval revoke` |
+| Imported copies | `recovery release`, `recovery settle` | |
+| Settings | `config apply`, `config restore`, and `setup` when it changes saved settings or creates them in an existing project | `init`, and `setup` of a new project that keeps the saved settings or creates the first ones. See [the exact rule](../deployment-profiles/README.md#declarative-path) |
+| The installation | `install`, `update`, `rollback`, `uninstall` | |
 
-This prevents carelessness, not intent. **It does not stop an agent that can run commands in your account and decides to go around it.** Such a program can open a terminal of its own, read the code and type it. It can also change files directly. `confirmation: TYPED_IN_TERMINAL` in the record therefore says how the answer arrived, not who gave it. A stronger barrier is to run the agent under another system account.
+**This prevents carelessness, not intent.** It does not stop an agent that can run commands in your account and decides to go around it. Such a program can open a terminal of its own, read the code and type it. It can also change files directly. `confirmation: TYPED_IN_TERMINAL` in a record therefore says how the answer arrived, not who gave it. A stronger barrier is to run the agent under another system account.
 
-The same code is needed to `install`, `update`, `rollback` or `uninstall`, and to change settings with `config apply`, `config restore` or `setup`. See [Installation](../install-update-uninstall/README.md) and [Settings](../deployment-profiles/README.md) for what the screen shows. A new project needs no code unless it would change settings that you already have.
+Other commands change something without a code, so an agent with a terminal can use them. They still need `--execute` where they have it, and the policy applies.
 
-The command needs an interactive terminal, without `CI`, `--json` or `--non-interactive`. Otherwise it answers `TERMINAL_REQUIRED` and records nothing. No option skips the code. Without `--execute` the preview works everywhere and never shows a code.
+- **Can spend, within the consent and limits that you already gave:** `mission run`, `resume` and `advance`, `maestro serve`, `submit` and `resume`, `agents run` and `agents inspect`.
+- **Can delete work:** `agents clean` removes the copy of a run. If the copy has uncommitted files, it needs the digest that the preview shows.
+- **Can change files, tools or the journal:** `foundry scaffold` and `reconcile`, `exchange install`, `pin` and `enable`, `plugins activate` and `invoke`, `skills run`, `tools invoke`, `host configure`, and `workspace run` and `resume`.
+- **Others:** `mission plan` only records a plan. `session resume` continues a mission, but refuses one with agent tasks. `mission acknowledge` only stops an alert. `delivery reconcile` only finishes a commit that you confirmed.
 
-Text from an agent is escaped and stays behind a `|` margin in every row, so it cannot act on the terminal or pass as a line of Squadron. A recording of the terminal keeps the code, which has no use after the request.
+This is not a list of every command that writes.
+
+The commands need an interactive terminal, without `CI`, `--json` or `--non-interactive`. Otherwise they answer `TERMINAL_REQUIRED` and record nothing. No option skips the code. `--digest` and `--confirm` are optional: they have to match what the screen shows and never replace the code. Without `--execute` the preview works everywhere and never shows a code.
+
+Text from an agent is escaped and stays behind a `|` margin in every row, so it cannot act on the terminal or pass as a line of Squadron. Do not make the window narrower while you read, because the terminal can then break those rows again. A recording of the terminal keeps the code, which has no use after the request.
 
 Type the code. A paste that the terminal marks is refused, and what arrived before the question is dropped. Both protections have limits. Without marks, as with `TERM=dumb` or a terminal that does not support them, Squadron cannot tell a paste from typing. A program that controls the terminal can type the code.
 
-Other commands can write while you read. The code counts only for what the screen showed. If the diff, the task or anything else on it changes meanwhile, nothing is recorded. Answers recorded by earlier builds stay valid and have no `confirmation`. Some records are kept outside the journal, where earlier builds also read them: the consent, the limit, a cost that no project holds and the cost of a run that the journal lost. They have no `confirmation` either. For these, only the result of the command shows it.
+Other commands can write while you read. The code counts only for what the screen showed. If anything on it changes meanwhile, nothing is recorded. Records of earlier builds stay valid and have no `confirmation`. Neither has the record of a revoked lesson or of a schedule that is held or ended, because nobody types a code for that. The first builds with typed codes repeated the value of the approval there. Some records are kept outside the journal, where earlier builds also read them: the consent, the limit, a cost that no project holds and the cost of a run that the journal lost. They have no `confirmation` either. For these, only the result of the command shows it.
 
 ## Scheduling and operations
 

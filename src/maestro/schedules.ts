@@ -23,6 +23,7 @@ import {
   occurrenceMission,
   schedulePath,
   skip,
+  stopped,
   upcoming,
   type Schedule,
 } from "./recurrence.js";
@@ -167,10 +168,9 @@ export function scheduleCommand(
   check(current.state !== "ENDED", "This schedule ended. Plan a new one");
   if (verb === "hold") {
     check(current.state === "ACTIVE", "Only an active schedule can be held");
-    return record({ ...current, state: "HELD", reason: "OPERATOR" });
+    return record(stopped(current, "HELD", "OPERATOR"));
   }
-  if (verb === "end")
-    return record({ ...current, state: "ENDED", reason: "OPERATOR" });
+  if (verb === "end") return record(stopped(current, "ENDED", "OPERATOR"));
   check(verb === "activate", "Unknown command. See --help");
   check(current.state !== "ACTIVE", "This schedule is already active");
   check(intact(current), "The recorded schedule changed. Plan a new one");

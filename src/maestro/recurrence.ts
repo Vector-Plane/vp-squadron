@@ -40,7 +40,7 @@ export interface Schedule {
   // What the operator consented to. Any other value holds the schedule.
   policyHash: string | null;
   custody: string | null;
-  // How the latest consent arrived. Absent on those of earlier builds.
+  // How the consent of an active schedule arrived. Absent on earlier builds.
   confirmation?: "TYPED_IN_TERMINAL";
 }
 
@@ -242,6 +242,15 @@ export function skip(
     skipped,
     lastSkip: { due: iso(due), reasons },
   };
+}
+
+// Stopping needs no code, so the record does not repeat how the consent arrived.
+export function stopped(
+  { confirmation: _, ...s }: Schedule,
+  state: "HELD" | "ENDED",
+  reason: string,
+): Schedule {
+  return { ...s, state, reason };
 }
 
 // New consent starts at the present. Instants that passed while the schedule

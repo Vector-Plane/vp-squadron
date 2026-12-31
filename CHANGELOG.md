@@ -47,3 +47,4 @@ Initial reference protocol and local runtime. Added static recognition, typed re
 - Added encrypted backups with an offline recovery key, and restore drills in a disposable copy. Large handoffs are supported.
 - Added experimental contained runs for local agent programs, off until you allow them, and a read-only editor extension preview that has not run in a real editor.
 - A release preview now lists agent calls with an open cost. An agent run status that this build does not know blocks the release.
+- Added a new typed code for each decision of the project owner. Commands that took a digest, a fixed code or a fixed phrase now need an interactive terminal, so scripts that ran them with `--execute` stop with `TERMINAL_REQUIRED`. `setup` of a new project still works without one, unless it changes saved settings.

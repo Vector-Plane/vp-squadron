@@ -448,6 +448,12 @@ const receivers = (db: ProjectView, fingerprint: string) =>
     )
     .map((run) => String(run.run));
 
+// Revoking needs no code, so the record does not repeat how the approval arrived.
+const revoked = ({ confirmation: _, ...spec }: Data): Data => ({
+  ...spec,
+  state: "REVOKED",
+});
+
 export function revokeLesson(db: Journal, o: Data) {
   enforce(db, "docs.read", "lessons");
   const { spec } = found(db, o);
@@ -457,7 +463,7 @@ export function revokeLesson(db: Journal, o: Data) {
     sentTo: receivers(db, spec.fingerprint),
   };
   if (spec.state === "REVOKED") return { status: "UNCHANGED", ...view };
-  save(db, { ...spec, state: "REVOKED" }, "LESSON_REVOKED", o.execute);
+  save(db, revoked(spec), "LESSON_REVOKED", o.execute);
   return { status: o.execute ? "RECORDED" : "PREVIEW", ...view };
 }
 

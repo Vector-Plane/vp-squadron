@@ -292,7 +292,9 @@ async function review(ask: Ask, screen: Screen, d: Draft, root: string) {
         () => undefined,
       ),
     );
-    if (refused) console.log(refused.detail);
+    // The assistant offers a new code itself, so no command has to run again.
+    if (refused)
+      console.log("Nothing was recorded. A pasted code does not count.");
     return !refused;
   };
   let asked = false;

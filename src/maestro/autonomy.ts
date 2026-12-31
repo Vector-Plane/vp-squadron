@@ -140,7 +140,7 @@ const deliveries: Record<DeliveryPhase, Outcome> = {
   CHECKING: { stop: "DELIVERY_BUSY" },
   CHECKS_FAILED: { stop: "CHECKS_FAILED" },
   READY: { stop: "CONFIRM_COMMIT" },
-  // The operator revoked the approval, so its code is refused.
+  // The operator revoked the approval, so it cannot be committed.
   REVOKED: { stop: "APPROVAL_REVOKED" },
   COMMITTING: { stop: "RECONCILE_COMMIT" },
   NEEDS_DECISION: { stop: "RECONCILE_COMMIT" },

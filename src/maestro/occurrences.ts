@@ -12,6 +12,7 @@ import {
   occurrenceMission,
   schedulePath,
   skip,
+  stopped,
   upcoming,
   type Action,
   type Previous,
@@ -185,7 +186,7 @@ export class Occurrences {
         ]);
       if (action.act === "HOLD" || action.act === "END") {
         const state = action.act === "HOLD" ? "HELD" : "ENDED";
-        record({ ...s, state, reason: action.reason }, "SCHEDULE_" + state);
+        record(stopped(s, state, action.reason), "SCHEDULE_" + state);
       } else if (action.act === "SKIP")
         record(skip(s, action.due, action.reasons), "SCHEDULE_SKIPPED");
       else if (action.act === "NOT_STARTED") {
@@ -230,7 +231,7 @@ export class Occurrences {
     const get = (key: string) =>
       db.records.get(motor.base + key + ".yaml")?.spec;
     const hold = (reason: string) =>
-      record({ ...s, state: "HELD", reason }, "SCHEDULE_HELD");
+      record(stopped(s, "HELD", reason), "SCHEDULE_HELD");
     const found = get("mission");
     if (!found) {
       motor.plan(s.graph, s.loop);
