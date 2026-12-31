@@ -81,6 +81,11 @@ export interface ChatChange {
   to: ChatTools;
 }
 
+// The chat gave the copy back as it was.
+export const unchanged = "NO_CHANGES";
+const workedElsewhere =
+  "The copy did not change and the project did. The work may have been done in the project.";
+
 // Every hand-over of one attempt, the latest last.
 export const handovers = (
   records: ReadonlyMap<string, Entry>,
@@ -98,8 +103,15 @@ export function chatStanding(run: Data | undefined) {
   if (!run) return { state: "OFFERED" };
   const { run: name, status, reason, expiresAt } = run;
   const client = (run.change?.to ?? run.tools)?.client ?? null;
+  if (status === "REVIEW_REQUIRED") return { state: "RETURNED", run: name };
   if (status !== "RESERVED")
-    return { state: "OFFERED", last: { run: name, status, reason } };
+    return {
+      state: "OFFERED",
+      last: { run: name, status, reason },
+      ...(reason === unchanged && run.projectChanged
+        ? { warning: workedElsewhere }
+        : {}),
+    };
   const state = outOfTime(run)
     ? "EXPIRED"
     : run.change

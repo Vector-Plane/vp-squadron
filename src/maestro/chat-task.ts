@@ -41,6 +41,7 @@ export function chatTask(
     return { refusal: "MISSION_NOT_OPEN" };
   if (state !== "SUSPENDED") return { refusal: "MISSION_NOT_SUSPENDED" };
   const waits = pending(db.records, mission, task.id);
+  if (waits?.hold === "REVIEW") return { refusal: "CHAT_WORK_RETURNED" };
   if (waits?.hold !== "CHAT") return { refusal: "NO_CHAT_TASK_WAITING" };
   if (answerTo(db.records, waits)) return { refusal: "GIVEN_UP" };
   const pins = motor.get("locks");

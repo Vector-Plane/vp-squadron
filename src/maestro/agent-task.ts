@@ -45,6 +45,7 @@ export class AgentExecutor implements TaskExecutor {
     if (this.state(t) === "PENDING")
       this.session.write(this.session.step(t, "READY"));
     await this.recover(t);
+    this.receive(t);
     for (;;) {
       this.present(t);
       const waits = this.start.pending(t);
@@ -67,6 +68,29 @@ export class AgentExecutor implements TaskExecutor {
         hold: "CHAT",
         reason: chatWork,
       }),
+    );
+  }
+  // The chat returned a diff and the operator answered it. The task takes in the
+  // recorded result, and the answer applies to it as to any other run. A stop in
+  // between is a result that is already recorded. See recover().
+  private receive(t: AgentTask) {
+    if (!isChatTask(t) || this.state(t) !== "ASSIGNED") return;
+    const waits = this.start.pending(t);
+    if (waits?.subject.kind !== "DIFF" || !waits.run) return;
+    const { records } = this.run.db;
+    if (this.run.pause.present() || !answerTo(records, waits)) return;
+    const { funds } = this.run;
+    const { attemptId } = this.session.task(t);
+    this.session.write(
+      funds.update("RESERVED", t, attemptId, this.session.owner),
+      this.session.step(t, "IN_PROGRESS", {
+        ...{ run: waits.run, reason: null, started: Date.now() },
+        ...{ pausedBeforeMs: funds.paused(), deadlineMs: agentMarginMs },
+      }),
+    );
+    this.session.write(
+      funds.update("OBSERVED", t, attemptId),
+      this.outcome(t, this.agents.book.find(waits.run) as RunResult),
     );
   }
   private state(t: Task): string {

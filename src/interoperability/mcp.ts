@@ -39,7 +39,96 @@ const tools = [
     additionalProperties: false,
   },
 }));
-export async function serveMcp(db: Journal) {
+interface Tool {
+  name: string;
+  description: string;
+  inputSchema: { required: string[] } & Data;
+  annotations?: Data;
+}
+export interface ToolServer {
+  tools: Tool[];
+  maxRequests: number;
+  // Throws while the tools are not available.
+  admit(): void;
+  // `client` is what the program says about itself. Nothing proves it.
+  call(name: string, value: string, client: Data): Promise<ToolAnswer>;
+}
+export interface ToolAnswer {
+  text: string;
+  isError?: boolean;
+}
+
+export const serveMcp = (db: Journal) =>
+  serveTools({
+    tools,
+    maxRequests: 200,
+    admit() {
+      db.current();
+      enforce(db, "mcp.read", "local-tools");
+    },
+    call: async (name, value) => ({
+      text: JSON.stringify(await inspect(db, name, value)),
+    }),
+  });
+async function inspect(db: Journal, name: string, value: string) {
+  let data: unknown;
+  switch (name) {
+    case "mission_status": {
+      enforce(db, "mission.inspect", value, { mission: value });
+      const m = db.records.get("missions/" + value + "/mission.yaml");
+      check(m, "Unknown mission");
+      data = {
+        state: m.spec.state,
+        tasks: [...db.records.values()]
+          .filter((r) => r.kind === "Task" && r.spec.mission === value)
+          .map((t) => ({ id: t.spec.task, status: t.spec.state })),
+      };
+      break;
+    }
+    case "skill_resolution": {
+      enforce(db, "skill.read", value);
+      const p = skillPin(db, value);
+      data = {
+        status: p.status,
+        locks: p.locks,
+        policies: p.policies,
+        digest: p.digest,
+      };
+      break;
+    }
+    case "documentation": {
+      enforce(db, "inventory", "project");
+      enforce(db, "docs.read", value);
+      data = await intelligence(db, "docs query", {
+        dry: true,
+        technology: value,
+        component: ".",
+        task: "mcp",
+      });
+      break;
+    }
+    case "runbook_validation":
+      db.project();
+      data = trace([...db.records.values()]);
+      break;
+    default:
+      enforce(db, "conformance.read", "evidence");
+      data = [...db.records.values()]
+        .filter((r) => r.kind === "Evidence")
+        .slice(-30)
+        .map((r) => ({
+          id: r.metadata.id,
+          status: r.spec.status,
+          count: r.spec.observations ?? null,
+        }));
+  }
+  return data;
+}
+
+// One client over standard input and output, until it closes them.
+export async function serveTools(server: ToolServer) {
+  const { tools, maxRequests } = server;
+  let client: Data = {};
   let initialized = false,
     ready = false,
     requests = 0;
@@ -84,6 +173,7 @@ export async function serveMcp(db: Journal) {
           "Missing negotiation",
         );
         initialized = true;
+        client = params.clientInfo;
         return ok({
           protocolVersion: version,
           serverInfo: { name: "squadron", version: "3.0.0" },
@@ -92,8 +182,7 @@ export async function serveMcp(db: Journal) {
       }
       if (method === "ping") return ok({});
       check(ready, "Initialize first");
-      db.current();
-      enforce(db, "mcp.read", "local-tools");
+      server.admit();
       if (method === "tools/list") return ok({ tools });
       if (method !== "tools/call")
         return reply({
@@ -114,58 +203,11 @@ export async function serveMcp(db: Journal) {
         : "none";
       check(typeof value === "string", "Expected string");
       id(value);
-      let data: unknown;
-      switch (tool.name) {
-        case "mission_status": {
-          enforce(db, "mission.inspect", value, { mission: value });
-          const m = db.records.get("missions/" + value + "/mission.yaml");
-          check(m, "Unknown mission");
-          data = {
-            state: m.spec.state,
-            tasks: [...db.records.values()]
-              .filter((r) => r.kind === "Task" && r.spec.mission === value)
-              .map((t) => ({ id: t.spec.task, status: t.spec.state })),
-          };
-          break;
-        }
-        case "skill_resolution": {
-          enforce(db, "skill.read", value);
-          const p = skillPin(db, value);
-          data = {
-            status: p.status,
-            locks: p.locks,
-            policies: p.policies,
-            digest: p.digest,
-          };
-          break;
-        }
-        case "documentation": {
-          enforce(db, "inventory", "project");
-          enforce(db, "docs.read", value);
-          data = await intelligence(db, "docs query", {
-            dry: true,
-            technology: value,
-            component: ".",
-            task: "mcp",
-          });
-          break;
-        }
-        case "runbook_validation":
-          db.project();
-          data = trace([...db.records.values()]);
-          break;
-        default:
-          enforce(db, "conformance.read", "evidence");
-          data = [...db.records.values()]
-            .filter((r) => r.kind === "Evidence")
-            .slice(-30)
-            .map((r) => ({
-              id: r.metadata.id,
-              status: r.spec.status,
-              count: r.spec.observations ?? null,
-            }));
-      }
-      return ok({ content: [{ type: "text", text: JSON.stringify(data) }] });
+      const { text, isError } = await server.call(tool.name, value, client);
+      return ok({
+        content: [{ type: "text", text }],
+        ...(isError ? { isError } : {}),
+      });
     } catch {
       return reply({
         id: key,
@@ -184,7 +226,7 @@ export async function serveMcp(db: Journal) {
     check(buffer.length <= 131072, "Input budget exceeded");
     let eol;
     while ((eol = buffer.indexOf("\n")) !== -1) {
-      check(++requests <= 200 && eol <= 16384, "Session request limit");
+      check(++requests <= maxRequests && eol <= 16384, "Session request limit");
       await handle(buffer.slice(0, eol));
       buffer = buffer.slice(eol + 1);
     }

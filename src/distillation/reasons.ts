@@ -61,6 +61,12 @@ export const reasons = {
     // The hand-over of a task to an editor chat.
     "RELEASED",
     "ABANDONED",
+    "NO_CHANGES",
+    "HIDDEN_NAME",
+    "TOO_LARGE",
+    "MCP_CONFIG_CHANGED",
+    "SECRET_FOUND",
+    "COPY_MISSING",
   ],
   start: [
     "POLICY_DENY",

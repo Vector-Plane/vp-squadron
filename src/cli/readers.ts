@@ -1,5 +1,6 @@
+import { homes } from "../config/local.js";
 import { hostsCommand } from "../hosts/index.js";
-import { serveMcp } from "../interoperability/mcp.js";
+import { serveMcp, serveTools } from "../interoperability/mcp.js";
 import { enforce } from "../governance/index.js";
 import { recorded } from "../maestro/steady.js";
 import * as fs from "node:fs";
@@ -24,6 +25,22 @@ export async function readStatus(root: string) {
   }
 }
 
+// The two tools of one hand-over. Each call opens the journal again, because the
+// chat can stay open while the operator works in the project.
+async function serveChat(root: string, run: string) {
+  const { ChatService } = await import("../adapters/runner/chat-service.js");
+  const { agentSupport } = await import("../adapters/runner/mission.js");
+  const { chatTask } = await import("../maestro/chat-task.js");
+  const { projectMoved } = await import("../maestro/decision.js");
+  const home = homes();
+  await serveTools(
+    new ChatService(root, run, home, {
+      find: (db, mission) => chatTask(db, mission, agentSupport(db, home)),
+      projectMoved,
+    }),
+  );
+}
+
 // This path never opens the normal writer. MCP owns stdout until it closes.
 export async function readCommand(root: string, invocation: Invocation) {
   const {
@@ -37,6 +54,8 @@ export async function readCommand(root: string, invocation: Invocation) {
   const o = invocation.options;
   try {
     if (command === "observe status") return await readStatus(root);
+    if (command === "mcp serve" && v.chat !== undefined)
+      return await serveChat(root, id(String(v.chat)));
     if (command === "observe watch")
       return await (await import("./terminal/watch.js")).watch(root, v);
     const fitness = command === "architecture fitness";

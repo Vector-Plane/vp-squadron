@@ -7,8 +7,10 @@ import {
   blocksWork,
   chatStanding,
   chatWork,
+  guidedNotice,
   handovers,
   isChatTask,
+  isGuided,
 } from "../domain/chat.js";
 import { answerReason } from "./answer-reason.js";
 import { decisionScreen } from "./decision-screen.js";
@@ -28,6 +30,7 @@ import type { MissionJournal } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
 import type { Graph } from "../graph/index.js";
+import { collect } from "../intelligence/registry.js";
 import { digest } from "../policies/files.js";
 import { advanceSignal } from "./pause.js";
 import { reviewLoops } from "./review-loop.js";
@@ -106,13 +109,18 @@ export function pending(
     if (!chat) return waits;
     // It writes its reason in the task, or beside it when the task was held.
     const asked = later?.attemptId === recorded.attemptId ? [later.reason] : [];
-    const earlier = [recorded.reason, ...asked]
-      .filter((reason) => reason !== chatWork)
-      .map((reason) => ({ ...waits.subject, content: hash(reason) }));
-    return { ...waits, earlier };
+    const earlier = [recorded.reason, ...asked].map((reason) => ({
+      ...waits.subject,
+      content: hash(reason),
+    }));
+    const last = handovers(records, task.attemptId).at(-1);
+    return last?.status === "REVIEW_REQUIRED"
+      ? { ...returned(on, last), earlier }
+      : { ...waits, earlier };
   }
   if (!spec) return on("RETRY", hash(null), [], "RUN_MISSING");
   if (task.hold === "REVIEW") {
+    if (isGuided(spec)) return returned(on, spec);
     const again = attemptsLeft(task, loop);
     const answers = ["accept", "reject", ...(again ? ["retry"] : [])];
     return on("DIFF", spec.diffDigest ?? digest(""), answers);
@@ -123,6 +131,16 @@ export function pending(
   const again = attemptsLeft(task, loop);
   return on("RETRY", content, [...(again ? ["retry"] : []), "reject"]);
 }
+
+// The work of a chat before and after the mission takes it in. Both give the same
+// subject, so the answer stays valid. A second attempt needs a new mission.
+const returned = (
+  on: (kind: "DIFF", content: string, answers: string[]) => Pending,
+  { run, reason, diffDigest }: Data,
+): Pending => ({
+  ...on("DIFF", String(diffDigest), ["accept", "reject"]),
+  ...{ hold: "REVIEW", run: String(run), reason: String(reason) },
+});
 
 // The recorded answer to exactly this subject. Silence is never an answer.
 export function answerTo(
@@ -169,6 +187,16 @@ export function waiting(records: Records, mission: string, graph: Graph) {
       { task: id, hold, reason, run, answers, digest: subjectDigest(subject) },
     ];
   });
+}
+
+// Whether the project differs from the plan of this mission.
+export function projectMoved(db: MissionJournal, mission: string) {
+  const plan = db.records.get("missions/" + mission + "/mission.yaml")!.spec;
+  const { current } = collect(db.root, db.records);
+  return (
+    current.revision !== plan.revision ||
+    current.fingerprint !== plan.fingerprint
+  );
 }
 
 const blocked = (reason: string, details: Data = {}) => ({
@@ -266,6 +294,9 @@ export function decideTask(
         );
   const reason = given && "text" in given ? given : undefined;
   const before = answerTo(db.records, waits);
+  // Measured now. The diff was made from the revision of the plan.
+  const guided = kind === "DIFF" && spec && isGuided(spec);
+  const moved = guided && projectMoved(db, mission);
   const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
@@ -287,6 +318,19 @@ export function decideTask(
           next: before
             ? `This task was given up. Its mission needs mission resume --mission ${mission}`
             : `This task waits for an editor chat. Hand it over with agents chat --mission ${mission}, or answer reject to give it up. After a reject the mission needs mission resume`,
+        }
+      : {}),
+    ...(guided
+      ? {
+          notice: guidedNotice,
+          returnedLate: spec.returnedLate,
+          projectChanged: moved,
+          clientFiles: spec.clientFiles,
+          ...(moved
+            ? {
+                next: "The project is not as it was planned. Restore it to accept this diff, or answer reject",
+              }
+            : {}),
         }
       : {}),
     question: dag.tasks.find((t) => t.id === task)?.decide ?? null,
@@ -348,6 +392,8 @@ export function decideTask(
       : blocked("ALREADY_DECIDED", { answer: prior.answer, ...view });
   if (options.answer === "accept" && spec?.diffDigest && !stored)
     return blocked("DIFF_UNAVAILABLE_OR_CHANGED", view);
+  if (options.answer === "accept" && moved)
+    return blocked("PROJECT_CHANGED", view);
   const { command = "mission decide", answer, confirmation } = options;
   const screen = decisionScreen(command, view, answer, stored?.bytes ?? null);
   const open = unconfirmed(screen, confirmation);

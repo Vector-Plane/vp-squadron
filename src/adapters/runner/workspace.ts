@@ -20,7 +20,6 @@ import { check, digest } from "../../policies/files.js";
 import { git, line, PrivateRepository } from "./repository.js";
 
 export const maxFiles = 20000;
-const maxChanges = 1000;
 export const maxTreeBytes = 256 * 1024 * 1024;
 
 // The agent can remove its own permissions or nest directories beyond the path
@@ -109,6 +108,17 @@ export interface Review {
   scanned: boolean;
   diff: Buffer | null;
 }
+
+const within = (path: string, roots: readonly string[]) =>
+  roots.some((root) => path === root || path.startsWith(root + "/"));
+// It would replace a file that the agent could not see.
+export const hides = (path: string, hidden: readonly string[]) =>
+  hidden.some((name) => within(name, [path]) || within(path, [name]));
+export const outside = (path: string, allowed: readonly string[]) =>
+  path.split("/").some((part) => part.startsWith(".")) ||
+  !within(path, allowed);
+export const unreadableName = (path: string) => /[\p{C}\ufffd]/u.test(path);
+export const maxChanges = 1000;
 
 // A detached checkout of HEAD with the accepted diffs that the task starts from,
 // or of a selection of those files. A review shows only later changes. It has no
@@ -206,25 +216,12 @@ export class Worktree {
         change: !old ? "ADDED" : now ? "MODIFIED" : "DELETED",
       });
       if (now && now.kind !== "file") violations.add("UNSAFE_FILE_TYPE");
-      if (
-        path.split("/").some((part) => part.startsWith(".")) ||
-        !allowed.some((root) => path === root || path.startsWith(root + "/"))
-      )
-        violations.add("PATH_OUTSIDE_SCOPE");
-      // It would replace a file that the agent could not see.
-      if (
-        this.#hidden.some(
-          (name) =>
-            name === path ||
-            name.startsWith(path + "/") ||
-            path.startsWith(name + "/"),
-        )
-      )
-        violations.add("HIDDEN_PATH");
+      if (outside(path, allowed)) violations.add("PATH_OUTSIDE_SCOPE");
+      if (hides(path, this.#hidden)) violations.add("HIDDEN_PATH");
     }
     // The review names every path, so the journal has to accept all of them.
     const names = changes.map((c) => c.path);
-    if (names.some((n) => /[\p{C}\ufffd]/u.test(n)) || !storable(names))
+    if (names.some(unreadableName) || !storable(names))
       violations.add("UNSUPPORTED_FILE_NAME");
     if (names.length > maxChanges) violations.add("TOO_MANY_CHANGES");
     changes.sort((a, b) => (a.path < b.path ? -1 : 1));

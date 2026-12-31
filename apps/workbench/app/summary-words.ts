@@ -420,6 +420,21 @@ const values: Record<string, Words> = {
     "você encerrou a entrega ao chat",
   ],
   ABANDONED: ["you gave the task up", "você desistiu da tarefa"],
+  NO_CHANGES: ["the copy has no change", "a cópia não tem alterações"],
+  HIDDEN_NAME: [
+    "a new file name starts with a dot",
+    "um arquivo novo tem nome iniciado por ponto",
+  ],
+  TOO_LARGE: ["the copy is too large", "a cópia é grande demais"],
+  MCP_CONFIG_CHANGED: [
+    "the tool file of the copy changed",
+    "o arquivo de ferramentas da cópia mudou",
+  ],
+  SECRET_FOUND: [
+    "something that looks like a secret was found",
+    "havia algo que parece um segredo",
+  ],
+  COPY_MISSING: ["the copy is missing", "falta a cópia"],
   // Refused starts
   POLICY_DENY: ["the policy denies it", "a política não permite"],
   LESSONS_DENIED: [

@@ -18,6 +18,10 @@ import { namedFiles, sourcesOf } from "./sources.js";
 // An advisory review of one finished diff by another agent run. It answers for
 // nobody: no result here accepts a diff or counts as an independent review.
 
+// Formats of secrets that no change may carry to a reviewer or from a chat.
+export const holdsSecret = (text: string) =>
+  knownFormat.test(text) || /PRIVATE KEY/.test(text);
+
 const findingsFile = "squadron-findings.json";
 const maxDiffBytes = 65536;
 const maxFindingsBytes = 32768;
@@ -158,7 +162,7 @@ export function inspection(
   const diff = accepted.at(-1)!;
   if (diff.length > maxDiffBytes) return { refusal: "DIFF_TOO_LARGE" };
   const text = diff.toString("utf8");
-  if (!isUtf8(diff) || knownFormat.test(text) || /PRIVATE KEY/.test(text))
+  if (!isUtf8(diff) || holdsSecret(text))
     return { refusal: "DIFF_UNSUPPORTED_OR_SENSITIVE" };
   const changed: string[] = spec.changedPaths ?? [];
   if (changed.some((path) => isProtectedFile(path, limits.protect)))

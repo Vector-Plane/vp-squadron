@@ -36,7 +36,11 @@ export async function main() {
   check(!v.execute || !v["dry-run"], "Conflicting execution flags");
   let root: string;
   try {
-    root = target(String(v.target ?? "."));
+    const named = String(v.target ?? ".");
+    // The editor starts this command in the copy, away from the project.
+    const chat = command === "mcp serve" && v.chat !== undefined;
+    if (chat) process.chdir(named);
+    root = target(chat ? "." : named);
   } catch (error) {
     if (readerCommand || exchangeRead || command.startsWith("decision "))
       return unavailable(command);

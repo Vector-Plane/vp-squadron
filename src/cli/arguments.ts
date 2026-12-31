@@ -189,6 +189,7 @@ const reserved: Record<string, string[]> = {
   window: ["schedule plan", "agents limit"],
   calls: ["agents limit"],
   client: ["agents chat"],
+  chat: ["mcp serve"],
   external: ["approval revoke"],
   wait: ["mission advance"],
   reason: ["mission acknowledge", "mission decide", "agents review"],
@@ -314,6 +315,7 @@ for (const k of [
   "base",
   "lessons",
   "client",
+  "chat",
 ])
   options[k] = { type: "string" };
 
@@ -660,7 +662,7 @@ export function parseInvocation(argv: string[]) {
     if (raw === "agents recommend")
       allowed.push("role", "provider", "task", "effort", "critical", "exclude");
     if (assuranceReader(raw)) allowed.push("mission");
-    if (raw === "mcp serve") allowed.push("profile");
+    if (raw === "mcp serve") allowed.push("profile", "chat");
     if (raw === "session list")
       allowed.push("profile", "mission", "dry-run", "plan");
     if (

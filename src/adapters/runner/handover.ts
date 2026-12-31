@@ -41,8 +41,8 @@ import { Worktree } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
 type Lease = ReturnType<Journal["lease"]>;
-type Allowed = Exclude<ReturnType<typeof chatRequest>, string>;
-interface Work {
+export type Allowed = Exclude<ReturnType<typeof chatRequest>, string>;
+export interface Work {
   request: RunRequest;
   task: AgentTask;
   fingerprint: string;
@@ -52,7 +52,11 @@ interface Work {
 type FindWork = () => Work | { refusal: string };
 
 // The whole text of the task for the chat, and what it was made from.
-function assembled(runs: ProjectRuns, { request, task }: Work, by: Allowed) {
+export function assembled(
+  runs: ProjectRuns,
+  { request, task }: Work,
+  by: Allowed,
+) {
   const { limits } = by;
   const start = runs.start(request, limits.protect);
   if ("refusal" in start) return String(start.refusal);
@@ -133,8 +137,6 @@ class Handover {
         run: open.run,
         next: `agents release --id ${open.run} --execute`,
       });
-    if (last?.status === "REVIEW_REQUIRED")
-      return blocked("CHAT_WORK_RETURNED", { run: last.run });
     const base = request.baseRevision;
     if (!open) {
       if (this.#runs.head() !== base) return blocked("BASE_REVISION_CHANGED");
