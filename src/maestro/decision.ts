@@ -1,4 +1,10 @@
 import {
+  typedInTerminal,
+  unconfirmed,
+  type Confirmation,
+} from "../domain/confirmation.js";
+import { decisionScreen } from "./decision-screen.js";
+import {
   attemptsLeft,
   decisionPath,
   lessonsReceived,
@@ -143,6 +149,7 @@ function decisionRecord(
       subject,
       answer,
       reviewer: "OPERATOR",
+      ...typedInTerminal,
       formalApproval: false,
     },
     "OPERATOR_DECISION_RECORDED",
@@ -150,12 +157,19 @@ function decisionRecord(
 }
 
 // Records one answer for one exact subject. It starts nothing, applies nothing
-// and is not an independent approval.
+// and is not an independent approval. Without a confirmation of this screen it
+// records nothing.
 export function decideTask(
   db: MissionJournal,
   mission: string,
   task: string,
-  options: { answer?: string; digest?: string; execute: boolean },
+  options: {
+    answer?: string;
+    digest?: string;
+    execute: boolean;
+    command?: string;
+    confirmation?: Confirmation;
+  },
   agents: AgentSupport,
 ) {
   const verdict = enforce(db, "mission.resume", mission, { mission, task });
@@ -167,9 +181,13 @@ export function decideTask(
   const dag = db.records.get("missions/" + mission + "/dag.yaml")!
     .spec as Graph;
   // An agent that changed nothing left no file to compare.
+  const shows = kind === "DIFF" || !!spec?.protectedPaths;
   const stored =
-    kind === "DIFF" && spec?.diffDigest
-      ? agents.tasks.diff(waits.run!, content)
+    shows && spec?.diffDigest
+      ? agents.tasks.diff(
+          waits.run!,
+          kind === "DIFF" ? content : spec.diffDigest,
+        )
       : null;
   const lessons = spec && lessonsReceived(spec);
   const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
@@ -199,7 +217,7 @@ export function decideTask(
     ...(kind === "RETRY" && spec?.protectedPaths
       ? {
           protectedPaths: spec.protectedPaths,
-          diff: agents.tasks.diff(waits.run!, spec.diffDigest)?.file ?? null,
+          diff: stored?.file ?? null,
         }
       : {}),
     // The run left no diff and no copy to read.
@@ -219,7 +237,8 @@ export function decideTask(
   )
     return blocked("MISSION_RUNNING", view);
   if (!options.execute) return { version: 1, status: "PREVIEW", ...view };
-  if (options.digest !== subject) return blocked("STALE_OR_WRONG_DIGEST", view);
+  if (options.digest !== undefined && options.digest !== subject)
+    return blocked("STALE_OR_WRONG_DIGEST", view);
   if (!options.answer || !waits.answers.includes(options.answer))
     return blocked("ANSWER_NOT_OFFERED", view);
   const path = decisionPath(subject);
@@ -230,6 +249,10 @@ export function decideTask(
       : blocked("ALREADY_DECIDED", { answer: prior.answer, ...view });
   if (options.answer === "accept" && spec?.diffDigest && !stored)
     return blocked("DIFF_UNAVAILABLE_OR_CHANGED", view);
+  const { command = "mission decide", answer, confirmation } = options;
+  const screen = decisionScreen(command, view, answer, stored?.bytes ?? null);
+  const open = unconfirmed(screen, confirmation);
+  if (open) return open;
   db.commit([
     audit(db, verdict),
     decisionRecord(db, waits, options.answer, spec),
@@ -254,7 +277,12 @@ export function decideTask(
 export function reviewRun(
   db: MissionJournal,
   run: string,
-  options: { decision?: string; digest?: string; execute: boolean },
+  options: {
+    decision?: string;
+    digest?: string;
+    execute: boolean;
+    confirmation?: Confirmation;
+  },
   agents: AgentSupport,
 ) {
   const spec = agents.book.find(run);
@@ -262,15 +290,19 @@ export function reviewRun(
   const waits = pending(db.records, spec.mission, spec.task);
   if (waits?.run !== run || waits.subject.kind !== "DIFF")
     return blocked("NOT_AWAITING_REVIEW");
-  if (options.execute && options.digest !== waits.subject.content)
+  if (
+    options.execute &&
+    options.digest !== undefined &&
+    options.digest !== waits.subject.content
+  )
     return blocked("STALE_OR_WRONG_DIGEST", { run });
-  const { decision: answer, execute } = options;
+  const { decision: answer, execute, confirmation } = options;
   const digest = subjectDigest(waits.subject);
   return decideTask(
     db,
     spec.mission,
     spec.task,
-    { answer, digest, execute },
+    { answer, digest, execute, command: "agents review", confirmation },
     agents,
   );
 }

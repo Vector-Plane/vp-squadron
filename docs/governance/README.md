@@ -84,6 +84,20 @@ squadron approval status
 
 Only the two generic gateway operations above are callable through tools invoke. They use bounded files from the pinned discovery inventory. The read returns a digest and byte count. The write records that metadata in the journal. Other registered actions require their dedicated adapter. Authorization queries cannot issue grants. Use `approval revoke --id delivery-NAME` to preview the revocation of a delivery, then add `--execute` to record it. Its typed code is refused afterwards, so prepare a new delivery to commit the work. `REVOKED` always names the `delivery` it is about. Every other answer starts with "Nothing was revoked" and exits with an error: an unknown ID (`APPROVAL_UNKNOWN`, with up to five approvals that can still be revoked), a commit that has started or is done, or another process that is writing. Repeat the command in the last case. `delivery-d1` means delivery `d1`, also when another delivery is itself named `delivery-d1`. The approval of that one is `delivery-delivery-d1`. A trusted embedding can have grants that this journal does not know. `--external` records a deny receipt for such an ID in advance. It answers `RECORDED`, says that no existing approval was found and affects no delivery. Revocation confers no privileges. A trusted embedding can use the exported governance and trusted-commit contracts with external Ed25519 public keys, a single-use grant, and an operator-controlled callback. No signing key, trusted authority or committer is installed by default. Review [Git limitations](../skill-engine/README.md) before integration.
 
+## Decisions with a typed code
+
+Some decisions belong to the project owner. With `--execute`, `mission decide` and `agents review` show everything that the decision covers, including the whole diff, and then a new code of six digits. Type it to record the answer. Enter, a wrong code or 30 minutes end the request without a record, and the next request has another code.
+
+This prevents carelessness, not intent. **It does not stop an agent that can run commands in your account and decides to go around it.** Such a program can open a terminal of its own, read the code and type it. It can also change files directly. `confirmation: TYPED_IN_TERMINAL` in the record therefore says how the answer arrived, not who gave it. A stronger barrier is to run the agent under another system account.
+
+The command needs an interactive terminal, without `CI`, `--json` or `--non-interactive`. Otherwise it answers `TERMINAL_REQUIRED` and records nothing. No option skips the code. Without `--execute` the preview works everywhere and never shows a code.
+
+Text from an agent is escaped and stays behind a `|` margin in every row, so it cannot act on the terminal or pass as a line of Squadron. A recording of the terminal keeps the code, which has no use after the request.
+
+Type the code. A paste that the terminal marks is refused, and what arrived before the question is dropped. Both protections have limits. Without marks, as with `TERM=dumb` or a terminal that does not support them, Squadron cannot tell a paste from typing. A program that controls the terminal can type the code.
+
+Other commands can write while you read. The code counts only for what the screen showed. If the diff, the task or anything else on it changes meanwhile, nothing is recorded. Answers recorded by earlier builds stay valid and have no `confirmation`.
+
 ## Scheduling and operations
 
 ```sh

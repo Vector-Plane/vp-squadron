@@ -258,6 +258,8 @@ export interface Decision {
   // accept, reject, retry or the key of one option. Never free text.
   answer: string;
   reviewer: "OPERATOR";
+  // Absent on answers from builds without the typed code.
+  confirmation?: "TYPED_IN_TERMINAL";
   formalApproval: false;
 }
 // The field order is fixed here, not by the caller.

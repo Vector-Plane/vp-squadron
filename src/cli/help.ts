@@ -79,8 +79,9 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents clean --id NAME [--digest SHA256 | --confirm NAME] [--execute]
     Remove the worktree that an interrupted run left behind. The preview lists
     its changed files. Removing those needs the digest that it shows.
-  agents review --id RUN [--decision accept|reject|retry --digest DIFF --execute]
-    Answer the exact diff of a mission run. Nothing is applied.
+  agents review --id RUN [--decision accept|reject|retry [--digest DIFF] --execute]
+    Answer the exact diff of a mission run. Nothing is applied. This and mission decide
+    show everything and ask you for a new code in a terminal. --digest is optional in both.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]

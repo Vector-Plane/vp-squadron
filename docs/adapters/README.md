@@ -219,8 +219,8 @@ tasks:
 
 ```sh
 squadron mission decide --mission demo --task fix
-squadron mission decide --mission demo --task fix --answer accept --digest SHA256 --execute
-squadron agents review --id RUN --decision accept --digest DIFF --execute
+squadron mission decide --mission demo --task fix --answer accept --execute
+squadron agents review --id RUN --decision accept --execute
 squadron mission resume --mission demo
 ```
 
@@ -248,7 +248,7 @@ By default the agent receives only a selection of the committed files: those nam
 
 `mission plan`, with or without `--dry-run`, and `mission status` show `agentTasks`: the `reach` of each task, the number of files and how many were left out for each reason. The run record lists each file with its digest. Digests are of the bytes after the checkout, so line-ending conversion set by the project attributes is included and they can differ from the Git object. The record shows what was offered, not what the program read. If the agent creates a file where the project has one that was not offered, or writes inside a submodule, the result is rejected with `HIDDEN_PATH` and without a diff. Use `reach: commit` to give it the whole revision, with every committed file.
 
-A finished call holds its task until you answer. Independent tasks continue, and dependents and later writers of the same files wait. When nothing else can run, the mission is `SUSPENDED` and its clock stops. `mission decide` without `--execute` shows the diff file, its digest, the changed paths and the possible answers. An answer counts only for that exact digest. `accept` completes the task, `reject` blocks it and `retry` allows one more attempt. The answer is yours and is not an independent approval. Nothing is applied. Apply the diff yourself after the mission, because a changed project stops the resume.
+A finished call holds its task until you answer. Independent tasks continue, and dependents and later writers of the same files wait. When nothing else can run, the mission is `SUSPENDED` and its clock stops. `mission decide` without `--execute` shows the diff file, its digest, the changed paths and the possible answers. With `--execute`, every answer needs [a code that you type](../governance/README.md#decisions-with-a-typed-code). The terminal first shows the whole diff. `--digest` is optional and has to match. If the kept diff is missing or changed, `accept` gets no code. An answer counts only for that exact digest. `accept` completes the task, `reject` blocks it and `retry` allows one more attempt. The answer is yours and is not an independent approval. Nothing is applied. Apply the diff yourself after the mission, because a changed project stops the resume.
 
 Any task can also ask before it starts, with `decide: {question: TEXT, options: {KEY: MEANING}}`. The answer releases the task and is recorded. It is not added to a prompt.
 

@@ -400,7 +400,7 @@ export function parseInvocation(argv: string[]) {
       settle: ["id", "budget"],
       clean: ["id"],
       copies: [],
-      review: v.execute ? ["id", "decision", "digest"] : ["id"],
+      review: v.execute ? ["id", "decision"] : ["id"],
       limit: ["agent", "window", "calls"].some((k) => v[k] !== undefined)
         ? ["agent", "window", "calls"]
         : v.execute

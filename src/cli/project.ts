@@ -4,6 +4,8 @@ import { replay } from "../control-api/state.js";
 import { enforce } from "../governance/index.js";
 import { check, id, safe, pkg } from "../policies/files.js";
 import { load, valid } from "../domain/record.js";
+import type { Confirmation } from "../domain/confirmation.js";
+import { confirmed, interactive } from "./confirmation.js";
 import { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
 import { append, bundle } from "../runbook/index.js";
@@ -214,6 +216,12 @@ export async function projectCommand({
         await import("./delivery.js")
       ).deliveryCommand(db, homes(), command, v);
     const agents = agentSupport(db, homes());
+    // For every command that records a decision of the project owner.
+    const owner = <T>(act: (confirmation?: Confirmation) => T) =>
+      confirmed(act, interactive(v), () => {
+        db.follow();
+        return caughtUp(db);
+      });
     const runMission = async (resume: boolean) => {
       enforce(db, resume ? "mission.resume" : "mission.run", mission, {
         mission,
@@ -385,20 +393,26 @@ export async function projectCommand({
         return new Maestro(db, mission, agents).plan(graph, graph?.loop);
       }
       case "mission decide":
-        return decideTask(
-          db,
-          mission,
-          id(opt("task")),
-          { answer: v.answer, digest: v.digest, execute } as DecisionOptions,
-          agents,
-        );
+        return await owner((confirmation) => {
+          const { answer, digest } = v;
+          return decideTask(
+            db,
+            mission,
+            id(opt("task")),
+            { answer, digest, execute, confirmation } as DecisionOptions,
+            agents,
+          );
+        });
       case "agents review":
-        return reviewRun(
-          db,
-          id(opt("id")),
-          { decision: v.decision, digest: v.digest, execute } as ReviewOptions,
-          agents,
-        );
+        return await owner((confirmation) => {
+          const { decision, digest } = v;
+          return reviewRun(
+            db,
+            id(opt("id")),
+            { decision, digest, execute, confirmation } as ReviewOptions,
+            agents,
+          );
+        });
       case "mission run":
       case "mission resume":
         return await runMission(command === "mission resume");

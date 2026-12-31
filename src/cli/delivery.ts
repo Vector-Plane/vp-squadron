@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { createInterface } from "node:readline";
 import type { Data } from "../domain/record.js";
 import { escaped } from "../delivery/checks.js";
 import {
@@ -18,6 +17,7 @@ import type { FileStatus } from "../delivery/owner.js";
 import { deliveryProgress } from "../delivery/progress.js";
 import type { homes } from "../config/local.js";
 import type { Journal } from "../storage/journal.js";
+import { ask, interactive } from "./confirmation.js";
 import { jsonOutput } from "./output.js";
 
 const quote = (value: unknown) => jsonOutput(String(value));
@@ -69,26 +69,13 @@ export function previewText(view: DeliveryPreview) {
   ].join("\n");
 }
 
-// An ended input is an empty answer, which confirms nothing.
-const ask = (question: string) =>
-  new Promise<string>((done) => {
-    const { stdin: input, stdout: output } = process;
-    const lines = createInterface({ input, output });
-    let answer = "";
-    lines.once("close", () => done(answer));
-    lines.question(question, (text) => {
-      answer = text.trim();
-      lines.close();
-    });
-  });
-
 async function commit(
   db: Journal,
   home: ReturnType<typeof homes>,
   name: string,
-  { execute, json, interactive }: Record<string, boolean>,
+  { execute, json, terminal }: Record<string, boolean>,
 ) {
-  if (execute && !interactive)
+  if (execute && !terminal)
     return {
       status: "BLOCKED",
       reason: "TERMINAL_REQUIRED",
@@ -238,12 +225,7 @@ export async function deliveryCommand(
         return commit(db, home, name, {
           execute,
           json: !!v.json,
-          interactive:
-            !!process.stdin.isTTY &&
-            !!process.stdout.isTTY &&
-            !process.env.CI &&
-            !v.json &&
-            !v["non-interactive"],
+          terminal: interactive(v),
         });
       case "delivery reconcile":
         return settleDelivery(db, home, request);
