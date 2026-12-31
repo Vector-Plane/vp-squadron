@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   agentMarginMs,
   agentSources,
+  attemptMissing,
   isAgentTask,
   type AgentSupport,
   type AgentTask,
@@ -65,6 +66,7 @@ export class AgentStart {
   // that only closes the task needs none, and neither does a missing one.
   needsCall(t: Task) {
     const { state, hold } = this.task(t);
+    if (attemptMissing(this.task(t))) return false;
     const waits = this.pending(t);
     const answer = waits && answerTo(this.run.db.records, waits)?.answer;
     switch (state) {

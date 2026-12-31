@@ -1,7 +1,7 @@
 import type { Data, Entry } from "./record.js";
 import type { MissionJournal } from "./journal.js";
 import { schedule, type Graph } from "../graph/index.js";
-import { openRun } from "./execution.js";
+import { attemptMissing, openRun } from "./execution.js";
 
 type Records = ReadonlyMap<string, Entry>;
 type View = Pick<MissionJournal, "records" | "events">;
@@ -478,7 +478,9 @@ function resumeRefusal(records: Records, mission: string, checkpoint: string) {
   if (!resumable.has(get("mission")?.state)) return "MISSION_STATE";
   if (!["CONSISTENT", "INTERRUPTED"].includes(checkpoint)) return "CHECKPOINT";
   const { tasks } = get("dag") as Graph;
-  return tasks.some((t) => get("tasks/" + t.id)?.state === "BLOCKED")
+  const stuck = (task: Data) =>
+    task.state === "BLOCKED" || attemptMissing(task);
+  return tasks.some((t) => stuck(get("tasks/" + t.id) ?? {}))
     ? "TASK_BLOCKED"
     : null;
 }

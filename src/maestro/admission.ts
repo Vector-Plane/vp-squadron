@@ -2,7 +2,11 @@ import { route } from "../agents/index.js";
 import { budget, lock } from "../assurance/planning.js";
 import { continuityView, unresolvedCommands } from "../domain/continuity.js";
 import { deliveries, unsettled } from "../domain/delivery.js";
-import { isAgentTask, type AgentSupport } from "../domain/execution.js";
+import {
+  isAgentTask,
+  lostAttempt,
+  type AgentSupport,
+} from "../domain/execution.js";
 import type { Change, Lease, MissionJournal } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
@@ -74,10 +78,9 @@ function permit({ db, records: { name }, resume }: Subject, mission: Data) {
 }
 
 function checkProgress({ db, records: { name }, resume }: Subject) {
-  if (!resume) return;
-  const refusal = continuityView(db)(name).resumeRefusal;
+  const refusal = resume ? continuityView(db)(name).resumeRefusal : null;
   check(
-    refusal !== "TASK_BLOCKED",
+    refusal !== "TASK_BLOCKED" && (resume || !lostAttempt(db.records, name)),
     "Escalated. Review the blocker and create a new mission ID",
   );
   check(

@@ -230,6 +230,19 @@ export function lessonsReceived({ run, context, costBasis }: Data) {
   const none = costBasis === "NOT_STARTED";
   return { run: String(run), sent: (none ? [] : sent) as Data[], omitted };
 }
+// No build writes an assignment without its attempt, but an imported journal can
+// hold one. An answer and a start both name the attempt, so neither is possible.
+export const attemptMissing = ({ state, attemptId }: Data) =>
+  ["ASSIGNED", "IN_PROGRESS"].includes(state) && !attemptId;
+// A mission that never ran has no checkpoint to refuse it, so a first start asks this.
+export const lostAttempt = (
+  records: ReadonlyMap<string, Entry>,
+  mission: string,
+) =>
+  [...records.values()].some(
+    ({ kind, spec }) =>
+      kind === "Task" && spec.mission === mission && attemptMissing(spec),
+  );
 // An unknown status or cost counts as open.
 export const openRun = ({ status, costBasis }: Data) =>
   !["REVIEW_REQUIRED", "REJECTED", "FAILED", "INCONCLUSIVE"].includes(status) ||

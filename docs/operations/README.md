@@ -330,7 +330,7 @@ The report compares recorded results only. It never accepts, retries or stops a 
 
 ### Command receipts
 
-`mission status` also shows `resumeRefusal`. It is `null` when the recorded mission can continue, or names the first obstacle: `MISSION_STATE`, `CHECKPOINT` or `TASK_BLOCKED`. A resume still checks the lease, open receipts, policy, workspace and budget.
+`mission status` also shows `resumeRefusal`. It is `null` when the recorded mission can continue, or names the first obstacle: `MISSION_STATE`, `CHECKPOINT` or `TASK_BLOCKED`. An imported journal can hold an assigned or started task without its attempt. It also counts as `TASK_BLOCKED`, `waiting` shows it as `ATTEMPT_MISSING` without an answer, and the work needs a new mission. A first run of such a mission is refused too. A resume still checks the lease, open receipts, policy, workspace and budget.
 
 The supervisor and the Workbench record each request to run, resume or pause a mission as one receipt in the journal. An open receipt blocks other work on that mission. `mission status` counts open receipts as `unresolvedCommands`.
 

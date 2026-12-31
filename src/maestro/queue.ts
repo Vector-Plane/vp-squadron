@@ -26,7 +26,7 @@ import { orphanedQueues } from "../recovery/watch.js";
 import { Occurrences, permitted } from "./occurrences.js";
 import { discover } from "../discovery/index.js";
 import { atomic, check, digest, id, safe } from "../policies/files.js";
-import type { AgentSupport } from "../domain/execution.js";
+import { lostAttempt, type AgentSupport } from "../domain/execution.js";
 import type { Change, Lease, LeaseAdmission } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 
@@ -541,11 +541,12 @@ export class MissionQueue {
       plan.state === (verb === "submit" ? "PLANNING" : "SUSPENDED"),
       "Mission unavailable",
     );
-    if (verb === "resume")
-      check(
-        !continuityView(db)(mission).resumeRefusal,
-        "Checkpoint requires review",
-      );
+    check(
+      verb === "resume"
+        ? !continuityView(db)(mission).resumeRefusal
+        : !lostAttempt(db.records, mission),
+      "Checkpoint requires review",
+    );
     const now = Date.now();
     const window =
       due !== undefined
@@ -953,11 +954,12 @@ export class MissionQueue {
           plan.state === (resume ? "SUSPENDED" : "PLANNING"),
         "Stale session",
       );
-    if (resume)
-      check(
-        !continuityView(db)(j.mission).resumeRefusal,
-        "Checkpoint requires review",
-      );
+    check(
+      resume
+        ? !continuityView(db)(j.mission).resumeRefusal
+        : !lostAttempt(db.records, j.mission),
+      "Checkpoint requires review",
+    );
   }
   // The consent of the operator can end while an occurrence waits.
   private checkSchedule(db: Journal, j: Job) {

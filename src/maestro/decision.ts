@@ -11,6 +11,7 @@ import {
   openRun,
   runPath,
   subjectDigest,
+  attemptMissing,
   type AgentSupport,
   type Hold,
   type Subject,
@@ -46,8 +47,10 @@ export function pending(
   // A later refusal of the same attempt. See MissionSession.holdAgain().
   const later = records.get("operations/budgets/" + mission + ".yaml")?.spec
     .holds?.[id];
-  const task =
-    recorded?.state === "ASSIGNED" && later?.attemptId === recorded.attemptId
+  const missing = !!recorded && attemptMissing(recorded);
+  const task = missing
+    ? { ...recorded, hold: "DECIDE", reason: "ATTEMPT_MISSING" }
+    : recorded?.state === "ASSIGNED" && later?.attemptId === recorded.attemptId
       ? { ...recorded, hold: later.hold, reason: later.reason }
       : recorded;
   const plan = get("mission");
@@ -76,6 +79,7 @@ export function pending(
     const options = Object.keys(decide?.options ?? {});
     return on("QUESTION", hash(decide ?? null), [...options, "reject"]);
   }
+  if (missing) return on("RETRY", hash(null), []);
   // Refused before its reservation. A resume tries again by itself.
   if (task.state === "ASSIGNED")
     return on("RETRY", hash(task.reason), ["reject"]);
@@ -198,6 +202,11 @@ export function decideTask(
     ...(waits.reason.startsWith("INPUT_IMPORTED:")
       ? {
           next: "The diff was accepted before an import. Reject this task and repeat the work in a new mission",
+        }
+      : {}),
+    ...(waits.reason === "ATTEMPT_MISSING"
+      ? {
+          next: "The record of this task names no attempt, so it cannot be decided or resumed. Repeat the work in a new mission",
         }
       : {}),
     question: dag.tasks.find((t) => t.id === task)?.decide ?? null,

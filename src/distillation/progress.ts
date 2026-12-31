@@ -101,7 +101,7 @@ function heldAgain({ history, mission }: Context, task: Data) {
   const hold = (s: Data) => s.holds?.[task.task];
   const last = versions.at(-1);
   const now = last && hold(specOf(last));
-  if (now?.attemptId !== task.attemptId) return null;
+  if (!now || now.attemptId !== task.attemptId) return null;
   const origin = began(
     versions,
     (s) =>
