@@ -14,7 +14,7 @@ import { localPolicy, resolve } from "./registry.js";
 /** Only the trusted embedding host supplies these bindings. No portable inputs,
  * CLI options, project files or extension APIs can install a committer. The one
  * other path to a commit is delivery/commit.ts, where the local operator types
- * the code of one exact commit. */
+ * a new code for one exact commit. */
 export interface TrustedCommitHost {
   readonly principals: ReadonlyMap<string, KeyObject>;
   readonly commitWithCurrentHooksAndIdentity: (request: {

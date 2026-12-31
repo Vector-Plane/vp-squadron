@@ -39,13 +39,13 @@ The critical assumption blocks dispatch. Missing oracles, ambiguous links, unmap
 
 ### Decide a request and read its history
 
-The operator approves or rejects one exact text. The preview shows the text and its digest. Recording the decision requires that digest.
+The operator approves or rejects one exact text. The preview shows the text and its digest. `--execute` shows the text again and records the decision after [a new code that you type](#decisions-with-a-typed-code). `--digest` is optional and has to match.
 
 ```sh
 squadron intent approve --mission assurance
-squadron intent approve --mission assurance --digest HASH --execute
-squadron intent reject --mission assurance --id change-ID --digest HASH --execute
-squadron intent approve --mission assurance --id change-ID --successor assurance-2 --digest HASH --execute
+squadron intent approve --mission assurance --execute
+squadron intent reject --mission assurance --id change-ID --execute
+squadron intent approve --mission assurance --id change-ID --successor assurance-2 --execute
 squadron intent history --mission assurance
 squadron intent history --mission assurance --json
 ```
@@ -82,11 +82,13 @@ squadron tools invoke --action report.write --path contract.ts --execute
 squadron approval status
 ```
 
-Only the two generic gateway operations above are callable through tools invoke. They use bounded files from the pinned discovery inventory. The read returns a digest and byte count. The write records that metadata in the journal. Other registered actions require their dedicated adapter. Authorization queries cannot issue grants. Use `approval revoke --id delivery-NAME` to preview the revocation of a delivery, then add `--execute` to record it. Its typed code is refused afterwards, so prepare a new delivery to commit the work. `REVOKED` always names the `delivery` it is about. Every other answer starts with "Nothing was revoked" and exits with an error: an unknown ID (`APPROVAL_UNKNOWN`, with up to five approvals that can still be revoked), a commit that has started or is done, or another process that is writing. Repeat the command in the last case. `delivery-d1` means delivery `d1`, also when another delivery is itself named `delivery-d1`. The approval of that one is `delivery-delivery-d1`. A trusted embedding can have grants that this journal does not know. `--external` records a deny receipt for such an ID in advance. It answers `RECORDED`, says that no existing approval was found and affects no delivery. Revocation confers no privileges. A trusted embedding can use the exported governance and trusted-commit contracts with external Ed25519 public keys, a single-use grant, and an operator-controlled callback. No signing key, trusted authority or committer is installed by default. Review [Git limitations](../skill-engine/README.md) before integration.
+Only the two generic gateway operations above are callable through tools invoke. They use bounded files from the pinned discovery inventory. The read returns a digest and byte count. The write records that metadata in the journal. Other registered actions require their dedicated adapter. Authorization queries cannot issue grants. Use `approval revoke --id delivery-NAME` to preview the revocation of a delivery, then add `--execute` to record it. No code can commit it afterwards, so prepare a new delivery to commit the work. `REVOKED` always names the `delivery` it is about. Every other answer starts with "Nothing was revoked" and exits with an error: an unknown ID (`APPROVAL_UNKNOWN`, with up to five approvals that can still be revoked), a commit that has started or is done, or another process that is writing. Repeat the command in the last case. `delivery-d1` means delivery `d1`, also when another delivery is itself named `delivery-d1`. The approval of that one is `delivery-delivery-d1`. A trusted embedding can have grants that this journal does not know. `--external` records a deny receipt for such an ID in advance. It answers `RECORDED`, says that no existing approval was found and affects no delivery. Revocation confers no privileges. A trusted embedding can use the exported governance and trusted-commit contracts with external Ed25519 public keys, a single-use grant, and an operator-controlled callback. No signing key, trusted authority or committer is installed by default. Review [Git limitations](../skill-engine/README.md) before integration.
 
 ## Decisions with a typed code
 
 Some decisions belong to the project owner. With `--execute`, `mission decide` and `agents review` show everything that the decision covers, including the whole diff, and then a new code of six digits. So do `agents allow`, `agents settle`, `agents limit` with a higher limit, `mission autonomy --mode CONTINUOUS` and `schedule activate`. Lowering a limit, `agents limit --calls`, `--mode ASSISTED`, holding and ending need no code. Type it to record the answer. Enter, a wrong code or 30 minutes end the request without a record, and the next request has another code.
+
+`intent approve`, `intent reject`, `lesson approve`, `delivery commit`, `recovery release` and `recovery settle` ask for a code in the same way. Pausing and revoking never do.
 
 This prevents carelessness, not intent. **It does not stop an agent that can run commands in your account and decides to go around it.** Such a program can open a terminal of its own, read the code and type it. It can also change files directly. `confirmation: TYPED_IN_TERMINAL` in the record therefore says how the answer arrived, not who gave it. A stronger barrier is to run the agent under another system account.
 

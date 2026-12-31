@@ -14,7 +14,7 @@ Every command without `--execute` is a preview. `delivery status` lists deliveri
 
 1. `prepare` needs a finished mission, an approved request with no undecided change, current `agents allow` consent and at least one check in the opt-in. It applies each accepted diff in dependency order in a private repository and requires the same bytes back. It then creates the commit there, with your name, email and message. Your project stays unchanged.
 2. `check` runs the commands of the opt-in on copies of that commit, in the sandbox and without network. Every check has to pass. The writer is free meanwhile.
-3. `commit --execute` shows the whole diff, message, author, checks and their limits, then asks for the confirmation code in an interactive terminal. It refuses with `CI` set, `--json` or `--non-interactive`. The typed code is your authorization. It is recorded as a local operator decision, not as an independent approval, and nobody can store it for later.
+3. `commit --execute` shows the whole diff, message, author, checks and their limits, then a new code of six digits, and asks you to type it. A pasted code [does not count](../governance/README.md#decisions-with-a-typed-code), within the limits described there. It refuses with `CI` set, `--json` or `--non-interactive`. The typed code is your authorization. It is recorded as a local operator decision, not as an independent approval, and nobody can store it for later.
 
 The checks go in `.squadron/policies/agent-runner.yaml`. A change there needs `agents allow` again.
 
@@ -40,7 +40,7 @@ dependencies: [node_modules]
 | `SENSITIVE_CONTENT`, `MESSAGE_REFUSED` | The diff looks like it holds a credential, or the message breaks the commit rules.                                         |
 | `IDENTITY_MISSING`                     | Git has no `user.name` or `user.email` for you here.                                                                       |
 | `OTHER_DELIVERY_OPEN`                  | Another commit was interrupted. Reconcile it first. Missions do not run until then.                                        |
-| `CONFIRMATION_MISMATCH`                | The typed code belongs to something else.                                                                                  |
+| `CONFIRMATION_MISMATCH`                | The record of the delivery does not match its content. Prepare a new delivery.                                             |
 | `APPROVAL_REVOKED`                     | You revoked the approval of this delivery with `approval revoke --id delivery-NAME`. Prepare a new delivery.               |
 | `CANDIDATE_CHANGED`, `REVIEW_CHANGED`  | A Git object behind the preview is damaged, or the private files differ from what was checked. Prepare a new delivery.     |
 | `PROJECT_OBJECT_MISSING`               | Your repository lost an object that the preview needs. Bring it back and repeat. The delivery stays ready.                 |
@@ -49,7 +49,7 @@ dependencies: [node_modules]
 
 ## Take a delivery back
 
-`delivery revert --id NAME --execute` prepares a new delivery with the inverse of a delivered commit. Its output gives the ID of that delivery. Check and commit it like any other, with its own preview and code. The history keeps both commits. Squadron never resets, amends or rewrites one.
+`delivery revert --id NAME --execute` prepares a new delivery with the inverse of a delivered commit. Its output gives the ID of that delivery. Check and commit it like any other, with its own preview and a new code. The history keeps both commits. Squadron never resets, amends or rewrites one.
 
 Each file has to be exactly as the first commit left it. A later change in one of them, also by you, refuses with `CONFLICT` and names the files. Changes in other files stay. The mission needs an approved request, as for any delivery, so a mission that another one replaced cannot be taken back here. A commit that deleted an executable file is refused with `FILE_MODE_CHANGED`. Use Git for these cases.
 
@@ -63,7 +63,7 @@ After the commit, planned, running or suspended missions that started from the p
 
 ## Decision: a commit made by the command line
 
-`src/skills/authorization.ts` reserves commits for a trusted host with an external key. The delivery is the one exception, chosen by the project owner: the local operator types the code of one exact commit in a terminal. This prevents accidents and scripted use. It does not prove who typed, because another process of the same user could imitate a terminal. Agents run in the sandbox and cannot reach the command. Every receipt says `review: OPERATOR`, `verification: MECHANICAL` and `independentAcceptance: ABSENT`.
+`src/skills/authorization.ts` reserves commits for a trusted host with an external key. The delivery is the one exception, chosen by the project owner: the local operator types a new code for one exact commit in a terminal. This prevents accidents and scripted use. It does not prove who typed, because another process of the same user could imitate a terminal. Agents run in the sandbox and cannot reach the command. Every receipt says `review: OPERATOR`, `verification: MECHANICAL` and `independentAcceptance: ABSENT`.
 
 ## What a check can prove
 
@@ -109,7 +109,7 @@ The stored log withholds output in which the search for sensitive values finds a
 
 ## Commit
 
-The operator types the code of the delivery in a terminal. Squadron then checks everything again, records a single-use grant and puts the prepared commit in the current branch. It never pushes, stashes, resets or resolves a conflict.
+The operator types a new code in a terminal. Squadron then checks everything again, records a single-use grant and puts the prepared commit in the current branch. It never pushes, stashes, resets or resolves a conflict.
 
 | State            | Meaning                                                                                                                  | Next step                                                        |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |

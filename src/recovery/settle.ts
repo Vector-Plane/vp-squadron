@@ -1,4 +1,10 @@
 import {
+  typedInTerminal,
+  unconfirmed,
+  type Confirmation,
+  type Screen,
+} from "../domain/confirmation.js";
+import {
   commandPhase,
   importedCommand,
   importedThrough,
@@ -38,25 +44,45 @@ function plan(db: Journal, id: string) {
     receipt,
     decision,
     confirm: digest(
-      JSON.stringify([
-        db.records.get(commandPath(id)),
-        db.events.at(-1)?.spec.digest,
-        decision.policyHash,
-      ]),
+      JSON.stringify([db.records.get(commandPath(id)), decision.policyHash]),
     ),
   };
 }
 
+const settleScreen = (
+  { id, action, mission, status }: ReturnType<typeof imported>[number],
+  subject: string,
+): Screen => ({
+  command: "recovery settle",
+  subject,
+  answer: "cancel",
+  facts: {
+    receipt: id,
+    request: String(action),
+    mission: String(mission ?? "none"),
+    "recorded status": String(status),
+    "result at the source": "Unknown. Check there first what this request did",
+    effect: "Closes this receipt here. The mission is not resumed",
+  },
+  texts: [],
+});
+
 // Close one receipt whose request belongs to the source of an imported copy.
 // The result there stays unknown, and no mission starts or changes here.
+// Without a confirmation of its screen it records nothing.
 export function settleImported(
   root: string,
-  options: { id?: string; execute: boolean; confirm?: string },
+  options: {
+    id?: string;
+    execute: boolean;
+    confirm?: string;
+    confirmation?: Confirmation;
+  },
 ) {
   const custody = importCustody(root);
   if (custody) return refusal(custody);
-  const { id, execute, confirm } = options;
-  const db = new Journal(root, false, !execute);
+  const { id, execute, confirm, confirmation } = options;
+  const db = new Journal(root, false, !execute || !confirmation);
   try {
     if (id === undefined) {
       enforce(db, "mission.inspect", "journal");
@@ -70,18 +96,21 @@ export function settleImported(
         receipt,
         sourceOutcome: "UNKNOWN",
         confirm: expected,
-        next: "Check at the source what this request did. Then repeat with --execute --confirm. The mission is not resumed.",
+        next: "Check at the source what this request did. Then repeat in a terminal with --execute. The mission is not resumed.",
       };
     check(
-      confirm === expected,
+      confirm === undefined || confirm === expected,
       "Confirmation does not match this receipt. Review a fresh preview",
     );
+    const open = unconfirmed(settleScreen(receipt, expected), confirmation);
+    if (open) return open;
     const { spec } = db.records.get(commandPath(id))!;
     const settlement = {
       previousStatus: spec.status,
       decision: decision.id,
       sourceOutcome: "UNKNOWN",
-      confirm,
+      confirm: expected,
+      ...typedInTerminal,
     };
     db.commit([
       audit(db, decision),

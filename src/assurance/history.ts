@@ -331,7 +331,6 @@ function deliveryStep(
     runs: d.runs,
     base: d.base,
     commit: d.commit,
-    confirm: d.confirm,
     revertedBy: d.status === "COMMITTED" ? revertsOf(records, id) : [],
   };
 }

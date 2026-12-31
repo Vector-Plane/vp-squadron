@@ -6,6 +6,13 @@ import {
   runRecords,
   runStates,
 } from "../adapters/runner/usage.js";
+import {
+  typedInTerminal,
+  Unconfirmed,
+  unconfirmed,
+  type Confirmation,
+  type Screen,
+} from "../domain/confirmation.js";
 import { commandPhase, continuityView } from "../domain/continuity.js";
 import type { Data } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
@@ -183,9 +190,33 @@ function plan(db: Journal, permit: ImportPermit) {
   };
 }
 
+function releaseScreen({ review, confirm }: ReturnType<typeof plan>): Screen {
+  const { id, kind, createdAt } = review.import;
+  return {
+    command: "recovery release",
+    subject: confirm,
+    answer: "release",
+    facts: {
+      import: `${id}, ${kind}, ${createdAt}`,
+      "check first":
+        "Stop the source writer. Compare later effects, revocations and reservations with independent records",
+      "source after the copy": "Unknown",
+      effect: "Allows writes in this copy. No mission is resumed",
+    },
+    texts: [
+      { title: "What this copy holds", text: JSON.stringify(review, null, 2) },
+    ],
+  };
+}
+
 // Records the release under a new writer fence, then removes the marker. A stop
 // in between leaves a receipt and a held copy, and the next release finishes it.
-function settle(db: Journal, permit: ImportPermit, confirm: string) {
+function settle(
+  db: Journal,
+  permit: ImportPermit,
+  confirm: string,
+  confirmation: Confirmation,
+) {
   // The import may have stopped before every projection was written. Repair
   // before holding the writer, because the check grows with history.
   try {
@@ -205,6 +236,8 @@ function settle(db: Journal, permit: ImportPermit, confirm: string) {
     const current = plan(db, permit);
     check(current.confirm === confirm, "Copy changed. Review a fresh preview");
     db.heartbeat(lease, 30000);
+    const open = unconfirmed(releaseScreen(current), confirmation);
+    if (open) return open;
     if (!current.recorded)
       db.commit(
         [
@@ -218,6 +251,7 @@ function settle(db: Journal, permit: ImportPermit, confirm: string) {
               status: "RELEASED",
               custody: permit.digest,
               confirm,
+              ...typedInTerminal,
               fence: lease.fence,
               ...current.review,
             },
@@ -243,7 +277,11 @@ function settle(db: Journal, permit: ImportPermit, confirm: string) {
 
 export function release(
   root: string,
-  options: { execute: boolean; confirm?: string },
+  options: {
+    execute: boolean;
+    confirm?: string;
+    confirmation?: Confirmation;
+  },
 ) {
   const custody = importCustody(root);
   if (!custody)
@@ -305,15 +343,17 @@ export function release(
       ...review,
       sourceAfterCopy: "UNKNOWN",
       confirm,
-      next: "Stop the source writer. Compare later effects, revocations and reservations with independent records. Then repeat with --execute --confirm.",
+      next: "Stop the source writer. Compare later effects, revocations and reservations with independent records. Then repeat in a terminal with --execute.",
     };
   check(
-    options.confirm === confirm,
+    options.confirm === undefined || options.confirm === confirm,
     "Confirmation does not match this copy. Review a fresh preview",
   );
+  const { confirmation } = options;
+  if (!confirmation) return new Unconfirmed(releaseScreen(preview));
   const db = open(false);
   try {
-    return settle(db, permit, confirm);
+    return settle(db, permit, confirm, confirmation);
   } finally {
     db.close();
   }

@@ -215,17 +215,17 @@ export async function projectCommand({
       if (view.status !== "OBSERVED") process.exitCode = 2;
       return;
     }
-    if (command.startsWith("delivery "))
-      return await (
-        await import("./delivery.js")
-      ).deliveryCommand(db, homes(), command, v);
-    const agents = agentSupport(db, homes());
     // For every command that records a decision of the project owner.
     const owner = <T>(act: (confirmation?: Confirmation) => T) =>
       confirmed(act, interactive(v), () => {
         db.follow();
         return caughtUp(db);
       });
+    if (command.startsWith("delivery "))
+      return await (
+        await import("./delivery.js")
+      ).deliveryCommand(db, homes(), command, v, owner);
+    const agents = agentSupport(db, homes());
     const runMission = async (resume: boolean) => {
       enforce(db, resume ? "mission.resume" : "mission.run", mission, {
         mission,
@@ -240,25 +240,32 @@ export async function projectCommand({
     const by = (kind: string) => records.filter((r) => r.kind === kind);
     if (assuranceRoute || (command === "mission plan" && args.dry))
       try {
-        return (await import("../assurance/index.js")).assurance(
-          db,
-          command === "mission plan" ? "mission simulate" : command,
-          args,
-          input,
-          agents.tasks,
+        const { assurance } = await import("../assurance/index.js");
+        return await owner((confirmation) =>
+          assurance(
+            db,
+            command === "mission plan" ? "mission simulate" : command,
+            { ...args, confirmation },
+            input,
+            agents.tasks,
+          ),
         );
       } catch (error) {
         throw revoking ? await unrevoked(error) : error;
       }
-    if (command.startsWith("lesson "))
-      return (await import("../knowledge/lessons.js")).lessonCommand(
-        db,
-        command,
-        args,
-        input,
-        (run, expected) =>
-          readProposal(runDirectory(homes().data, db.root, run), expected),
+    if (command.startsWith("lesson ")) {
+      const { lessonCommand } = await import("../knowledge/lessons.js");
+      return await owner((confirmation) =>
+        lessonCommand(
+          db,
+          command,
+          { ...args, confirmation },
+          input,
+          (run, expected) =>
+            readProposal(runDirectory(homes().data, db.root, run), expected),
+        ),
       );
+    }
     if (command.startsWith("schedule ")) {
       const { scheduleCommand } = await import("../maestro/schedules.js");
       return await owner((confirmation) =>

@@ -166,7 +166,7 @@ Before each mission, the supervisor compares every file in `runbook/` with the j
 | Accept a diff, settle a cost, take a decision | You | You |
 | Raise a budget, a deadline, a scope or a permission | Never by the mode | Never by the mode |
 
-A step starts or resumes the mission, prepares its [delivery](../delivery/README.md) or runs the checks of that delivery. No step puts a commit in your branch, in either mode. You do that with `delivery commit` and the code that you type.
+A step starts or resumes the mission, prepares its [delivery](../delivery/README.md) or runs the checks of that delivery. No step puts a commit in your branch, in either mode. You do that with `delivery commit` and a new code that you type.
 
 A finished mission has a delivery step when it has agent tasks and the opt-in names checks. The commit message is yours, so `mission advance --mission ID --file message.txt --execute` is needed for the preparation. A resume refuses a project that changed after the plan. Write the file before the plan, or after the mission finishes. The prepared commit stays in a private repository outside the project.
 
@@ -189,7 +189,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `REVIEW_DIFF`, `DECIDE` | Nothing else can run. Answer with `mission decide`, then use `mission advance` again. |
 | `COST_CEILING`, `OUT_OF_SCOPE`, `AGENT_UNAVAILABLE` | Only the tasks in `refused` are stopped, and nothing else can run. |
 | `MESSAGE_NEEDED` | Repeat `mission advance` with `--file` and your commit message. |
-| `CONFIRM_COMMIT` | The checks passed. Read the change and type its code in `delivery commit --id ID --execute`. |
+| `CONFIRM_COMMIT` | The checks passed. Read the change and type the new code of `delivery commit --id ID --execute`. |
 | `APPROVAL_REVOKED` | You revoked the approval of the last delivery, so its code is refused. Use `delivery prepare` when a new one makes sense. |
 | `CHECKS_FAILED`, `DELIVERY_STALE`, `DELIVERY_DISCARDED` | The last delivery ended without a commit. Use `delivery prepare` when a new one makes sense. |
 | `RESOLVE_CONFLICT`, `DELIVERY_REFUSED` | Nothing was prepared or checked. `refusal` has the reason. See [Delivery refusals](../delivery/README.md#refusals). |

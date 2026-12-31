@@ -1,4 +1,9 @@
 import { readFileSync } from "node:fs";
+import {
+  typedInTerminal,
+  unconfirmed,
+  type Screen,
+} from "../domain/confirmation.js";
 import { importedThrough } from "../domain/continuity.js";
 import type { ProjectView } from "../domain/journal.js";
 import { lessonsReceived } from "../domain/execution.js";
@@ -355,7 +360,34 @@ export function proposeLesson(db: Journal, input: Data, execute: boolean) {
   };
 }
 
-// The command line requires an interactive terminal before this executes.
+function lessonScreen({ state, lesson, source, digest }: Data): Screen {
+  const { id, when, advice, origin, appliesTo, days } = lesson;
+  return {
+    command: "lesson approve",
+    subject: digest,
+    answer: "approve",
+    facts: {
+      lesson: id,
+      "state now": state,
+      "text written by": source ?? "unknown",
+      "comes from": `${origin.kind} ${origin.id}`,
+      "lasts for": days + " days",
+      digest,
+      effect:
+        "Agents can receive this text as advice, if the project opt-in sends lessons",
+    },
+    texts: [
+      { title: "When", text: when },
+      { title: "Advice", text: advice },
+      {
+        title: "Files it applies to",
+        text: appliesTo.map((f: Data) => f.path + " " + f.sha256).join("\n"),
+      },
+    ],
+  };
+}
+
+// Without a confirmation of this screen it records nothing.
 export function approveLesson(db: Journal, o: Data) {
   enforce(db, "docs.read", "lessons");
   const { path, spec } = found(db, o);
@@ -382,9 +414,14 @@ export function approveLesson(db: Journal, o: Data) {
     approvedAt: approvedAt.toISOString(),
     expiresAt: new Date(approvedAt.getTime() + spec.days * day).toISOString(),
     principal: "local-operator",
+    ...typedInTerminal,
     independent: false,
   };
-  save(db, approved, "LESSON_APPROVED", o.execute);
+  // Refuses here what the journal would refuse, before a code is asked.
+  save(db, approved, "LESSON_APPROVED", false);
+  const open = o.execute && unconfirmed(lessonScreen(view), o.confirmation);
+  if (open) return open;
+  if (o.execute) save(db, approved, "LESSON_APPROVED", true);
   return o.execute
     ? {
         status: "RECORDED",
@@ -395,7 +432,7 @@ export function approveLesson(db: Journal, o: Data) {
     : {
         status: "PREVIEW",
         ...view,
-        next: "Read the text, then repeat in a terminal with --execute --confirm DIGEST.",
+        next: "Read the text, then repeat in a terminal with --execute.",
       };
 }
 

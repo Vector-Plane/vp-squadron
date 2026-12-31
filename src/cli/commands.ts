@@ -57,12 +57,6 @@ export async function main() {
       reason:
         "Live sharing requires an interactive terminal. Omit --execute for a preview.",
     };
-  if (command === "lesson approve" && o.execute && !tty)
-    return {
-      status: "BLOCKED",
-      reason:
-        "Approving a lesson requires an interactive terminal. Omit --execute for a preview.",
-    };
   if (!command || (command === "setup" && tty && !v.config && !v.execute)) {
     if (!tty)
       return {
@@ -186,17 +180,23 @@ export async function main() {
       support && ((db) => support(db, homes())),
     );
   }
-  if (command === "recovery release")
-    return (await import("../recovery/release.js")).release(root, {
-      execute: o.execute && !o.dry,
-      confirm: v.confirm as string | undefined,
-    });
-  if (command === "recovery settle")
-    return (await import("../recovery/settle.js")).settleImported(root, {
+  if (command === "recovery release" || command === "recovery settle") {
+    const { confirmed, interactive } = await import("./confirmation.js");
+    const { release } = await import("../recovery/release.js");
+    const { settleImported } = await import("../recovery/settle.js");
+    const act = command === "recovery release" ? release : settleImported;
+    const request = {
       id: v.id as string | undefined,
       execute: o.execute && !o.dry,
       confirm: v.confirm as string | undefined,
-    });
+    };
+    // Each call opens the journal again, so there is nothing to renew.
+    return confirmed<unknown>(
+      (confirmation) => act(root, { ...request, confirmation }),
+      interactive(v),
+      () => null,
+    );
+  }
   if (command.startsWith("decision ")) {
     const { decisionCommand } = await import("./decision.js");
     return decisionCommand(root, invocation);

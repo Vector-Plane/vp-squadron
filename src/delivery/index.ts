@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { scopeState, started } from "../adapters/runner/sandbox.js";
+import type { Confirmation } from "../domain/confirmation.js";
 import {
   advance,
   confirmationCode,
@@ -9,6 +10,8 @@ import {
   deliveryPath,
   grantPath,
   revertsOf,
+  shownDelivery,
+  shownGrant,
   type Delivery,
   type DeliveryStatus,
 } from "../domain/delivery.js";
@@ -39,6 +42,7 @@ import {
   type Homes,
 } from "./prepare.js";
 import { CandidateRepository, GitFailure } from "./repository.js";
+import { deliveryScreen } from "./screen.js";
 
 export {
   deliveryDirectory,
@@ -230,12 +234,12 @@ export async function checkDelivery(
   };
 }
 
-// Everything the operator accepts with the code. The diff is read from the
+// Everything the operator accepts with the typed code. The diff is read from the
 // commit itself, never from a stored copy.
 export function previewDelivery(db: Journal, home: Homes, name: string) {
   const delivery = find(db, name);
   if (!delivery) return refuse("DELIVERY_MISSING");
-  const { mission, status, base, tree, commit, confirm } = delivery;
+  const { mission, status, base, tree, commit } = delivery;
   enforce(db, "mission.inspect", mission, { mission });
   if (status !== "READY")
     return refuse("DELIVERY_NOT_READY", { detail: status });
@@ -293,7 +297,6 @@ export function previewDelivery(db: Journal, home: Homes, name: string) {
       review: delivery.review,
       verification: delivery.verification,
       independentAcceptance: delivery.independentAcceptance,
-      confirm,
     };
   } catch (error) {
     if (!(error instanceof GitFailure)) throw error;
@@ -308,14 +311,18 @@ export type DeliveryPreview = Exclude<
 export const confirmDelivery = (
   db: Journal,
   home: Homes,
-  { id: name, mission }: Pick<DeliveryPreview, "id" | "mission">,
-  typed: string,
+  name: string,
+  confirmation?: Confirmation,
 ) =>
   commitDelivery(db, {
     id: name,
     directory: deliveryDirectory(home, db.root, name),
-    typed,
-    current: () => currentBindings(db, home, mission),
+    screen: () => {
+      const view = previewDelivery(db, home, name);
+      return view.status === "BLOCKED" ? view : deliveryScreen(view);
+    },
+    confirmation,
+    current: () => currentBindings(db, home, String(find(db, name)?.mission)),
   });
 
 export const settleDelivery = (
@@ -392,6 +399,10 @@ export function discardDelivery(
     : { ...result, id: name, filesLeft: directory, detail: removed };
 }
 
+const grantOf = (db: Journal, id: string) => {
+  const grant = db.records.get(grantPath(id))?.spec;
+  return grant ? shownGrant(grant) : null;
+};
 // Read from the journal only.
 export function deliveryStatus(db: Journal, name?: string) {
   enforce(db, "mission.inspect", "deliveries");
@@ -401,12 +412,12 @@ export function deliveryStatus(db: Journal, name?: string) {
     status: "REPORTED" as const,
     deliveries: found.map(({ id, delivery }) => ({
       id,
-      ...delivery,
+      ...shownDelivery(delivery),
       imported: imported(db, id),
       revertedBy: revertsOf(db.records, id),
       dependencies: "NOT_VERIFIED",
       // The receipt of the confirmation and of what Git showed afterwards.
-      grant: db.records.get(grantPath(id))?.spec ?? null,
+      grant: grantOf(db, id),
     })),
   };
 }

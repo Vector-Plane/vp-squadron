@@ -61,7 +61,6 @@ function details(e: Data): string[] {
         "accepted diffs",
         e.runs.map((r: Data) => r.run + " " + r.diffDigest),
       ),
-      ...(e.confirm ? ["code " + quote(e.confirm)] : []),
       ...list("taken back by delivery", e.revertedBy),
     ];
   return [

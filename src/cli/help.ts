@@ -34,15 +34,16 @@ cd into the approved workspace first. --target must be an existing descendant or
     Read-only local text search over records and documentation sources.
   lesson list                          lesson evidence --run-id ID | --mission ID
   lesson propose --file lesson.yaml [--execute]     lesson revoke --id ID [--execute]
-  lesson approve --id ID [--execute --confirm DIGEST]
-    You write each lesson. Approval needs a terminal and lasts 90 days, 180 at most.
+  lesson approve --id ID [--execute [--confirm DIGEST]]
+    You write each lesson. Approval asks for a new code in a terminal and lasts
+    90 days, 180 at most.
   kernel status [--offline]             journal head and projection consistency
   recovery inspect --offline --json     read-only local journal diagnosis
   recovery watch --offline --json [--for SECONDS]
     Read-only stall check. Follows for 1 to 3600 seconds, one line per change.
-  recovery release [--target DIR] [--execute --confirm DIGEST]
+  recovery release [--target DIR] [--execute [--confirm DIGEST]]
     Review and lift the quarantine of a restored or imported project.
-  recovery settle [--target DIR] [--id RECEIPT] [--execute --confirm DIGEST]
+  recovery settle [--target DIR] [--id RECEIPT] [--execute [--confirm DIGEST]]
     List open receipts from an imported copy, or cancel one after a preview.
   runtime status [--offline]            local resource sample and parallel limit
   architecture fitness [--target DIR]   agents capabilities
@@ -117,8 +118,8 @@ cd into the approved workspace first. --target must be an existing descendant or
     Join the accepted diffs of a finished mission in one exact commit, outside the project.
   delivery check --id NAME [--execute]   run the checks of the opt-in on that commit, no network
   delivery commit --id NAME [--execute]
-    Show the whole change and its code. With --execute, type the code in a terminal
-    to put that commit in the current branch. Fast-forward only. Nothing is pushed.
+    Show the whole change. With --execute, type a new code in a terminal to put
+    that commit in the current branch. Fast-forward only. Nothing is pushed.
   delivery reconcile --id NAME [--execute]   finish or explain an interrupted commit
   delivery discard --id NAME [--execute]     close a delivery that has no commit
   delivery revert --id NAME [--file MESSAGE.txt] [--execute]
@@ -162,13 +163,14 @@ cd into the approved workspace first. --target must be an existing descendant or
   harness discover|list|inspect|plan|report     session list|export-handoff|resume|cancel
   control-center start   opens the Workbench, use ui             mcp serve
   intent inspect --file intent.yaml         requirements validate    trace explain --id NODE
-  intent approve|reject --mission ID [--id CHANGE] [--digest HASH --execute]
-    Preview shows the exact text and its digest. Approving a change also needs --successor NEW.
+  intent approve|reject --mission ID [--id CHANGE] [--digest HASH] [--execute]
+    Preview shows the exact text and its digest. --execute asks for a new code in a
+    terminal. Approving a change also needs --successor NEW.
   intent history --mission ID [--json]  requests, changes and decisions, read-only
   graph export      impact plan --path FILE   mission simulate --file graph.yaml --dry-run
   policy explain --action NAME     approval status     tools list|inspect|authorize|invoke
   approval revoke --id delivery-NAME [--execute]
-    Its typed code is refused afterwards. --external records a refusal for a trusted host instead.
+    No code can commit it afterwards. --external records a refusal for a trusted host instead.
   trust inventory|sbom    provenance record|verify --id ID --path FILE    release propose|readiness
   observe status [--offline]            local mission, wave and task totals
   observe watch [--json]                full-screen Mission Control, or one text or JSON reading
@@ -196,7 +198,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   Use --execute only for reviewed operations. It cannot grant restricted authority.
 --target defaults to . after adoption. Input files relative to target. Handoff import reads from workspace.
 Run traffic using node dist/cli.js run in the reviewed sibling. Only agents run, agents inspect and a mission can call a provider.
-Only delivery commit can add a commit to your project, after you type its code. No push or deployment.`;
+Only delivery commit can add a commit to your project, after you type a new code. No push or deployment.`;
 
 export function help(columns: number) {
   return wrapAscii(usage, columns);

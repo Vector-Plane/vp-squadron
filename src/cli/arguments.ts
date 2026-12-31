@@ -125,9 +125,7 @@ function validIntentArgs(raw: string, flags: Record<string, unknown>) {
     Object.keys(flags).every((k) => allowed.includes(k)) &&
     Object.values(flags).every((x) => typeof x !== "string" || x.trim()) &&
     missionName.test(String(flags.mission ?? "")) &&
-    (flags.successor === undefined ||
-      missionName.test(String(flags.successor))) &&
-    (!flags.execute || flags.digest !== undefined)
+    (flags.successor === undefined || missionName.test(String(flags.successor)))
   );
 }
 
@@ -150,7 +148,7 @@ function validLessonArgs(raw: string, flags: Record<string, unknown>) {
     Object.values(flags).every((x) => typeof x !== "string" || x.trim()) &&
     (raw !== "lesson evidence" ||
       (flags["run-id"] === undefined) !== (flags.mission === undefined)) &&
-    (raw !== "lesson approve" || !!flags.execute === !!flags.confirm)
+    (raw !== "lesson approve" || !!flags.execute || !flags.confirm)
   );
 }
 
@@ -436,7 +434,7 @@ export function parseInvocation(argv: string[]) {
     (v.successor !== undefined && raw !== "intent approve")
   )
     return rejectArguments(
-      "Use the documented intent arguments once. Decisions need --execute with the exact --digest.",
+      "Use the documented intent arguments once. A given --digest has to be exact.",
     );
 
   if (
@@ -482,7 +480,7 @@ export function parseInvocation(argv: string[]) {
     (raw === "recovery release" || raw === "recovery settle") &&
     (duplicateOption ||
       positionals.length !== 2 ||
-      !!v.execute !== (v.confirm !== undefined) ||
+      (!v.execute && v.confirm !== undefined) ||
       (raw === "recovery release"
         ? v.id !== undefined
         : v.execute && v.id === undefined) ||
@@ -503,7 +501,7 @@ export function parseInvocation(argv: string[]) {
       ))
   )
     return rejectArguments(
-      `Preview ${raw} first, then repeat with --execute --confirm DIGEST.`,
+      `Preview ${raw} first, then repeat with --execute. --confirm DIGEST is optional there.`,
     );
   if (
     ["encrypt", "identity", "output"].some((k) => v[k] !== undefined) &&
@@ -539,7 +537,7 @@ export function parseInvocation(argv: string[]) {
     return rejectArguments("Use --reason with mission acknowledge.");
   if (/^lesson\b/.test(raw) && (duplicateOption || !validLessonArgs(raw, v)))
     return rejectArguments(
-      "Use the documented lesson arguments once. Approval needs --execute with --confirm DIGEST.",
+      "Use the documented lesson arguments once. --confirm DIGEST is optional with lesson approve --execute.",
     );
   if (/^decision\b/.test(raw)) {
     try {

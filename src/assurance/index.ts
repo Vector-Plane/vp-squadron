@@ -3,6 +3,7 @@ import { revokeApproval } from "./approvals.js";
 import { traceCommand, inspectIntent, decideIntent } from "./intent.js";
 import { budget, refusedPlan, simulate } from "./planning.js";
 import { trust } from "./trust.js";
+import { shownGrant } from "../domain/delivery.js";
 import type { AgentTasks } from "../domain/execution.js";
 import { load, type Data } from "../domain/record.js";
 import { pkg, id, check, digest } from "../policies/files.js";
@@ -150,7 +151,9 @@ export function assurance(
   if (cmd === "approval status")
     return {
       trustedAuthority: "NOT_CONFIGURED",
-      grants: records.filter((r) => r.kind === "Approval").map((r) => r.spec),
+      grants: records
+        .filter((r) => r.kind === "Approval")
+        .map((r) => shownGrant(r.spec)),
     };
   if (cmd === "conformance catalog")
     return load(pkg + "config/governance/conformance.yaml");

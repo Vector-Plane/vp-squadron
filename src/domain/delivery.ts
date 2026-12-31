@@ -201,6 +201,14 @@ export const deliveryPath = (name: string) =>
 // The receipt of the confirmation and of what Git showed afterwards.
 export const grantPath = (name: string) =>
   "governance/approvals/delivery-" + name + ".yaml";
+// The internal binding of a delivery is not a code for anyone, so no answer
+// shows it. An external grant has no delivery and keeps its payload hash.
+const without = (key: string, spec: Data): Data =>
+  Object.fromEntries(Object.entries(spec).filter(([name]) => name !== key));
+export const shownDelivery = (delivery: Delivery) =>
+  without("confirm", delivery);
+export const shownGrant = (spec: Data) =>
+  spec.delivery ? without("payloadHash", spec) : spec;
 const delivered = /^operations\/deliveries\/([^/]+)\.yaml$/;
 export function deliveryAt(path: string, { kind, spec }: Entry) {
   const name = delivered.exec(path)?.[1];

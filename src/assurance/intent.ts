@@ -1,5 +1,11 @@
 import { readFileSync } from "node:fs";
 import { lazySchema } from "../policies/schema.js";
+import {
+  typedInTerminal,
+  unconfirmed,
+  type Confirmation,
+  type Screen,
+} from "../domain/confirmation.js";
 import { type Data } from "../domain/record.js";
 import { check, digest, pkg, id } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
@@ -182,7 +188,9 @@ function record(
   },
   // The successor to create, or the one an imported approval already created.
   next: Data | undefined,
-  confirmsImport?: string,
+  confirmsImport: string | undefined,
+  screen: Screen,
+  confirmation: Confirmation | undefined,
 ) {
   const { mission } = subject;
   const { policyHash } = enforce(db, "mission.plan", mission, { mission });
@@ -204,6 +212,7 @@ function record(
       : "Applies to this digest only. The request stays unchanged",
     principal: "local-operator",
     basis: "LOCAL_CONFIRMATION",
+    ...typedInTerminal,
     independent: false,
     ...(confirmsImport ? { confirmsImport } : {}),
     policyHash,
@@ -211,6 +220,8 @@ function record(
       ? { successor: { mission: next.mission, fingerprint: next.fingerprint } }
       : {}),
   };
+  const open = unconfirmed(screen, confirmation);
+  if (open) return open;
   commit(db, [
     ...(create
       ? [
@@ -232,7 +243,35 @@ function record(
   ]);
   return recorded(decision, false);
 }
+const block = (title: string, value: unknown) => ({
+  title,
+  text: JSON.stringify(value, null, 2),
+});
+function intentScreen(verdict: "APPROVED" | "REJECTED", view: Data): Screen {
+  const { mission, target, digest, compared, request, successor } = view;
+  const answer = verdict === "APPROVED" ? "approve" : "reject";
+  return {
+    command: "intent " + answer,
+    subject: digest,
+    answer,
+    facts: {
+      mission,
+      "applies to": target,
+      digest,
+      ...(successor ? { "successor mission": successor } : {}),
+      ...(view.confirmsImport
+        ? { repeats: "The same decision, which came with an imported copy" }
+        : {}),
+      effect: "Records a final decision on this exact text. Nothing is started",
+    },
+    texts: [
+      ...(compared ? [block("What the change alters", compared)] : []),
+      block("The whole request", request),
+    ],
+  };
+}
 // An operator decision on one exact text. The request itself is never edited.
+// Without a confirmation of its screen it records nothing.
 export function decideIntent(
   db: Journal,
   verdict: "APPROVED" | "REJECTED",
@@ -273,25 +312,30 @@ export function decideIntent(
     : prior.length
       ? successor && requestOf(db.records, successor.mission)
       : o.successor && successorOf(subject, target, o.successor);
+  const view = {
+    target,
+    digest: fingerprint,
+    compared: change ? compare(request, subject) : null,
+    request: content(subject),
+    successor: next?.mission ?? null,
+    confirmsImport: prior.length > 0,
+  };
   if (!o.execute)
     return {
       status: "PREVIEW",
       verdict,
-      target,
-      digest: fingerprint,
-      compared: change ? compare(request, subject) : null,
-      request: content(subject),
-      successor: next?.mission ?? null,
-      confirmsImport: prior.length > 0,
+      ...view,
       next: blocker
-        ? "Name the new mission with --successor, then repeat with --execute and --digest."
-        : "Review the text, then repeat with --execute and --digest.",
+        ? "Name the new mission with --successor, then repeat in a terminal with --execute."
+        : "Review the text, then repeat in a terminal with --execute.",
     };
   return record(
     db,
     { mission, target, fingerprint, status: verdict },
     next,
     prior.length ? importBoundary(db).importId : undefined,
+    intentScreen(verdict, { mission, ...view }),
+    o.confirmation,
   );
 }
 interface Node {

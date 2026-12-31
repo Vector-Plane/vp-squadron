@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Confirmation } from "../domain/confirmation.js";
 import type { Data } from "../domain/record.js";
 import { escaped } from "../delivery/checks.js";
 import {
@@ -17,7 +18,6 @@ import type { FileStatus } from "../delivery/owner.js";
 import { deliveryProgress } from "../delivery/progress.js";
 import type { homes } from "../config/local.js";
 import type { Journal } from "../storage/journal.js";
-import { ask, interactive } from "./confirmation.js";
 import { jsonOutput } from "./output.js";
 
 const quote = (value: unknown) => jsonOutput(String(value));
@@ -65,32 +65,23 @@ export function previewText(view: DeliveryPreview) {
       : []),
     "",
     "Reviewed by you, checked by commands. No independent acceptance exists.",
-    "Confirmation code: " + view.confirm,
   ].join("\n");
 }
 
-async function commit(
+// Shows the screen of a decision and asks for its code.
+export type Owner = <T>(
+  act: (confirmation?: Confirmation) => T,
+) => Promise<T | Data>;
+
+function preview(
   db: Journal,
   home: ReturnType<typeof homes>,
   name: string,
-  { execute, json, terminal }: Record<string, boolean>,
+  json: boolean,
 ) {
-  if (execute && !terminal)
-    return {
-      status: "BLOCKED",
-      reason: "TERMINAL_REQUIRED",
-      detail:
-        "Type the code in an interactive terminal, without CI, --json or --non-interactive",
-    };
   const view = previewDelivery(db, home, name);
   if (view.status === "BLOCKED" || json) return view;
   console.log(previewText(view));
-  if (!execute) return;
-  const typed = await ask(
-    "Type the code to put this commit in your current branch, or press Enter to stop.\n> ",
-  );
-  if (!typed) return { status: "BLOCKED", reason: "NOT_CONFIRMED" };
-  return confirmDelivery(db, home, view, typed);
 }
 
 // One shell word. Git must read it as a path, never as a pattern.
@@ -202,6 +193,7 @@ export async function deliveryCommand(
   home: ReturnType<typeof homes>,
   command: string,
   v: Data,
+  owner: Owner,
 ) {
   const execute = v.execute === true;
   const name = String(v.id ?? nameFor(v.mission));
@@ -222,11 +214,11 @@ export async function deliveryCommand(
           ? check(db, home, name)
           : checkDelivery(db, home, request);
       case "delivery commit":
-        return commit(db, home, name, {
-          execute,
-          json: !!v.json,
-          terminal: interactive(v),
-        });
+        return execute
+          ? owner((confirmation) =>
+              confirmDelivery(db, home, name, confirmation),
+            )
+          : preview(db, home, name, !!v.json);
       case "delivery reconcile":
         return settleDelivery(db, home, request);
       case "delivery discard":

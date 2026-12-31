@@ -9,6 +9,13 @@ import {
 import { basename, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { scopeState, started } from "../adapters/runner/sandbox.js";
+import {
+  typedInTerminal,
+  Unconfirmed,
+  unconfirmed,
+  type Confirmation,
+  type Screen,
+} from "../domain/confirmation.js";
 import { importedThrough } from "../domain/continuity.js";
 import {
   advance,
@@ -45,8 +52,9 @@ export interface CommitRequest {
   id: string;
   // Of the prepared delivery.
   directory: string;
-  // What the operator typed in the terminal.
-  typed: string;
+  // Everything the operator has to see, read again when it is called.
+  screen: () => Screen | Refusal;
+  confirmation?: Confirmation;
   // Read again when it is called. Null when the request is not approved now.
   current: () => Bindings | null;
 }
@@ -106,6 +114,12 @@ class Landing {
 
   #record(next: Delivery, grant: string, result: Data, before: Change[] = []) {
     const { db, name } = this;
+    const prior = db.records.get(grantPath(name))?.spec;
+    // Only a typed code reserves. A grant of an earlier build has no such field.
+    const typed =
+      next.status === "COMMITTING" || prior?.confirmation
+        ? typedInTerminal
+        : {};
     const { mission, commit, policyHash } = next;
     const approval = {
       grantId: "delivery-" + name,
@@ -119,6 +133,7 @@ class Landing {
       singleUse: true,
       principal: "local-operator",
       basis: "LOCAL_CONFIRMATION",
+      ...typed,
       independent: false,
       result,
     };
@@ -318,7 +333,7 @@ function begin(
   db: Journal,
   request: CommitRequest,
   lease: ReturnType<Journal["lease"]>,
-): CommitResult {
+): CommitResult | Unconfirmed {
   const delivery = find(db, request.id);
   if (!delivery) return refuse("DELIVERY_MISSING");
   if (delivery.status !== "READY")
@@ -328,9 +343,11 @@ function begin(
   if (spent) return refuse(spent);
   if (deliveries(db.records).some((d) => unsettled(d.delivery)))
     return refuse("OTHER_DELIVERY_OPEN");
-  const code = confirmationCode(projectOf(db), delivery);
-  if (delivery.confirm !== code || request.typed !== code)
+  if (delivery.confirm !== confirmationCode(projectOf(db), delivery))
     return refuse("CONFIRMATION_MISMATCH");
+  const screen = request.screen();
+  if ("status" in screen) return screen;
+  db.heartbeat(lease);
   const { decision, permitted } = authority(db, delivery);
   if (!permitted) return refuse("POLICY_DENIED");
   const { id: name, directory } = request;
@@ -341,6 +358,8 @@ function begin(
     ? { reason: changed, stale: true }
     : landing.obstacle(false);
   if (!obstacle) {
+    const open = unconfirmed(screen, request.confirmation);
+    if (open) return open;
     landing.reserve(audit(db, decision));
     return landing.finish(false);
   }
@@ -376,8 +395,13 @@ export function leased<T>(
 export function commitDelivery(
   db: Journal,
   request: CommitRequest,
-): CommitResult {
+): CommitResult | Unconfirmed {
   id(request.id);
+  // Without a code there is no lease and no record, only the screen.
+  if (!request.confirmation) {
+    const screen = request.screen();
+    return "status" in screen ? screen : new Unconfirmed(screen);
+  }
   try {
     return leased(db, (lease) => begin(db, request, lease));
   } catch (error) {
@@ -439,7 +463,9 @@ function open(
 // It continues the same grant because the effect is the same commit.
 export async function reconcileDelivery(
   db: Journal,
-  request: Omit<CommitRequest, "typed"> & { execute: boolean },
+  request: Pick<CommitRequest, "id" | "directory" | "current"> & {
+    execute: boolean;
+  },
 ): Promise<CommitResult | Reconciliation> {
   const preview = open(db, request);
   if (!(preview instanceof Landing)) return preview;
