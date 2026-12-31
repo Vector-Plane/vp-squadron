@@ -53,7 +53,9 @@ export const runDirectory = (data: string, root: string, run: string) =>
 // (SQLITE_READONLY_ROLLBACK), or between the commit and its YAML projection.
 const cutShort = (error: unknown) =>
   error instanceof Error &&
-  (/^(?:Missing|Conflicting) projection /.test(error.message) ||
+  (/^(?:Missing|Conflicting) projection .*runbook reconcile/.test(
+    error.message,
+  ) ||
     (error instanceof InterruptedWrite && !error.unsafe));
 
 async function withJournal<T>(

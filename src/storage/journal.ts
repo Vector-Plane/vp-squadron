@@ -75,6 +75,10 @@ export function files(
       return name.endsWith(".yaml") ? [name] : [];
     });
 }
+// A write that stopped after its commit leaves files with the version before
+// it. Any other difference is no sign of that and gets no advice to repair.
+const leftBehind =
+  " is behind the journal, probably because a process stopped during a write, so run squadron runbook reconcile";
 // The bytes yaml() gives for an index. Record paths never need quotes, so the
 // list, which grows with the journal, skips the general serializer.
 function indexBytes(r: Entry) {
@@ -815,8 +819,12 @@ export class Journal implements MissionJournal {
             if (readFileSync(path).equals(bytes)) keep();
             return;
           }
-          const old = repair && before();
-          check(old && same(v, old), "Conflicting projection " + p);
+          const old = before();
+          const behind = old !== undefined && same(v, old);
+          check(
+            repair && behind,
+            "Conflicting projection " + p + (behind ? leftBehind : ""),
+          );
         }
         check(
           repair,

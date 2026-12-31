@@ -400,5 +400,7 @@ Use a single controlling writer. Exports are snapshots and edited YAML cannot ov
 | Large inventory or scan budget | Narrow the product root and review additional exclusions |
 | Blocked route or verification | Inspect reasons and missing observations, use an approved independent handoff |
 | Listener denied | Request local sandbox loopback permission, never expose a public binding |
+| `Conflicting projection` with the advice to reconcile | The file holds the version before the last recorded one, as when a process stops during a write. Run `runbook reconcile`, then `runbook validate`. It writes the file again from the journal and changes no event |
+| `Conflicting projection` without that advice | The file was edited, or the journal lost events. `runbook reconcile` refuses it. Preserve `.squadron` and `runbook` and compare a trusted copy |
 
 See [HTTP](http.md), [portal](portal.md) and [security](../security/README.md).
