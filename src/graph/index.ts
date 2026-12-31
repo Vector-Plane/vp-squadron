@@ -133,6 +133,18 @@ export function dispatchPlan(graph: Graph) {
     serialMinimumWaitMs: total,
   };
 }
+export type Planned = ReturnType<typeof dispatchPlan>["order"][number];
+// The tasks that could take a slot now, in the order of the executor. `busy`
+// ones already have a slot or wait for something else than one.
+export const readyTasks = (
+  order: readonly Planned[],
+  completed: (id: string) => boolean,
+  busy: (id: string) => boolean,
+) =>
+  order.filter(
+    ({ task }) =>
+      !completed(task.id) && !busy(task.id) && task.depends.every(completed),
+  );
 type Machine = "task" | "mission" | "session";
 const edges: Readonly<
   Record<Machine, Readonly<Record<string, readonly string[]>>>

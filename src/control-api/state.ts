@@ -13,6 +13,7 @@ import { decide, enforce, withheld } from "../governance/index.js";
 import { reviewCoverage } from "../specs/index.js";
 import { gates } from "../quality/index.js";
 import { failures } from "../recovery/inspect.js";
+import { TaskReader, taskRecords } from "./task-facts.js";
 
 // No generic record serialization. Project data is untrusted even for a local operator.
 const label = (s: unknown) =>
@@ -56,7 +57,8 @@ export function mayInspect(db: Journal) {
     (action) => decide(db, action, "control-center").decision === "ALLOW",
   );
 }
-function missionProjection(db: Journal, records: Entry[]) {
+// Only a caller that shows the facts of each task passes their reader.
+function missionProjection(db: Journal, records: Entry[], reader?: TaskReader) {
   const read = (name: string): Data =>
     db.records.get(name + ".yaml")?.spec ?? {};
   // Match only the current Maestro writer. Never expose its fence to clients.
@@ -89,8 +91,10 @@ function missionProjection(db: Journal, records: Entry[]) {
           budget.recoveryReserveMs,
           loop.deadlineMs,
         ].every((v) => n(v) !== null);
-      const tasks = ((dag.tasks as Graph["tasks"]) ?? []).map((t) => {
-        const task = read(base + "tasks/" + t.id);
+      const planned = (dag.tasks as Graph["tasks"]) ?? [];
+      const entries = taskRecords(db.records, name, planned);
+      const tasks = planned.map((t) => {
+        const task: Data = entries.get(t.id)?.spec ?? {};
         const attempt = budget.attempts?.[task.attemptId];
         const active =
           executing &&
@@ -132,6 +136,19 @@ function missionProjection(db: Journal, records: Entry[]) {
           resources: t.writes.length,
         };
       });
+      const facts = reader?.read(
+        {
+          mission: name,
+          graph: { ...(dag as Graph), tasks: planned },
+          budget,
+          session: r.spec.session,
+          executing: !!executing && writer.expires > Date.now(),
+          active: new Set(
+            planned.flatMap((t, i) => (tasks[i].activeUntil ? [t.id] : [])),
+          ),
+        },
+        entries,
+      );
       return {
         id: label(name),
         get continuity() {
@@ -139,7 +156,7 @@ function missionProjection(db: Journal, records: Entry[]) {
         },
         state: enumValue(r.spec.state),
         at: date(r.metadata.createdAt),
-        tasks,
+        tasks: tasks.map((task, i) => Object.assign(task, facts?.(planned[i]))),
         waves: dag.waves?.length ?? 0,
         parallel: n(dag.parallel),
         maxAttempts: n(loop.maxAttempts),
@@ -285,7 +302,11 @@ export function snapshot(db: Journal, after: number = 0) {
   const allowed = (action: string) =>
     decide(db, action, "control-center").decision === "ALLOW";
   const ledger = failures(db.events);
-  const missions = missionProjection(db, records).map((mission) => ({
+  const missions = missionProjection(
+    db,
+    records,
+    new TaskReader(db, label),
+  ).map((mission) => ({
     ...mission,
     failure: ledger.current(mission.id),
   }));

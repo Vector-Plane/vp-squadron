@@ -5,6 +5,7 @@ import {
   type Graph,
   type Task,
   dispatchPlan,
+  readyTasks,
   schedule,
 } from "../graph/index.js";
 import { check } from "../policies/files.js";
@@ -59,12 +60,10 @@ export async function dispatch(
 
   const running = () => [...active.values()].map(({ task }) => task);
   const ready = () =>
-    order.filter(
-      ({ task }) =>
-        !completed.has(task.id) &&
-        !active.has(task.id) &&
-        !held.has(task.id) &&
-        task.depends.every((id) => completed.has(id)),
+    readyTasks(
+      order,
+      (id) => completed.has(id),
+      (id) => active.has(id) || held.has(id),
     );
   // Asks for one ready task after another, in planned order.
   function barriers() {
