@@ -18,15 +18,33 @@ export const reads = [
   "git.read",
 ];
 
+function permitHistoryExport(
+  db: Journal,
+  resource: string,
+  encrypted: boolean,
+) {
+  for (const action of [...reads, "handoff.export", "data.export"])
+    enforce(db, action, resource);
+  exportableHistory(db.events, retention(db), encrypted);
+}
+
 export function authorizeHistoryExport(
   db: Journal,
   resource: string,
   encrypted = false,
 ) {
-  for (const action of [...reads, "handoff.export", "data.export"])
-    enforce(db, action, resource);
-  exportableHistory(db.events, retention(db), encrypted);
+  permitHistoryExport(db, resource, encrypted);
   db.current();
+}
+
+// Whether a plaintext export can be offered now. The export checks again.
+export function mayExportHistory(db: Journal, resource: string) {
+  try {
+    permitHistoryExport(db, resource, false);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function dataStatus(db: Pick<Journal, "root" | "records">) {

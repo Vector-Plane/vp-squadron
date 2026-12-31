@@ -23,6 +23,7 @@ import {
 import { openCommand } from "../domain/continuity.js";
 import { Farewell, ServiceMonitor, type Mode } from "./mode.js";
 import { ServiceKey, random } from "./pairing.js";
+import { mayExportHistory } from "../backup/inventory.js";
 import { bundle } from "../runbook/index.js";
 import { refreshPlan } from "../hosts/index.js";
 import { workbenchAsset, ensureWorkbench } from "./assets.js";
@@ -127,6 +128,10 @@ async function perform(
       error: "Restricted by project policy",
       decision: decision.decision,
     });
+  // An export covers the whole history, so it needs every reading too.
+  // Refused before the command is recorded.
+  if (action === "handoff" && !mayExportHistory(db, action))
+    return json(res, 403, { error: "Restricted by project policy" });
   if (marking)
     try {
       const { status, sequence } = acknowledge(

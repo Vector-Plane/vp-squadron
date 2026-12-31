@@ -44,6 +44,10 @@ const labels: Record<string, [string, string]> = {
   DETECTED: ["Detected", "Detectada"],
   NOT_FOUND: ["Not found", "Não encontrada"],
   UNVERIFIED: ["Unverified", "Não verificada"],
+  NOT_ALLOWED: [
+    "Not allowed by the project policy",
+    "Não permitido pela política do projeto",
+  ],
   NOT_APPLICABLE: ["Not applicable", "Não se aplica"],
   APPROVED_SCOPE: ["Approved scope", "Escopo aprovado"],
   REPOSITORY_MODE: ["Repository mode", "Modo repositório"],

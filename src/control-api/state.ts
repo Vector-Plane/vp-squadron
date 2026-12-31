@@ -1,7 +1,7 @@
 import { continuityView } from "../domain/continuity.js";
 import { currentSettings, homes, version } from "../config/local.js";
 import { portfolio } from "../workspace/index.js";
-import { dataStatus } from "../backup/inventory.js";
+import { dataStatus, mayExportHistory } from "../backup/inventory.js";
 import { storage } from "../config/doctor.js";
 import type { Journal } from "../storage/journal.js";
 import { schedule, type Graph } from "../graph/index.js";
@@ -29,6 +29,8 @@ const date = (s: unknown) =>
     : null;
 const hash = (s: unknown) =>
   typeof s === "string" && /^[0-9a-f]{64}$/.test(s) ? s.slice(0, 12) : null;
+const withheld = "NOT_ALLOWED";
+
 // The event tail spans resource categories. Partial filtering cannot safely
 // distinguish all correlations, so withhold the aggregate on a narrower deny.
 export function mayInspect(db: Journal) {
@@ -260,8 +262,10 @@ export function snapshot(db: Journal, after: number = 0) {
   const read = (name: string): Data =>
     db.records.get(name + ".yaml")?.spec ?? {};
   const manifest = read("manifest");
+  // The commit comes from Git, and a backup covers every reading, Git included.
+  const git = decide(db, "git.read", "repository").decision === "ALLOW";
   const c = currentSettings(),
-    store = dataStatus(db),
+    store = git ? dataStatus(db) : null,
     registry = portfolio(homes().data, db.root);
   const member = registry.projects.find(
     (p) => p.current && p.project === manifest.project,
@@ -312,7 +316,9 @@ export function snapshot(db: Journal, after: number = 0) {
       id: label(manifest.project),
       protocol: label(manifest.protocol),
       classification: enumValue(coverage.classification),
-      revision: hash(coverage.revision) ?? label(coverage.revision),
+      revision: git
+        ? (hash(coverage.revision) ?? label(coverage.revision))
+        : withheld,
       source: hash(coverage.fingerprint),
       files: n(coverage.coverage?.eligible),
       excluded: n(coverage.coverage?.excluded),
@@ -331,14 +337,17 @@ export function snapshot(db: Journal, after: number = 0) {
       retentionDays: c?.retentionDays ?? 30,
       freeMiB: Math.floor(disk.freeBytes / 1048576),
       writable: disk.writable ? "YES" : "NO",
-      backupReceipts: store.snapshotsRecorded,
-      lastBackup: date(store.lastSnapshotAt) ?? "No receipt",
-      encryption: store.encryption,
-      lastRestore:
-        date(
-          [...db.records].findLast(([p]) => p.startsWith("data/restore"))?.[1]
-            .metadata.createdAt,
-        ) ?? "No receipt",
+      backupReceipts: store?.snapshotsRecorded ?? withheld,
+      lastBackup: store
+        ? (date(store.lastSnapshotAt) ?? "No receipt")
+        : withheld,
+      encryption: store?.encryption ?? withheld,
+      lastRestore: store
+        ? (date(
+            [...db.records].findLast(([p]) => p.startsWith("data/restore"))?.[1]
+              .metadata.createdAt,
+          ) ?? "No receipt")
+        : withheld,
     },
     platform: {
       node: process.versions.node,
@@ -440,7 +449,7 @@ export function snapshot(db: Journal, after: number = 0) {
       resume: allowed("mission.resume"),
       pause: allowed("mission.pause"),
       refresh: allowed("host.read") && allowed("harness.read"),
-      handoff: allowed("handoff.export"),
+      handoff: mayExportHistory(db, "control-center"),
       acknowledge: allowed("report.write"),
     },
     events: page.map((e) => ({

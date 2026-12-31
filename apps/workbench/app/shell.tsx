@@ -14,6 +14,7 @@ import type { View, RequestPort } from "./types";
 import { when } from "./types";
 import { Records } from "./views";
 import { Missions } from "./mission";
+import { human } from "./labels";
 import { entries, entryOf, pageOf, topics } from "./entries";
 import { useActions } from "./actions";
 import { fresh, serviceName, ServiceNotice, type Service } from "./service";
@@ -101,6 +102,11 @@ export default function Shell({
   const active = entry
     ? ["activity", "environment"].includes(page) || allowed(page)
     : !entryOf(page) && allowed(page);
+  // A known surface that the service left out. Sharing needs --live instead.
+  const refused =
+    page !== "sharing" &&
+    topics.some(([, surface]) => surface === page) &&
+    !s.modules.some((m) => m.id === page);
   const t = (en: string, br: string) => (pt ? br : en);
   const alerts = s.missions
     .filter(
@@ -484,9 +490,12 @@ export default function Shell({
             </p>
           )}
           {!active ? (
-            <a href="#overview">
-              {t("Return to missions", "Voltar às missões")}
-            </a>
+            <>
+              {refused && <p>{human("NOT_ALLOWED", pt)}</p>}
+              <a href="#overview">
+                {t("Return to missions", "Voltar às missões")}
+              </a>
+            </>
           ) : pages[page] ? (
             page === "squad-room" ? (
               <div className="room-frame">{pages[page]()}</div>
