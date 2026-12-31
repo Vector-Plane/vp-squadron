@@ -294,6 +294,10 @@ When nothing can be sent, the call goes on without it, and `context.summary.omit
 
 A policy that denies `mission.inspect` or `docs.read` is not an omission. It refuses the call with `SUMMARY_DENIED`. The records of the plan and of the call keep the line IDs, the size and the digest of the text, not the text. Facts that came with an import are left out, and `imported` counts them.
 
+### Tasks for an editor chat
+
+This option is under construction and off by default.
+
 ### Lessons for agents
 
 With `context: { lessons: true }` in the opt-in, an agent also receives the [lessons that you approved](../resolver.md#keep-lessons-from-finished-work). A lesson is sent when it is `ACTIVE`, one of its `appliesTo` files is offered to that agent, and the revision of the run, with the accepted diffs, still holds the approved bytes of all its files. At most 6 lessons and 8192 bytes are sent, in the order of their IDs. They are added after the prompt as data. They change no path, cost, time or review.

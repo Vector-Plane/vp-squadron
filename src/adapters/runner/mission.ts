@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readiness, requestPath } from "../../assurance/history.js";
 import type { homes } from "../../config/local.js";
+import { isChatTask, maxChatText } from "../../domain/chat.js";
 import {
   reachOf,
   withoutText,
@@ -29,6 +30,7 @@ import { sharePolicy } from "../../governance/index.js";
 import { check, digest, safe } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import { Authorization, promptSize } from "./authorization.js";
+import { chatOffer, chatRequest } from "./chat.js";
 import { Consent } from "./consent.js";
 import { execute, prepare } from "./execution.js";
 import { runDirectory } from "./index.js";
@@ -118,6 +120,12 @@ class ProjectRuns {
       ...{ program, limits, choice, authorization, blockers, launch, text },
       plan: { ...plan, wallMs },
     };
+  }
+  chat(task: AgentTask) {
+    const limits = this.limits();
+    return typeof limits === "string"
+      ? limits
+      : chatRequest(this.db, limits, this.consent, task);
   }
   // The exact accepted bytes, or the reason to refuse.
   accepted({ inputs }: Pick<RunRequest, "inputs">) {
@@ -264,15 +272,18 @@ class RunnerTasks implements AgentTasks {
   ) {
     const { runs } = this;
     const { root } = runs.db;
-    const resolved = runs.resolve(task, provider, {
-      ...{ run: "planned-" + task.id, mission: start.mission },
-    });
+    const resolved = isChatTask(task)
+      ? runs.chat(task)
+      : runs.resolve(task, provider, {
+          ...{ run: "planned-" + task.id, mission: start.mission },
+        });
     if (typeof resolved === "string")
       return {
         ...{ blockers: [resolved], unmeasured: resolved },
         ceilingMicroUsd: 0,
       };
     const { text, limits } = resolved;
+    const chat = "chat" in resolved ? resolved.chat : null;
     const plan = {
       blockers: resolved.blockers.map(String),
       ceilingMicroUsd: resolved.plan.ceilingMicroUsd,
@@ -280,6 +291,7 @@ class RunnerTasks implements AgentTasks {
     };
     const without = (unmeasured: string) => ({
       ...{ ...plan, unmeasured },
+      ...(chat ? { chat: chatOffer(chat) } : {}),
       blockers: [...plan.blockers, unmeasured],
     });
     try {
@@ -296,8 +308,11 @@ class RunnerTasks implements AgentTasks {
       const input =
         text &&
         assemblePrompt(limits, text, context, lessons?.sent, textOf(summary));
+      if (chat && input && input.length > maxChatText)
+        plan.blockers.push("CHAT_TEXT_TOO_LONG");
       const shown = {
         ...plan,
+        ...(chat ? { chat: chatOffer(chat, input) } : {}),
         ...(input ? { inputBytes: Buffer.byteLength(input) } : {}),
         ...(lessons ? { lessons } : {}),
         ...(summary ? { summary } : {}),

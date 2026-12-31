@@ -25,6 +25,7 @@ export const reasons = {
     // Not recorded. An imported task was started and names no attempt.
     "ATTEMPT_MISSING",
     "REQUEST_NOT_READY",
+    "CHAT_WORK",
   ],
   provider: ["QUOTA", "UNAVAILABLE", "AUTH", "LOGIN_LEAKED"],
   run: [
@@ -78,6 +79,8 @@ export const reasons = {
     "RUN_ID_USED",
     "UNKNOWN_AGENT",
     "AGENT_NOT_IN_OPT_IN",
+    "CHAT_NOT_IN_OPT_IN",
+    "CHAT_TEXT_TOO_LONG",
     "BASE_REVISION_CHANGED",
     "CONTEXT_UNAVAILABLE",
     "INPUT_UNAVAILABLE",
@@ -145,6 +148,10 @@ export const blockers: Readonly<Record<string, string>> = {
   INVALID_QUESTION: "INVALID_QUESTION",
   INVALID_AGENT_TASK: "INVALID_AGENT_TASK",
   AGENT_TASKS_UNAVAILABLE: "AGENT_TASKS_UNAVAILABLE",
+  CHAT_MUST_BE_ALONE: "CHAT_MUST_BE_ALONE",
+  ONE_CHAT_TASK: "ONE_CHAT_TASK",
+  CHAT_NEEDS_SELECTED_FILES: "CHAT_NEEDS_SELECTED_FILES",
+  CHAT_HAS_NO_LIMITS: "CHAT_HAS_NO_LIMITS",
 };
 export const planned = [
   "mission.plan",

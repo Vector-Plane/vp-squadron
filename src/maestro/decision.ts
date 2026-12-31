@@ -3,6 +3,7 @@ import {
   unconfirmed,
   type Confirmation,
 } from "../domain/confirmation.js";
+import { blocksWork, chatWork, isChatTask } from "../domain/chat.js";
 import { answerReason } from "./answer-reason.js";
 import { decisionScreen } from "./decision-screen.js";
 import {
@@ -10,7 +11,6 @@ import {
   decisionPath,
   lessonsReceived,
   summaryReceived,
-  openRun,
   runPath,
   subjectDigest,
   attemptMissing,
@@ -36,6 +36,9 @@ export interface Pending {
   run: string | null;
   subject: Subject;
   answers: string[];
+  // What an earlier build asked about this attempt of a chat task. It can be
+  // rejected there, and that answer stays valid here.
+  earlier?: Subject[];
 }
 
 export function pending(
@@ -50,11 +53,20 @@ export function pending(
   const later = records.get("operations/budgets/" + mission + ".yaml")?.spec
     .holds?.[id];
   const missing = !!recorded && attemptMissing(recorded);
+  const planned = (get("dag") as Graph | undefined)?.tasks.find(
+    (t) => t.id === id,
+  );
+  // An earlier build held it for another reason. Only the chat can go on.
+  const chat =
+    recorded?.state === "ASSIGNED" && !!planned && isChatTask(planned);
   const task = missing
     ? { ...recorded, hold: "DECIDE", reason: "ATTEMPT_MISSING" }
-    : recorded?.state === "ASSIGNED" && later?.attemptId === recorded.attemptId
-      ? { ...recorded, hold: later.hold, reason: later.reason }
-      : recorded;
+    : chat
+      ? { ...recorded, hold: "CHAT", reason: chatWork }
+      : recorded?.state === "ASSIGNED" &&
+          later?.attemptId === recorded.attemptId
+        ? { ...recorded, hold: later.hold, reason: later.reason }
+        : recorded;
   const plan = get("mission");
   const loop = get("loop");
   if (!task?.hold || !plan || !loop) return null;
@@ -77,14 +89,22 @@ export function pending(
   });
   const hash = (value: unknown) => digest(JSON.stringify(value));
   if (task.state === "READY") {
-    const { decide } = (get("dag") as Graph).tasks.find((t) => t.id === id)!;
+    const { decide } = planned!;
     const options = Object.keys(decide?.options ?? {});
     return on("QUESTION", hash(decide ?? null), [...options, "reject"]);
   }
   if (missing) return on("RETRY", hash(null), []);
   // Refused before its reservation. A resume tries again by itself.
-  if (task.state === "ASSIGNED")
-    return on("RETRY", hash(task.reason), ["reject"]);
+  if (task.state === "ASSIGNED") {
+    const waits = on("RETRY", hash(task.reason), ["reject"]);
+    if (!chat) return waits;
+    // It writes its reason in the task, or beside it when the task was held.
+    const asked = later?.attemptId === recorded.attemptId ? [later.reason] : [];
+    const earlier = [recorded.reason, ...asked]
+      .filter((reason) => reason !== chatWork)
+      .map((reason) => ({ ...waits.subject, content: hash(reason) }));
+    return { ...waits, earlier };
+  }
   if (!spec) return on("RETRY", hash(null), [], "RUN_MISSING");
   if (task.hold === "REVIEW") {
     const again = attemptsLeft(task, loop);
@@ -93,13 +113,16 @@ export function pending(
   }
   const { run, status, reason, costBasis, costMicroUsd } = spec;
   const content = hash([run, status, reason, costBasis, costMicroUsd]);
-  if (openRun(spec)) return on("RETRY", content, [], "SETTLE_COST_FIRST");
+  if (blocksWork(spec)) return on("RETRY", content, [], "SETTLE_COST_FIRST");
   const again = attemptsLeft(task, loop);
   return on("RETRY", content, [...(again ? ["retry"] : []), "reject"]);
 }
 
 // The recorded answer to exactly this subject. Silence is never an answer.
-export function answerTo(records: Records, waits: Pending) {
+export function answerTo(
+  records: Records,
+  waits: Pending,
+): { subject: string; answer: string } | null {
   const subject = subjectDigest(waits.subject);
   const record = records.get(decisionPath(subject));
   const { spec } = record ?? {};
@@ -108,7 +131,18 @@ export function answerTo(records: Records, waits: Pending) {
     spec.reviewer === "OPERATOR" &&
     waits.answers.includes(spec.answer)
     ? { subject, answer: String(spec.answer) }
-    : null;
+    : givenUp(records, waits);
+}
+function givenUp(
+  records: Records,
+  { earlier = [] }: Pending,
+): ReturnType<typeof answerTo> {
+  for (const subject of earlier) {
+    const wait = { hold: "DECIDE", reason: "", run: null, subject } as const;
+    const found = answerTo(records, { ...wait, answers: ["reject"] });
+    if (found) return found;
+  }
+  return null;
 }
 
 export function waiting(records: Records, mission: string, graph: Graph) {
@@ -231,6 +265,11 @@ export function decideTask(
           next: "The record of this task names no attempt, so it cannot be decided or resumed. Repeat the work in a new mission",
         }
       : {}),
+    ...(waits.hold === "CHAT"
+      ? {
+          next: "This task waits for an editor chat. Answer reject to give it up. The mission then needs mission resume",
+        }
+      : {}),
     question: dag.tasks.find((t) => t.id === task)?.decide ?? null,
     ...(kind === "DIFF"
       ? {
@@ -276,6 +315,11 @@ export function decideTask(
     return blocked("STALE_OR_WRONG_DIGEST", view);
   if (!options.answer || !waits.answers.includes(options.answer))
     return blocked("ANSWER_NOT_OFFERED", view);
+  const before = answerTo(db.records, waits);
+  if (before && before.subject !== subject)
+    return before.answer === options.answer
+      ? { version: 1, status: "UNCHANGED", answer: before.answer, ...view }
+      : blocked("ALREADY_DECIDED", { answer: before.answer, ...view });
   const path = decisionPath(subject);
   const prior = db.records.get(path)?.spec;
   if (prior)

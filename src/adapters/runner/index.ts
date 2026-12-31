@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { privateDirectory, type homes } from "../../config/local.js";
 import { typedInTerminal, unconfirmed } from "../../domain/confirmation.js";
+import { notCounted } from "../../domain/chat.js";
 import type { Data } from "../../domain/record.js";
 import { check, digest, id } from "../../policies/files.js";
 import {
@@ -15,6 +16,7 @@ import { InterruptedWrite } from "../../storage/interrupted.js";
 import { caughtUp } from "../../storage/caught-up.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
+import { chatOffer } from "./chat.js";
 import { Consent, runName } from "./consent.js";
 import {
   consentScreen,
@@ -41,7 +43,7 @@ import { assemblePrompt } from "./prompt.js";
 import { started } from "./sandbox.js";
 import { countFiles, notInCommit } from "./repository.js";
 import { namedFiles, sourcesOf } from "./sources.js";
-import { isSettled, usd } from "./usage.js";
+import { isSettled, notMetered, usd } from "./usage.js";
 import { Worktree, type Change } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
@@ -320,6 +322,7 @@ export async function allowProject(root: string, options: Data, home: Homes) {
         notInJournalMicroUsd: spent.notInJournalMicroUsd,
         operatorLimitMicroUsd: spent.operatorLimitMicroUsd,
         operatorCommittedMicroUsd: spent.operatorCommittedMicroUsd,
+        notCounted,
         knownRuns: spent.entries.size,
         unresolvedRuns: spent.unresolved,
         openCosts: openCosts(spent.entries, spent.recorded),
@@ -334,6 +337,7 @@ export async function allowProject(root: string, options: Data, home: Homes) {
       // Protected all the same. A name with a typing error shows here.
       protectNotInCommit: notInCommit(root, limits.protect),
       agents: limits.agents,
+      ...(limits.chat ? { chat: chatOffer(limits.chat) } : {}),
       context: limits.context,
       // These commands run the code that an agent wrote, inside the sandbox.
       delivery: limits.delivery,
@@ -400,6 +404,7 @@ export async function settleRun(root: string, options: Data, home: Homes) {
           if (!consent.historyKept(db)) return "JOURNAL_HISTORY_CHANGED";
           if (!first) return "UNKNOWN_RUN";
           if (found.length > 1) return "AMBIGUOUS_RUN";
+          if (first.entry.basis === notMetered) return "COST_NOT_METERED";
           if (["MEASURED", "NOT_STARTED"].includes(first.entry.basis))
             return "COST_ALREADY_SETTLED";
           return active(first.entry) ? "RUN_STILL_ACTIVE" : null;

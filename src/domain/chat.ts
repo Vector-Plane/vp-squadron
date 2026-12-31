@@ -1,0 +1,62 @@
+import { isAgentTask, openRun } from "./execution.js";
+import type { Data } from "./record.js";
+import type { Task } from "../graph/index.js";
+
+// A task that a person hands to the chat of an editor. Squadron starts no
+// program for it, enforces nothing while the chat works and learns no cost.
+
+export const chatProvider = "chat";
+// Its agent section has no budget, total or time limit, because nobody could
+// apply them. Read those only from another agent task.
+export const isChatTask = (task: Task): boolean =>
+  isAgentTask(task) &&
+  Array.isArray(task.agent.providers) &&
+  task.agent.providers.includes(chatProvider);
+
+// The chats that can be chosen, and the company that each one belongs to.
+export const chats = {
+  "claude-code": { name: "Claude Code (VS Code or Cursor)", by: "Anthropic" },
+  copilot: { name: "Copilot (VS Code)", by: "GitHub" },
+  cursor: { name: "Cursor (Grok Build)", by: "SpaceXSI" },
+} as const;
+export type ChatClient = keyof typeof chats;
+export const chatClients = Object.keys(chats) as ChatClient[];
+export const described = (clients: readonly ChatClient[]) =>
+  clients.map((client) => ({ client, ...chats[client] }));
+
+export const chatMinutes = { default: 60, max: 240 };
+// Below the only output limit that the documentation of a client states.
+export const maxChatText = 40_000;
+
+// Why the task waits. It never changes, so an answer to it stays valid.
+export const chatWork = "CHAT_WORK";
+export const chatRisk =
+  "editor chat in a separate copy, not isolated; its diff is never applied";
+export const guidedNotice =
+  "Worked in an editor chat. Squadron guided it and checked the returned files. It enforced nothing while the agent worked.";
+export const notCounted = "Chat work is not counted.";
+
+// What the plan says about such a task before the operator hands it over.
+export const guided = {
+  execution: "GUIDED",
+  enforcement: "NOT_ENFORCED",
+  allowedPaths: "CHECKED_ON_RETURN",
+  costBasis: "NOT_METERED",
+  notice: guidedNotice,
+} as const;
+export type ChatOffer = typeof guided & {
+  clients: ReturnType<typeof described>;
+  maxMinutes: number;
+  // Of the whole text that the chat reads. Null when it was not measured.
+  textCharacters: number | null;
+  maxTextCharacters: number;
+};
+
+export const isGuided = ({ execution }: Data) => execution === "GUIDED";
+// Whether an open run stops other agent work. The cost of a guided one is never
+// known, so waiting for it would stop the work for good. The journal compares
+// openRun() with its checkpoints, so that rule stays as it is.
+export const blocksWork = (run: Data) => openRun(run) && !isGuided(run);
+// Whether files may still reach a provider under this run.
+export const mayStillSend = (run: Data) =>
+  isGuided(run) ? run.status === "RESERVED" : openRun(run);

@@ -7,6 +7,11 @@ import {
   type CheckSettings,
 } from "../../delivery/check-settings.js";
 import { lazySchema } from "../../policies/schema.js";
+import {
+  chatClients,
+  chatMinutes,
+  type ChatClient,
+} from "../../domain/chat.js";
 import { agentOptIn as optInFile } from "../../domain/execution.js";
 import { load, type Data } from "../../domain/record.js";
 import { digest, safe } from "../../policies/files.js";
@@ -26,6 +31,21 @@ const model = {
     model: { type: "string", pattern: "^[A-Za-z0-9][\\w.-]{0,63}$" },
     // Accepts a program that cannot stop itself at the call ceiling.
     allowUncapped: { type: "boolean" },
+  },
+};
+// Every chat is named. Absent or empty, the settings are refused.
+const chat = {
+  type: "object",
+  additionalProperties: false,
+  required: ["clients"],
+  properties: {
+    clients: {
+      type: "array",
+      minItems: 1,
+      uniqueItems: true,
+      items: { type: "string", enum: chatClients },
+    },
+    maxMinutes: { type: "integer", minimum: 1, maximum: chatMinutes.max },
   },
 };
 const optInSchema = lazySchema({
@@ -72,7 +92,7 @@ const optInSchema = lazySchema({
     agents: {
       type: "object",
       additionalProperties: false,
-      properties: { claude: model, codex: model },
+      properties: { claude: model, codex: model, chat },
     },
     // Text from the journal that may go to the provider. Off unless stated.
     context: {
@@ -102,6 +122,8 @@ export interface OptIn {
   agents: Partial<
     Record<AgentProgram["id"], { model: string; allowUncapped?: boolean }>
   >;
+  // Null: no task may go to the chat of an editor.
+  chat: { clients: ChatClient[]; maxMinutes: number } | null;
   context: { decisions: boolean; lessons: boolean; proposals: boolean };
   // Null: no delivery can become ready.
   delivery: CheckSettings | null;
@@ -156,11 +178,14 @@ export function optIn(root: string): OptIn | string {
   const delivery = checkSettings({ checks, dependencies: dependencies ?? [] });
   if (!delivery && (checks ?? dependencies)) return "PROJECT_OPT_IN_INVALID";
   if (!v.enabled) return "PROJECT_OPT_IN_DISABLED";
+  const { chat, ...agents } = v.agents;
   return {
     ...(v as Pick<
       OptIn,
-      "data" | "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
+      "data" | "maxWallMs" | "maxOutputBytes" | "paths" | "require"
     >),
+    agents,
+    chat: chat ? { maxMinutes: chatMinutes.default, ...chat } : null,
     context: {
       ...noJournalText,
       ...v.context,

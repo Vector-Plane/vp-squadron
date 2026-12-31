@@ -1,6 +1,7 @@
 import type { Graph, Task } from "../graph/index.js";
 import { digest } from "../policies/files.js";
 import type { Change, Lease, ProjectView } from "./journal.js";
+import type { ChatOffer } from "./chat.js";
 import type { Data, Entry } from "./record.js";
 
 // Runs one task from its recorded state. The task record is the only result, so
@@ -10,7 +11,7 @@ export interface TaskExecutor {
 }
 
 // Why a task waits for the operator while independent work continues.
-export type Hold = "REVIEW" | "SETTLE_COST" | "DECIDE";
+export type Hold = "REVIEW" | "SETTLE_COST" | "DECIDE" | "CHAT";
 export type TaskEnd =
   | { end: "DONE" }
   | { end: "HELD"; hold: Hold }
@@ -200,6 +201,8 @@ export interface AgentTasks {
           reasonFits?: boolean;
         }
       | SummaryOmitted;
+    // Only for a task of an editor chat.
+    chat?: ChatOffer;
   };
   // The part of prepare that starts no agent program and writes nothing.
   refusal(run: RunRequest): string | null;

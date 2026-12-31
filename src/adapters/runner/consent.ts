@@ -11,6 +11,7 @@ import {
   bases,
   maxMicroUsd,
   newer,
+  notMetered,
   windows,
   type Entries,
   type Entry,
@@ -150,6 +151,21 @@ export function runName(value: string) {
   const [, journal, run] = /^run:([0-9a-f]{64}):(.*)$/.exec(value) ?? [];
   return journal ? unnamed(journal, id(run!)) : id(value);
 }
+
+// What the private record keeps. Never the work of an editor chat: an earlier
+// build would refuse the whole file and stop every project.
+const kept = (
+  entries: Entries,
+  before: Record<string, Entry> = {},
+  after: Record<string, Entry> = {},
+) =>
+  Object.fromEntries(
+    Object.entries({
+      ...before,
+      ...Object.fromEntries(entries),
+      ...after,
+    }).filter(([key]) => entries.get(key)?.basis !== notMetered),
+  );
 
 function upgrade(held: Parameters<typeof wellFormedFirst>[0]): Held {
   check(wellFormedFirst(held), "Unreadable agent consent record");
@@ -348,25 +364,22 @@ export class Consent {
       optInDigest: null,
       point: { sequence: db.seq, digest: db.events.at(-1)!.spec.digest },
       next: null,
-      runs: Object.fromEntries(entries),
+      runs: kept(entries),
     };
   }
   // The intent is stored first, so an interruption before the commit leaves a
   // mark that the journal does not contain.
   around(db: Journal, entries: Entries, move: Movement, commit: () => void) {
+    check(move.entry.basis !== notMetered, "Chat work has no cost to keep");
     const held = this.#read(this.#file) ?? this.#fresh(db, entries);
-    const kept = this.#contained(db, held);
+    const contained = this.#contained(db, held);
     if (move.revoke) held.optInDigest = null;
     const save = (entry: Entry, next: string | null) => {
       const { point } = this.#fresh(db, entries);
       this.#write({
         ...held,
-        ...(kept ? { point, next } : {}),
-        runs: {
-          ...held.runs,
-          ...Object.fromEntries(entries),
-          [move.key]: entry,
-        },
+        ...(contained ? { point, next } : {}),
+        runs: kept(entries, held.runs, { [move.key]: entry }),
       });
     };
     // Only a confirmed reservation can have started a program.
@@ -378,10 +391,7 @@ export class Consent {
   // For a run that the journal does not hold.
   amend(db: Journal, entries: Entries, key: string, entry: Entry) {
     const held = this.#read(this.#file) ?? this.#fresh(db, entries);
-    this.#write({
-      ...held,
-      runs: { ...held.runs, ...Object.fromEntries(entries), [key]: entry },
-    });
+    this.#write({ ...held, runs: kept(entries, held.runs, { [key]: entry }) });
   }
   setLimit(change: Partial<Omit<Limit, "version">>) {
     this.#store(this.#limit, { ...this.book().limit, ...change });

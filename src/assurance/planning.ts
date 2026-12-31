@@ -10,6 +10,7 @@ import {
   type AgentTask,
   type AgentTasks,
 } from "../domain/execution.js";
+import { isChatTask } from "../domain/chat.js";
 import { entry, type Data } from "../domain/record.js";
 import {
   type Graph,
@@ -56,21 +57,40 @@ function malformed({ decide }: Task) {
     ? null
     : "INVALID_QUESTION";
 }
-function malformedAgent({ agent }: AgentTask) {
-  const { providers, prompt, paths, budgetUsd, totalUsd, wallMs } = agent;
+function wellFormedWork({ agent }: AgentTask) {
+  const { providers, prompt, paths } = agent;
   const { reach = "selected", files = [] } = agent;
-  return strings(providers) &&
+  return (
+    strings(providers) &&
     strings(paths) &&
     ["selected", "commit"].includes(reach) &&
     (!files.length || strings(files)) &&
-    typeof prompt === "string" &&
+    typeof prompt === "string"
+  );
+}
+// Every rule that the task of an editor chat breaks. Nobody would apply a limit
+// to it, and a whole revision would bring files that no agent is offered.
+function malformedChat(task: AgentTask, g: Graph): string[] {
+  if (!wellFormedWork(task)) return ["INVALID_AGENT_TASK"];
+  const { agent } = task;
+  const limits = [agent.budgetUsd, agent.totalUsd, agent.wallMs];
+  return [
+    agent.providers.length > 1 && "CHAT_MUST_BE_ALONE",
+    g.tasks.filter(isChatTask).length > 1 && "ONE_CHAT_TASK",
+    reachOf(task) === "commit" && "CHAT_NEEDS_SELECTED_FILES",
+    limits.some((limit) => limit !== undefined) && "CHAT_HAS_NO_LIMITS",
+  ].filter((reason) => reason !== false);
+}
+function malformedAgent(task: AgentTask): string[] {
+  const { budgetUsd, totalUsd, wallMs } = task.agent;
+  return wellFormedWork(task) &&
     money(budgetUsd) &&
     (totalUsd === undefined || money(totalUsd)) &&
     Number.isInteger(wallMs) &&
     wallMs >= 1000 &&
     wallMs <= maxAgentWallMs
-    ? null
-    : "INVALID_AGENT_TASK";
+    ? []
+    : ["INVALID_AGENT_TASK"];
 }
 
 // What the operator reviewed for this task: its limits, its prompt and the
@@ -111,13 +131,15 @@ function inspectAgents(
     const question = malformed(t);
     if (question) add(question);
     if (!isAgentTask(t)) continue;
-    const invalid = malformedAgent(t);
-    if (invalid) {
-      add(invalid);
+    const chat = isChatTask(t);
+    const invalid = chat ? malformedChat(t, g) : malformedAgent(t);
+    if (invalid.length) {
+      invalid.forEach(add);
       continue;
     }
     if (!agents) add("AGENT_TASKS_UNAVAILABLE");
-    if (t.agent.wallMs + agentMarginMs >= maxWallMs)
+    // Its work happens while the mission is suspended and its clock stands still.
+    if (!chat && t.agent.wallMs + agentMarginMs >= maxWallMs)
       add("Minimum workload exceeds budget");
     // A mission starts with the first provider. The others are alternatives.
     const planned = agents?.plan(t, t.agent.providers[0], {
@@ -136,6 +158,7 @@ function inspectAgents(
       ...(planned?.summary ? { summary: planned.summary } : {}),
       // Each of them can receive the files, and the code of `startsFrom`.
       providers: t.agent.providers,
+      ...(planned?.chat ? { chat: planned.chat } : {}),
       ...(startsFrom.length ? { startsFrom } : {}),
       ...(context.length ? { context } : {}),
     });

@@ -1,6 +1,7 @@
 import type { Data, Entry } from "./record.js";
 import type { MissionJournal } from "./journal.js";
 import { schedule, type Graph } from "../graph/index.js";
+import { mayStillSend } from "./chat.js";
 import { attemptMissing, openRun } from "./execution.js";
 
 type Records = ReadonlyMap<string, Entry>;
@@ -566,7 +567,7 @@ export function continuityView(db: View) {
       independentAcceptance: "UNKNOWN",
       externalEffects: !runsOf(known, mission).length
         ? "NONE"
-        : openRuns(known, mission).length
+        : runsOf(known, mission).some(mayStillSend)
           ? "OPEN"
           : "SETTLED",
       automaticDispatch: false,

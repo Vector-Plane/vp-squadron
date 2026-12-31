@@ -10,9 +10,11 @@ import {
 import { importedThrough, openRuns, suspension } from "../domain/continuity.js";
 import {
   isAgentTask,
+  runPath,
   type AgentSupport,
   type Hold,
 } from "../domain/execution.js";
+import { blocksWork } from "../domain/chat.js";
 import type { Change, MissionJournal } from "../domain/journal.js";
 import type { Data } from "../domain/record.js";
 import { audit, enforce, policy } from "../governance/index.js";
@@ -104,6 +106,8 @@ export type Stop =
   | "REVIEW_DIFF"
   | "SETTLE_COST"
   | "DECIDE"
+  // Only the task of an editor chat is left.
+  | "CHAT_WORK"
   | "RESOLVE_CONFLICT"
   | "DELIVERY_BUSY"
   | "CHECKS_FAILED"
@@ -166,8 +170,9 @@ function outcome(state: AutonomyState): Outcome {
   if (holds.includes("SETTLE_COST")) return { stop: "SETTLE_COST" };
   if (ready) return base;
   if (holds.includes("REVIEW")) return { stop: "REVIEW_DIFF" };
-  if (holds.length) return { stop: "DECIDE" };
+  if (holds.some((hold) => hold !== "CHAT")) return { stop: "DECIDE" };
   if (barred.length) return { stop: barred[0] };
+  if (holds.length) return { stop: "CHAT_WORK" };
   return { stop: phase === "RUNNING" ? "TASKS_RUNNING" : "NOTHING_READY" };
 }
 
@@ -601,7 +606,12 @@ export class MissionAutonomy {
       barred: Limit[] = [];
     const limits = this.intentLimit(graph);
     if (this.advancing.requested()) limits.unshift("PAUSE_REQUESTED");
-    if (openRuns(db.records, mission).length) limits.push("UNRESOLVED_COST");
+    if (
+      openRuns(db.records, mission).some((run) =>
+        blocksWork(db.records.get(runPath(run))!.spec),
+      )
+    )
+      limits.push("UNRESOLVED_COST");
     if (phase !== "FINISHED") {
       limits.push(...this.missionLimits());
       limits.push(...refused.flatMap((r) => r.reasons.flatMap(wide)));
@@ -702,7 +712,7 @@ export class MissionAutonomy {
     const { db, mission } = this;
     const open = (this.spec("dag") as Graph).tasks.flatMap(({ id }) => {
       const waits = pending(db.records, mission, id);
-      return waits && !answerTo(db.records, waits)
+      return waits && waits.hold !== "CHAT" && !answerTo(db.records, waits)
         ? [{ id, kind: waits.subject.kind }]
         : [];
     });

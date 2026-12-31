@@ -1,3 +1,4 @@
+import { isGuided, notCounted } from "../../domain/chat.js";
 import type { Data } from "../../domain/record.js";
 
 // Pure accounting of agent runs. All money is an integer of micro USD.
@@ -16,7 +17,10 @@ export const bases = [
   "DECLARED",
   "NOT_STARTED",
 ] as const;
-type Basis = (typeof bases)[number];
+// The work of an editor chat. Nobody can say what it cost. This one stays in
+// the journal, because an earlier build refuses a private record that has it.
+export const notMetered = "NOT_METERED";
+type Basis = (typeof bases)[number] | typeof notMetered;
 
 // What is known about the cost of one run, wherever it was recorded.
 export interface Entry {
@@ -75,7 +79,10 @@ export function entryOf(spec: Data, origin: string, at: string | null): Entry {
   const cost = ["MEASURED", "DECLARED", "NOT_STARTED"].includes(spec.costBasis)
     ? amountOf(spec.costMicroUsd)
     : null;
-  const reservedMicroUsd = amountOf(spec.reservedMicroUsd) ?? maxMicroUsd;
+  const guided = isGuided(spec);
+  const reservedMicroUsd = guided
+    ? 0
+    : (amountOf(spec.reservedMicroUsd) ?? maxMicroUsd);
   const { pid, start } = spec.runner ?? {};
   const used = [spec.inputTokens, spec.outputTokens].map(amountOf);
   return {
@@ -85,13 +92,14 @@ export function entryOf(spec: Data, origin: string, at: string | null): Entry {
     task: spec.task ?? null,
     origin,
     revision: amountOf(spec.costRevision) ?? 0,
-    basis:
-      cost !== null
+    basis: guided
+      ? notMetered
+      : cost !== null
         ? spec.costBasis
         : ["RESERVED", "DISPATCHED"].includes(spec.status)
           ? "RESERVED"
           : "UNKNOWN",
-    microUsd: cost ?? reservedMicroUsd,
+    microUsd: guided ? 0 : (cost ?? reservedMicroUsd),
     reservedMicroUsd,
     capped: spec.containment?.spend !== "NONE",
     owner: Number.isSafeInteger(pid) && start ? { pid, start } : null,
@@ -170,6 +178,8 @@ export function totals(entries: Iterable<Entry>, alive: Alive) {
   const confirmedMicroUsd = sum(all.filter(isSettled));
   const unconfirmedMicroUsd = sum(all.filter((e) => !isSettled(e)));
   const complete = all.every(isSettled);
+  const chats = all.filter((e) => e.basis === notMetered).length;
+  const open = all.some((e) => !isSettled(e) && e.basis !== notMetered);
   return {
     runs: all.length,
     countedMicroUsd: confirmedMicroUsd + unconfirmedMicroUsd,
@@ -177,16 +187,19 @@ export function totals(entries: Iterable<Entry>, alive: Alive) {
     unconfirmedMicroUsd,
     confirmed,
     unconfirmed,
+    // Runs of an editor chat. Their cost is unknown and not in any sum here.
+    notMeteredRuns: chats,
     complete,
     summary:
       "US$ " +
       usd(confirmedMicroUsd) +
       " confirmed" +
-      (complete
-        ? ""
-        : ", plus US$ " +
+      (open
+        ? ", plus US$ " +
           usd(unconfirmedMicroUsd) +
-          " reserved without confirmation. The real cost can be higher"),
+          " reserved without confirmation. The real cost can be higher"
+        : "") +
+      (chats ? ". " + notCounted : ""),
   };
 }
 

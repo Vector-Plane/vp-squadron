@@ -1,4 +1,5 @@
 import type { Screen } from "../../domain/confirmation.js";
+import { described, notCounted } from "../../domain/chat.js";
 import type { Data } from "../../domain/record.js";
 import { digest } from "../../policies/files.js";
 import type { OptIn } from "./opt-in.js";
@@ -16,6 +17,19 @@ export const costWarnings = {
   REPLACES_EARLIER_COST: "This replaces a different cost declared earlier",
 } as const;
 export type CostWarning = keyof typeof costWarnings;
+
+// Everything that a person gives up by allowing an editor chat.
+const chatFacts = ({ clients, maxMinutes }: NonNullable<OptIn["chat"]>) => ({
+  "editor chats": described(clients)
+    .map(({ name, by }) => `${name} from ${by}`)
+    .join("; "),
+  "they receive":
+    "The task and the files offered to it. The company of the chat and the one of the model chosen there can receive them",
+  "not enforced":
+    "A chat runs with your own rights and can read or change anything that you can. Squadron only checks the files that come back",
+  "cost of the chats": "Not measured and not limited. " + notCounted,
+  "time for a chat": `${maxMinutes} minutes to return its work`,
+});
 
 export function consentScreen(
   root: string,
@@ -49,6 +63,7 @@ export function consentScreen(
       ...(absent.length
         ? { "protected but not in the commit": absent.join(", ") }
         : {}),
+      ...(limits.chat ? chatFacts(limits.chat) : {}),
       effect:
         "Agents can then be called within these limits, with the account that is signed in here. The provider receives the files offered to them",
     },
@@ -78,7 +93,9 @@ export const limitScreen = (now: number, proposed: number): Screen => ({
   facts: {
     "limit now": dollars(now),
     "new limit": dollars(proposed),
-    "applies to": "All projects that use this Squadron configuration, together",
+    "applies to":
+      "All projects that use this Squadron configuration, together. " +
+      notCounted,
     effect: "Raises the limit. The limits of each project stay",
   },
   texts: [],

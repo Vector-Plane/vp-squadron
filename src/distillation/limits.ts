@@ -2,6 +2,7 @@ import type { Fact } from "../domain/distillation.js";
 import { formed, itemName } from "../domain/names.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
+import { isChatTask } from "../domain/chat.js";
 import { isAgentTask } from "../domain/execution.js";
 import { specOf, type Draft, type Family } from "./family.js";
 import { planBlocker } from "./reasons.js";
@@ -68,12 +69,18 @@ export const graph: Family = {
   read(versions) {
     const source = last(versions);
     const plan = specOf(source) as Graph;
-    const drafts: Draft[] = plan.tasks.filter(isAgentTask).map((t, i) => ({
-      code: "AGENT_CEILING",
-      about: { task: itemName(t.id, i) },
-      facts: pick(t.agent, ["budgetUsd", "totalUsd", "wallMs"]),
-      source,
-    }));
+    const drafts: Draft[] = plan.tasks.filter(isAgentTask).flatMap((t, i) =>
+      isChatTask(t)
+        ? []
+        : [
+            {
+              code: "AGENT_CEILING",
+              about: { task: itemName(t.id, i) },
+              facts: pick(t.agent, ["budgetUsd", "totalUsd", "wallMs"]),
+              source,
+            },
+          ],
+    );
     if (plan.budgetUsd !== undefined)
       drafts.push({
         code: "MISSION_CEILING",

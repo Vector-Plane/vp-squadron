@@ -4,6 +4,7 @@ import {
   type Confirmation,
   type Unconfirmed,
 } from "../../domain/confirmation.js";
+import { notCounted } from "../../domain/chat.js";
 import type { Data } from "../../domain/record.js";
 import type { Journal } from "../../storage/journal.js";
 import { amount } from "./authorization.js";
@@ -14,6 +15,7 @@ import { programs } from "./programs.js";
 import {
   entryOf,
   isSettled,
+  notMetered,
   quotas,
   tokensOf,
   totals,
@@ -37,6 +39,8 @@ export const nextStep: Record<string, string> = {
   WORKTREE_NOT_REMOVED:
     "Something other than the copy is there, or it cannot be deleted. Review the directory yourself",
   COPY_CHANGED: "It changed during this command. Review agents clean again",
+  COST_NOT_METERED:
+    "The work of an editor chat has no cost that Squadron can record. Nothing waits for it",
   AMBIGUOUS_RUN: "Repeat with --id KEY",
   CONFIRM_DIFFERS: "Leave --confirm out, or repeat the same value",
 };
@@ -50,7 +54,7 @@ export const blocked = (reason: string, details: Data = {}) => ({
 // Every cost that is not final, with the key that settles it.
 export const openCosts = (entries: Entries, recorded: Entries) =>
   [...entries]
-    .filter(([, entry]) => !isSettled(entry))
+    .filter(([, entry]) => !isSettled(entry) && entry.basis !== notMetered)
     .map(([key, entry]) => ({
       key,
       run: entry.run,
@@ -144,6 +148,7 @@ export async function limitSpending(consent: Consent, options: Data) {
       ),
       knownRuns: runs,
       ...spent,
+      notCounted,
       quotas: book.limit.quotas,
     };
   };
@@ -264,6 +269,7 @@ export function usageReport(
         0,
         spent.operatorLimitMicroUsd - spent.operatorCommittedMicroUsd,
       ),
+      notCounted,
     },
     // Calls of every known project, because the account is shared.
     quota: quotas(spent.everywhere.values(), spent.quotas, Date.now()),

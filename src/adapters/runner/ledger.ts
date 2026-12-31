@@ -12,6 +12,7 @@ import {
   isActive,
   isUnresolved,
   newer,
+  notMetered,
   runRecords as records,
   sum,
   type Entries,
@@ -127,7 +128,14 @@ export class RunLedger {
     const recorded = this.recorded();
     const entries = book.project(this.root, genesis(this.db));
     for (const [key, entry] of recorded)
-      entries.set(key, newer(book.entries.get(key), entry));
+      // Only the journal knows the work of an editor chat. An earlier build can
+      // have left its own reading of it in the private record.
+      entries.set(
+        key,
+        entry.basis === notMetered
+          ? entry
+          : newer(book.entries.get(key), entry),
+      );
     const everywhere = new Map([...book.entries, ...entries]);
     let notInJournalMicroUsd = 0;
     for (const [key, { microUsd }] of entries)

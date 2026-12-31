@@ -34,7 +34,7 @@ function authorize(db: Journal, agent: string, limits: OptIn) {
 export const amount = (text: string) =>
   /^(?:0|[1-9]\d{0,2})(?:\.\d{1,6})?$/.test(text) ? micro(Number(text)) : null;
 
-function prompt(root: string, name: string) {
+export function promptText(root: string, name: string) {
   const file = safe(root, name);
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.size > maxPromptBytes) return null;
@@ -52,6 +52,32 @@ export function promptSize(root: string, name: string) {
   const stat = lstatSync(safe(root, name), { throwIfNoEntry: false });
   return stat?.isFile() ? stat.size : null;
 }
+
+type Refusal = [unknown, string];
+// What an operator has to permit before any file goes to a provider.
+export function permission(
+  db: Journal,
+  limits: OptIn,
+  consent: Consent,
+  agent: string,
+): Refusal[] {
+  const { profile } = policy(db) as { profile?: string };
+  const unapproved = consent.problem(db, limits.digest);
+  return [
+    [authorize(db, agent, limits).decision !== "ALLOW", "POLICY_DENY"],
+    [unapproved, String(unapproved)],
+    [profile === "CI_CD", "PROFILE_CI_CD"],
+    [
+      limits.context.lessons &&
+        decide(db, "docs.read", "lessons").decision !== "ALLOW",
+      "LESSONS_DENIED",
+    ],
+  ];
+}
+export const scopeOf = (paths: string[], limits: OptIn): Refusal[] => [
+  [paths.some((p) => isProtected(p, limits.protect)), "PROTECTED_PATH"],
+  [paths.some((p) => !inScope(p, limits)), "PATH_NOT_IN_OPT_IN"],
+];
 
 interface Request {
   root: string;
@@ -76,10 +102,7 @@ export class Authorization {
   plan(request: Request) {
     const { root, run, directory, program, choice, options } = request;
     const { db, limits, consent, ledger } = this;
-    const bounds = policy(db) as ReturnType<typeof policy> & {
-      profile?: string;
-    };
-    const text = request.text ?? prompt(root, String(options.file ?? ""));
+    const text = request.text ?? promptText(root, String(options.file ?? ""));
     const asked =
       options.budget === undefined
         ? limits.perCallMicroUsd
@@ -89,30 +112,21 @@ export class Authorization {
       options.path === undefined
         ? limits.paths
         : String(options.path).split(",");
-    const wallMs = Math.min(limits.maxWallMs, bounds.maxWallMs);
+    const wallMs = Math.min(limits.maxWallMs, policy(db).maxWallMs);
     const spent = ledger.spending();
     const over = this.#over(spent, ceiling);
     const uncapped = program.containment.spend === "NONE";
-    const unapproved = consent.problem(db, limits.digest);
     const launch = locate(program.id, root);
     const host = inspectHost();
     const containment = effectiveContainment(program, host);
 
     const blockers = [
-      [authorize(db, program.id, limits).decision !== "ALLOW", "POLICY_DENY"],
-      [unapproved, unapproved],
-      [bounds.profile === "CI_CD", "PROFILE_CI_CD"],
-      [
-        limits.context.lessons &&
-          decide(db, "docs.read", "lessons").decision !== "ALLOW",
-        "LESSONS_DENIED",
-      ],
+      ...permission(db, limits, consent, program.id),
       [!host.sandbox, "SANDBOX_UNAVAILABLE"],
       [!launch, "PROGRAM_NOT_FOUND"],
       [text === null, "PROMPT_UNSUPPORTED_OR_SENSITIVE"],
       [ceiling <= 0 || ceiling > limits.perCallMicroUsd, "CALL_CEILING"],
-      [paths.some((p) => isProtected(p, limits.protect)), "PROTECTED_PATH"],
-      [paths.some((p) => !inScope(p, limits)), "PATH_NOT_IN_OPT_IN"],
+      ...scopeOf(paths, limits),
       [uncapped && !choice.allowUncapped, "CALL_CEILING_UNENFORCEABLE"],
       ...limits.require.map((name) => [
         !["ENFORCED", "CHECKED_AFTER_EXIT"].includes(containment[name]),

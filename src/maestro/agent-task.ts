@@ -9,6 +9,7 @@ import {
   type RunResult,
   type TaskExecutor,
 } from "../domain/execution.js";
+import { chatWork, isChatTask } from "../domain/chat.js";
 import type { Data } from "../domain/record.js";
 import type { Task } from "../graph/index.js";
 import { check } from "../policies/files.js";
@@ -51,9 +52,22 @@ export class AgentExecutor implements TaskExecutor {
       if (given && given.answer !== "retry" && this.state(t) !== "READY")
         this.apply(t, given.subject, given.answer);
       this.finish(t);
+      if (isChatTask(t)) return this.offer(t, given?.subject ?? null);
       if (this.run.pause.present() || !this.start.needsCall(t)) return;
       if (!(await this.attempt(t, given?.subject ?? null))) return;
     }
+  }
+  // The task waits for the person who hands it to an editor chat. It gets its
+  // attempt now, so an answer to it already has a subject.
+  private offer(t: AgentTask, decision: string | null) {
+    if (this.state(t) !== "READY" || this.run.pause.present()) return;
+    this.session.write(
+      this.session.step(t, "ASSIGNED", {
+        ...this.start.next(t, decision).assignment,
+        hold: "CHAT",
+        reason: chatWork,
+      }),
+    );
   }
   private state(t: Task): string {
     return this.session.task(t).state;

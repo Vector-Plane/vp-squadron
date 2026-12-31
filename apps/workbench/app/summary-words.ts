@@ -302,6 +302,10 @@ const values: Record<string, Words> = {
     "the record of the call is missing",
     "falta o registro da chamada",
   ],
+  CHAT_WORK: [
+    "the task is for an editor chat",
+    "a tarefa é para o chat de um editor",
+  ],
   REQUEST_NOT_READY: ["the request is not ready", "o pedido não está pronto"],
   REJECTED_BY_OPERATOR: ["you rejected it", "você recusou"],
   ATTEMPT_INTERRUPTED: [
@@ -482,6 +486,14 @@ const values: Record<string, Words> = {
     "the agent is not authorized",
     "o agente não está autorizado",
   ],
+  CHAT_NOT_IN_OPT_IN: [
+    "no editor chat is authorized",
+    "nenhum chat de editor está autorizado",
+  ],
+  CHAT_TEXT_TOO_LONG: [
+    "the text for the editor chat is too long",
+    "o texto para o chat do editor é longo demais",
+  ],
   BASE_REVISION_CHANGED: [
     "the project moved to another commit",
     "o projeto mudou de commit",
@@ -629,6 +641,22 @@ const values: Record<string, Words> = {
   INVALID_AGENT_TASK: [
     "an agent task is not valid",
     "uma tarefa de agente é inválida",
+  ],
+  CHAT_MUST_BE_ALONE: [
+    "an editor chat cannot share a task with an agent",
+    "um chat de editor não divide a tarefa com um agente",
+  ],
+  ONE_CHAT_TASK: [
+    "only one task can be for an editor chat",
+    "só uma tarefa pode ser do chat de um editor",
+  ],
+  CHAT_NEEDS_SELECTED_FILES: [
+    "a task for an editor chat must select its files",
+    "a tarefa do chat de um editor precisa escolher os arquivos",
+  ],
+  CHAT_HAS_NO_LIMITS: [
+    "an editor chat accepts no cost or time limit",
+    "o chat de um editor não aceita limite de custo ou tempo",
   ],
   AGENT_TASKS_UNAVAILABLE: [
     "agent tasks are not available",

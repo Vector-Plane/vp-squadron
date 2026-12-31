@@ -9,6 +9,7 @@ import {
   type AgentTask,
   type RunRequest,
 } from "../domain/execution.js";
+import { chatRisk, isChatTask } from "../domain/chat.js";
 import type { Data } from "../domain/record.js";
 import type { Task } from "../graph/index.js";
 import { digest } from "../policies/files.js";
@@ -66,6 +67,8 @@ export class AgentStart {
   // Whether the task goes on to a provider now, or is there already. An answer
   // that only closes the task needs none, and neither does a missing one.
   needsCall(t: Task) {
+    // The chat of an editor does the work, not a program that Squadron calls.
+    if (isChatTask(t)) return false;
     const { state, hold } = this.task(t);
     if (attemptMissing(this.task(t))) return false;
     const waits = this.pending(t);
@@ -149,7 +152,9 @@ export class AgentStart {
       idempotencyKey: run.records.name + "/" + t.id,
       tool: "agent/" + provider,
       effort: "UNKNOWN",
-      risk: "agent call in an isolated copy; its diff is never applied",
+      risk: isChatTask(t)
+        ? chatRisk
+        : "agent call in an isolated copy; its diff is never applied",
       ...(decision && !continued ? { decision } : {}),
     };
     return { request, assignment };
