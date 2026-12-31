@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
 import { InterruptedWrite, isInterrupted } from "./interrupted.js";
+import { sideFile } from "./side-file.js";
 import { ProjectionSeals, sealOf } from "./seals.js";
 import { settleInterrupted } from "./undo.js";
 import { verifiedHistory } from "./verified.js";
@@ -296,9 +297,9 @@ export function readJournalSnapshot(
 ) {
   const file = safe(root, ".squadron/state.sqlite");
   for (const suffix of ["-wal", "-shm", "-journal"]) {
-    const sidecar = safe(root, file + suffix);
+    const sidecar = sideFile(file + suffix);
     if (scope === "portfolio")
-      check(!existsSync(sidecar), "Project journal needs reconciliation");
+      check(!sidecar, "Project journal needs reconciliation");
   }
   if (scope === "portfolio")
     check(
@@ -360,8 +361,7 @@ export class Journal implements MissionJournal {
     if (!readOnly) admitWriter(root, permit);
     this.book = safe(root, "runbook");
     const path = safe(root, ".squadron/state.sqlite");
-    for (const suffix of ["-wal", "-shm", "-journal"])
-      safe(root, path + suffix);
+    for (const suffix of ["-wal", "-shm", "-journal"]) sideFile(path + suffix);
     check(
       create || existsSync(path),
       importCustody(root)
@@ -899,7 +899,8 @@ export class Journal implements MissionJournal {
 // Undo what a dead process left, before a reader looks at the journal. Only a
 // component that may write calls this.
 export function undoInterrupted(root: string, permit?: ImportPermit) {
-  if (!existsSync(safe(root, ".squadron/state.sqlite-journal"))) return;
+  // SQLite deletes this file last, once a write is complete or undone.
+  if (!sideFile(join(safe(root, ".squadron"), "state.sqlite-journal"))) return;
   admitWriter(root, permit);
   settleInterrupted(root, (copy, leaseEnds) =>
     Journal.reviewUndone(copy, leaseEnds, root, permit),

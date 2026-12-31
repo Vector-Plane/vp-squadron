@@ -20,6 +20,7 @@ import { check, digest, safe } from "../policies/files.js";
 import { registered } from "../plugins/registry.js";
 import { InterruptedWrite } from "../storage/interrupted.js";
 import { importedFence, Journal } from "../storage/journal.js";
+import { sideFile } from "../storage/side-file.js";
 import {
   endCustody,
   importCustody,
@@ -302,7 +303,7 @@ export function release(
   const store = safe(root, ".squadron/state.sqlite");
   if (!existsSync(store)) return unavailable;
   // SQLite must roll an interrupted transaction back before anyone can read.
-  const interrupted = existsSync(safe(root, store + "-journal"));
+  const interrupted = sideFile(store + "-journal") !== undefined;
   const open = (readOnly: boolean) =>
     new Journal(root, false, readOnly, undefined, permit);
   let reader: Journal;
