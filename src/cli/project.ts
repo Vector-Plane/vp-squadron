@@ -268,14 +268,15 @@ export async function projectCommand({
       ).hostsCommand(db, command, args);
     if (command === "control-center start") {
       const { startCenter } = await import("../control-api/index.js");
-      const result = await startCenter(
-        db,
-        port,
-        raw === "ui",
-        !!v.live && !v.offline,
-      );
+      const result = await startCenter(db, port, !!v.live && !v.offline);
       keep = true;
-      return result;
+      return raw === "ui"
+        ? result
+        : {
+            ...result,
+            notice:
+              "The Control Center is now part of the Workbench, which this command opened. Pair with the new key file. Use squadron ui from now on.",
+          };
     }
     if (extension) {
       const { intelligence, rate } =

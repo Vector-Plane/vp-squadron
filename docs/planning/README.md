@@ -53,13 +53,13 @@ cd "$fixture"
 mkdir scratch
 "$cli" init --target scratch
 cd scratch
-"$cli" control-center start --port 4359
+"$cli" ui --port 4359
 ```
 
 From the sibling harness root in another terminal, set `fixture` to the printed temporary directory. This campaign writes synthetic local planning records. Use the disposable project's pairing file only.
 
 ```sh
-node src/planning.ts --execute --port 4359 --run-id "planning-$(date +%s)" < "$fixture/scratch/.squadron/center.key"
+node src/planning.ts --execute --port 4359 --run-id "planning-$(date +%s)" < "$fixture/scratch/.squadron/workbench.key"
 ```
 
 Stop the temporary service with Ctrl+C. Run `"$cli" runbook validate` from scratch. The harness records HTTP criteria and observations only. An evaluator outside it must compare each expected field to its observed value. The two competing P21 commands must yield exactly one 200 and one 409. The final read must show three items, nine estimated points and a no-store response. Independent human or qualified agent acceptance remains separate.

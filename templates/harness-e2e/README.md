@@ -37,12 +37,12 @@ A full run schedules 20 requests. Reproduction reuses payload seed, actor, scope
 
 After building the sibling, run `node dist/foundry.js --port 4319 --run-id pair1` for the fixed local journey. Add --execute to send seven synthetic requests to a reviewed, disposable node-web instance. The collector keeps status, timing, selected response metadata and body hashes. It never stores bodies or evaluates application correctness. From the product run `squadron verify --contract foundry --run-id pair1`. Inspect launch provenance separately.
 
-## Control Center
+## Workbench service
 
-Start an authorized disposable loopback service on port 4320. Use a new run ID from the sibling directory. The collector accepts the ephemeral pairing file over stdin only. It performs a metadata refresh and logout. No response bodies, session data or pairing material are persisted. Inspect transport outcomes separately and evaluate the evidence from the product with `verify --contract center --run-id center1`.
+Start an authorized disposable loopback service on port 4320 with `squadron ui --port 4320`. Use a new run ID from the sibling directory. The collector accepts the ephemeral pairing file over stdin only. It performs a metadata refresh and logout. No response bodies, session data or pairing material are persisted. Inspect transport outcomes separately and evaluate the evidence from the product with `verify --contract center --run-id center1`.
 
 ```sh
-node dist/center.js --run-id center1 --port 4320 --execute < ../app/.squadron/center.key
+node dist/center.js --run-id center1 --port 4320 --execute < ../app/.squadron/workbench.key
 ```
 
 ## Optional Squadron development observations

@@ -4,8 +4,8 @@ import {
   type ServerResponse,
 } from "node:http";
 import { timingSafeEqual, randomUUID } from "node:crypto";
-import { readFileSync, lstatSync } from "node:fs";
-import { check, safe, pkg, digest } from "../policies/files.js";
+import { lstatSync } from "node:fs";
+import { check, safe, digest } from "../policies/files.js";
 import { decide, enforce, audit } from "../governance/index.js";
 import { Journal } from "../storage/journal.js";
 import { admitWriter } from "../storage/quarantine.js";
@@ -262,7 +262,6 @@ async function perform(
 export async function startCenter(
   opened: Journal,
   port: number,
-  workbench = false,
   enableLive = false,
 ) {
   check(
@@ -287,10 +286,8 @@ export async function startCenter(
     permissions.uid === process.getuid() && !(permissions.mode & 0o022),
     "Private control directory must be owned by the operator and not writable by others",
   );
-  if (workbench) ensureWorkbench();
-  const keyName = workbench
-    ? ".squadron/workbench.key"
-    : ".squadron/center.key";
+  ensureWorkbench();
+  const keyName = ".squadron/workbench.key";
   const manager = new LiveManager(
     db,
     () => monitor.recent(db).reads && mayInspect(db),
@@ -304,21 +301,6 @@ export async function startCenter(
     return manager.close();
   };
   const active = new Map<string, Active>();
-  const assets = new Map(
-    [
-      ["/", "index.html"],
-      ["/center.css", "center.css"],
-      ["/center.js", "center.js"],
-    ].map(([url, name]) => [
-      url,
-      readFileSync(safe(pkg, "apps/control-center/" + name)),
-    ]),
-  );
-  if (!workbench)
-    assets.set(
-      "/mark.png",
-      readFileSync(safe(pkg, "packages/workbench-kit/mark.png")),
-    );
   const service = new ServiceKey(db.root, keyName);
   const pairing = service.value;
   let windowStart = Date.now(),
@@ -351,29 +333,13 @@ export async function startCenter(
         )
           return json(res, 403, { error: "Local origin required" });
         const url = req.url ?? "";
-        if (workbench && req.method === "GET") {
+        if (req.method === "GET") {
           const file = workbenchAsset(url);
           if (file) {
             res.writeHead(200, { ...headers, ...file.headers });
             res.end(file.bytes);
             return;
           }
-        }
-        const asset = workbench ? undefined : assets.get(url);
-        if (req.method === "GET" && asset) {
-          res.writeHead(200, {
-            ...headers,
-            "Content-Type":
-              url === "/mark.png"
-                ? "image/png"
-                : (url === "/"
-                    ? "text/html"
-                    : url.endsWith(".css")
-                      ? "text/css"
-                      : "text/javascript") + "; charset=utf-8",
-          });
-          res.end(asset);
-          return;
         }
         if (req.method === "GET" && url === "/api/health")
           return json(res, 200, { status: monitor.recent(db).status });

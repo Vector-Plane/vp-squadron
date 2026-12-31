@@ -246,16 +246,17 @@ command(() => {
     !existsSync(join(root, ".npmrc")),
     "Review project npm configuration before building",
   );
-  const web = !!opts.workbench;
-  check(
-    web === existsSync(safe(root, "apps/workbench/out")),
-    "Use --workbench for existing build assets or a clean core checkout",
-  );
-  if (web)
+  const web = !opts["cli-only"];
+  if (web) {
+    check(
+      existsSync(safe(root, "apps/workbench/out/index.html")),
+      "The Workbench is not built. Run npm run build:ui, or pass --cli-only for a package without a local page",
+    );
     check(
       existsSync(safe(root, "apps/workbench/NOTICES.md")),
       "Missing Workbench notices",
     );
+  }
   if (!opts.execute)
     return {
       status: "PLAN",

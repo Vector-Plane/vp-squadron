@@ -45,5 +45,8 @@ export function workbenchAsset(url: string) {
   };
 }
 export function ensureWorkbench() {
-  check(workbenchAsset("/"), "Build Workbench first with npm run build:ui");
+  check(
+    workbenchAsset("/"),
+    "This installation has no Workbench page. In a source checkout, run npm run build:ui. Otherwise install a package that contains the Workbench.",
+  );
 }

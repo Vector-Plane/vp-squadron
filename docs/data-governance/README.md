@@ -120,7 +120,7 @@ A copy cannot know about effects, revocations or reservations recorded at the so
 | State | Behavior |
 | --- | --- |
 | No marker | Ordinary project. Projects that existed before this control, fresh `init` projects and released copies are unaffected. |
-| Quarantined | Status, validation, listings, `doctor` and `recovery inspect` work. Journal writes, missions, plugins, Live, the Control Center and the supervisor are refused. `doctor`, `recovery inspect` and `workspace add` report `custody`. `recovery watch` reports `IMPORT_QUARANTINED` and exits 2. |
+| Quarantined | Status, validation, listings, `doctor` and `recovery inspect` work. Journal writes, missions, plugins, Live, the Workbench and the supervisor are refused. `doctor`, `recovery inspect` and `workspace add` report `custody`. `recovery watch` reports `IMPORT_QUARANTINED` and exits 2. |
 | Unreadable marker, or one bound to another directory | Refused as above, and it cannot be released. `recovery watch` reports `IMPORT_CUSTODY_UNREADABLE`. Import again into a new empty target. |
 
 ```sh

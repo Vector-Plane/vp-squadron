@@ -158,7 +158,7 @@ export function project(
         ],
       },
       {
-        title: "Control Center",
+        title: "Workbench",
         paragraphs: [
           "Pair a local browser to inspect tasks, runtime installations and evidence.",
           "Installation alone gives no authority to launch an agent. Use a portable project handoff when native execution is unavailable.",

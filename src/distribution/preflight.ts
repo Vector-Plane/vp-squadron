@@ -32,7 +32,7 @@ const advice = {
   AGENT_COST_UNRESOLVED:
     "Declare the cost read at the provider with squadron agents settle.",
   RECEIPT_PENDING:
-    "Check mission status. Use squadron mission resume to take over an interrupted run, or restart the supervisor or Control Center that issued it. Use squadron recovery settle for a receipt from an imported copy. A status unknown to this build needs the build that wrote it.",
+    "Check mission status. Use squadron mission resume to take over an interrupted run, or restart the supervisor or Workbench that issued it. Use squadron recovery settle for a receipt from an imported copy. A status unknown to this build needs the build that wrote it.",
   QUEUE_CLAIMED:
     "Start the supervisor so it can finish the claimed mission, then drain it.",
   QUEUE_STALLED:

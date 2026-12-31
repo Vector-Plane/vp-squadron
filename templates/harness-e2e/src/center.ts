@@ -25,7 +25,7 @@ async function collect() {
       JSON.stringify({
         status: "PLAN",
         port,
-        scope: "disposable local Control Center",
+        scope: "disposable local Workbench",
         effects: [
           "temporary pairing",
           "refresh installation registry",

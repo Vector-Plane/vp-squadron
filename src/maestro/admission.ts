@@ -119,7 +119,7 @@ function checkReceipt(
 function checkCommands({ db, records: { name } }: Subject, receipt?: Entry) {
   check(
     unresolvedCommands(db.records, name, receipt) === 0,
-    "Unresolved command. Check mission status. Use mission resume to take over an interrupted run, or restart the supervisor or Control Center that issued it. Use recovery settle for a receipt from an imported copy",
+    "Unresolved command. Check mission status. Use mission resume to take over an interrupted run, or restart the supervisor or Workbench that issued it. Use recovery settle for a receipt from an imported copy",
   );
 }
 

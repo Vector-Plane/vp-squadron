@@ -24,7 +24,7 @@ if (!opts.execute) {
         "No mission execution",
       ],
       usage:
-        "--port 4359 --run-id NAME --execute < disposable/.squadron/center.key",
+        "--port 4359 --run-id NAME --execute < disposable/.squadron/workbench.key",
     }),
   );
   process.exit(0);

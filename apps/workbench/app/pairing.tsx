@@ -160,8 +160,8 @@ export default function Pairing({
             </summary>
             <p>
               {pt
-                ? "Abra a pasta do projeto e mostre os arquivos ocultos. No Linux, use Ctrl+H. Use workbench.key para esta tela. center.key é exclusiva do Control Center."
-                : "Show hidden files in the project directory. On Linux, press Ctrl+H. Use workbench.key here. The separate Control Center uses center.key."}
+                ? "Abra a pasta do projeto e mostre os arquivos ocultos. No Linux, use Ctrl+H. Use workbench.key. Um center.key que tenha ficado de uma versão anterior não abre esta tela."
+                : "Show hidden files in the project directory. On Linux, press Ctrl+H. Use workbench.key. A center.key left by an earlier version does not open this page."}
             </p>
           </details>
           <p className="hint">

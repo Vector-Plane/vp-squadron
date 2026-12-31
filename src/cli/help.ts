@@ -157,7 +157,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   plugins status|health|capabilities|plan-update|update|rollback|lock|verify|export|import|conformance|audit|revoke
   host discover|list|inspect|doctor|configure|rollback|capabilities|conformance   runtime list|health
   harness discover|list|inspect|plan|report     session list|export-handoff|resume|cancel
-  control-center start --port 4320             mcp serve
+  control-center start   opens the Workbench, use ui             mcp serve
   intent inspect --file intent.yaml         requirements validate    trace explain --id NODE
   intent approve|reject --mission ID [--id CHANGE] [--digest HASH --execute]
     Preview shows the exact text and its digest. Approving a change also needs --successor NEW.

@@ -30,7 +30,7 @@ The pagination hook is a shared presentation adapter. The task room observes bro
 
 Use [the disposable setup guide](delivery.md). Run the separate sibling browser observers with a fresh evidence name. Use a fresh four-task observer project with at least one synthetic planning card for the layout campaign. The mission control campaign uses its own disposable target and the four read-only observation tasks. Browser automation must never point at a personal journal. Run the independent Live repository campaigns with an isolated local owner only.
 
-The legacy Control Center remains a compatibility bridge with its existing key. Restarting that service requires operator control. Runtime changes never restart a user's existing browser, install a background service or open a public port. Screen reader evaluation, zoom across platforms, branded source comparison, real touch devices, native installation and remote production security remain separate acceptance gates.
+The Control Center page was retired. Its command opens the Workbench. Restarting a service requires operator control. Runtime changes never restart a user's existing browser, install a background service or open a public port. Screen reader evaluation, zoom across platforms, branded source comparison, real touch devices, native installation and remote production security remain separate acceptance gates.
 
 ## Observed room activity
 

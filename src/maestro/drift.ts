@@ -20,7 +20,7 @@ import { reviewLoops, type ReviewLoop } from "./review-loop.js";
 // Warns that a mission or its source moved away from the plan. It reports what
 // admission would refuse, but it authorizes, pauses and replans nothing.
 // The source scan is synchronous and can be slow. Call it from a CLI process,
-// never from the loop of the supervisor or the Control Center.
+// never from the loop of the supervisor or the Workbench.
 
 export type DriftKind =
   | "SOURCE_CHANGED"

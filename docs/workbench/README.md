@@ -18,7 +18,17 @@ node "$CLI" ui --local
 
 Use an initialized project as the working directory for the last two commands. A new project needs reviewed adoption through setup or explicit init. A reviewed existing portable runbook without a local database needs `runbook restore --execute` in a fresh workspace, then a reviewed `recovery release`. Do not initialize over existing history. See [operations](../operations/README.md).
 
-Open [the local Workbench](http://127.0.0.1:4350) and select `.squadron/workbench.key` from the project directory. Show hidden files with Ctrl+H on Linux. The older [Control Center](http://127.0.0.1:4320) uses its own `.squadron/center.key`. Sign out to close the paired session. Stop the owning foreground process with Ctrl+C. The service removes the unchanged key it owns. After an abrupt exit, the next start replaces a key left behind by this or a later build, because the system releases the service lock with the process. A key from an earlier build is replaced only when it predates the last boot. A changed key, or one held by a live service, is preserved and the start is refused. Inspect the prior PID and socket before removing it yourself. A second project needs a separate working directory and port. Environment shows authorized workspace membership. It does not redirect commands into another repository.
+Open [the local Workbench](http://127.0.0.1:4350) and select `.squadron/workbench.key` from the project directory. Show hidden files with Ctrl+H on Linux. See [the earlier Control Center](#the-earlier-control-center) for its command and key. Sign out to close the paired session. Stop the owning foreground process with Ctrl+C. The service removes the unchanged key it owns. After an abrupt exit, the next start replaces a key left behind by this or a later build, because the system releases the service lock with the process. A key from an earlier build is replaced only when it predates the last boot. A changed key, or one held by a live service, is preserved and the start is refused. Inspect the prior PID and socket before removing it yourself. A second project needs a separate working directory and port. Environment shows authorized workspace membership. It does not redirect commands into another repository.
+
+## The earlier Control Center
+
+The Workbench replaced the Control Center page. Nothing is migrated, because both read the same journal.
+
+- `control-center start` and `start` still work. They open the Workbench on the port that they used before: `--port`, then the saved `port`, then 4320. The answer has a `notice`. Use `squadron ui` from now on, on port 4350 unless you pass `--port`.
+- Pair with `.squadron/workbench.key`. No new `center.key` is created. One that an earlier version left behind is never read, changed or deleted. Remove it yourself after you confirm that no earlier service is running.
+- One Workbench runs at a time in a project, so `control-center start` and `ui` no longer run together.
+- From a source checkout, both commands need `npm run build:ui` once. A package contains the page, unless it was built with `--cli-only`.
+- To go back, install the earlier version. It reads the same journal, settings and policy.
 
 ## Keyboard and views
 

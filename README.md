@@ -125,7 +125,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Terminal workspace | 🟡 Terminal output protection | ✅ Command palette |
 | ✅ Multiline composer | ✅ Streaming transcript | ✅ Full-screen Mission Control |
 
-### Control Center
+### Workbench operations
 
 | Inventory | Operations | Access |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Harness inventory refresh | 🟡 Queue diagnostics | ✅ Session logout |
 | 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
 | 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
-| | ✅ Degraded and stopped states | |
+| ✅ Five-entry menu | ✅ Degraded and stopped states | |
 
 ### Workbench, Kanban & Squad Room 3D
 
@@ -349,7 +349,7 @@ The [profile guide](docs/deployment-profiles/README.md) covers standalone, offli
 
 ## Workbench
 
-Build the optional Next.js interface **in the source checkout**, then launch it **from the project you initialized**. The commands below use the paths from the quick start.
+Build the Next.js interface **in the source checkout**, then launch it **from the project you initialized**. The commands below use the paths from the quick start.
 
 ```sh
 cd "$SQUADRON_ROOT"
@@ -363,13 +363,13 @@ Open [127.0.0.1:4350](http://127.0.0.1:4350/) and select the running project's `
 
 | View | What you can do |
 | --- | --- |
-| [Overview](http://127.0.0.1:4350/#overview) | Inspect mission status, approvals, recent events and checkpoints. Review the scope of an available action before confirming it. |
-| [Pipeline](http://127.0.0.1:4350/#pipeline) and [Agile](http://127.0.0.1:4350/#agile) | Plan work in a Kanban board or list. Assign the same items to sprints and review capacity and estimates. Moving a card does not dispatch an agent. |
-| [Squad Room](http://127.0.0.1:4350/#squad-room) | Select a task station to see its owner, role, session, dependencies and checkpoint. Rotate, zoom or expand to full screen. |
-| [Replay](http://127.0.0.1:4350/#replay) | Inspect recorded events without triggering new work. A stale snapshot needs a refresh before you act. |
-| [Exchange](http://127.0.0.1:4350/#exchange) | Inspect local packages, compatibility and permissions. Discovery alone grants no access. |
+| [Missions](http://127.0.0.1:4350/#overview) | See which missions need you first. Open one for its next step, tasks and limits. Review the scope of an available action before confirming it. |
+| [Plan](http://127.0.0.1:4350/#pipeline) | Plan work in a Kanban board or list. Assign the same items to sprints and review capacity and estimates. Moving a card does not dispatch an agent. |
+| [Room](http://127.0.0.1:4350/#squad-room) | Select a task station to see its owner, role, session, dependencies and checkpoint. Rotate, zoom or expand to full screen. |
+| [Activity](http://127.0.0.1:4350/#activity) | Read alerts and recent events. **Replay** shows the recorded history without triggering new work. |
+| [Environment](http://127.0.0.1:4350/#environment) | Check installed tools, the project, display, access, limits, skills and plugins. |
 
-Use **Ctrl+K** or **Cmd+K** for search, the globe for English or Brazilian Portuguese, and the theme icon for appearance. **Esc** closes a drawer or leaves full screen. Sign out when finished and stop the foreground service with **Ctrl+C**.
+Everything else, such as approvals, checkpoints, evidence and the package catalog, opens from the search. Use **Ctrl+K** or **Cmd+K** for search, the globe for English or Brazilian Portuguese, and the theme icon for appearance. **Esc** closes a drawer or leaves full screen. Sign out when finished and stop the foreground service with **Ctrl+C**.
 
 [Workbench guide](docs/workbench/README.md) · [Planning contracts](docs/planning/README.md) · [Interaction and accessibility](docs/workbench/interaction.md) · [Design system](DESIGN.md)
 
@@ -401,11 +401,10 @@ The room polls the local runtime. A moving dial indicates a confirmed active tas
 | Service | Command from the adopted project | Default address | Access |
 | --- | --- | --- | --- |
 | Workbench | `ui --local` | [4350](http://127.0.0.1:4350/) | Private `.squadron/workbench.key` |
-| Earlier Control Center | `control-center start` | [4320](http://127.0.0.1:4320/) | Separate `.squadron/center.key` |
 | Documentation preview | `docs preview --port 4318` | [4318](http://127.0.0.1:4318/) | Generated public pages only |
 | HTTP observation target | `api serve --mission demo --port 4317` | [4317](http://127.0.0.1:4317/) | Synthetic data on a disposable host only |
 
-Keep these services on loopback. The optional Live Relay has a separate codebase and invitation flow. Its local preview uses disposable summaries, a separate one-time code and owner approval. Remote commands, production sharing and sensitive content are outside the verified scope.
+Keep these services on loopback. The Workbench replaced the Control Center. `control-center start` still works and opens the Workbench on its earlier port. The optional Live Relay has a separate codebase and invitation flow. Its local preview uses disposable summaries, a separate one-time code and owner approval. Remote commands, production sharing and sensitive content are outside the verified scope.
 
 ## Adopt an existing project
 
@@ -537,11 +536,11 @@ Use a trusted, clean Linux x64 build directory as a non-root user. Install GNU t
 
 ```sh
 cd "$SQUADRON_ROOT"
-# Core only, with no apps/workbench/out directory
-node release/build.ts --candidate local-core
+# With the Workbench. Build it first with npm run build:ui
+node release/build.ts --candidate local-ui
 
-# With the previously built Workbench
-node release/build.ts --candidate local-ui --workbench
+# Command line only
+node release/build.ts --candidate local-cli --cli-only
 ```
 
 After reviewing the plan, repeat the chosen command with `--execute`. Use the same unused candidate ID you reviewed. Inspect `release/output/<id>/` for the archives, `candidate.json`, `SHA256SUMS`, third-party notices and CycloneDX inventory. For the UI example, set `reviewed_digest` to the independently reviewed SHA-256 of **the checksum file itself**.
@@ -630,7 +629,7 @@ The evaluator checks recorded outcomes against versioned criteria. HTTP observat
 | --- | --- |
 | The CLI cannot find its entry point | Run the build from the checkout. In a new terminal, set `CLI` to the absolute path of `dist/cli/index.js`. |
 | The Workbench reports missing assets | Install the dependencies in `apps/workbench` and run `npm run build:ui` from the checkout. Restart the service in the adopted project. |
-| The browser requests `center.key` | Check the port. The earlier Center on 4320 and the Workbench on 4350 have separate keys. Select the running project's matching file. |
+| The page refuses `center.key` | Choose `.squadron/workbench.key` of the running project. A `center.key` belongs to an earlier version. |
 | The 3D room appears idle | Check the active mission and task status. Try the [timed example](#watch-the-3d-room) to observe a longer operation. |
 | A mission reports drift or a busy writer | Inspect the current revision, open work and last checkpoint. Reconcile changes with the owner before resuming. Preserve locks and history. |
 | A validation command succeeds but approval is blocked | Read the reported gate and missing evidence. A successful inspection cannot grant an independent grade. |

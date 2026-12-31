@@ -166,7 +166,9 @@ export function parameters(build: boolean) {
     options: {
       candidate: { type: "string" },
       execute: { type: "boolean" },
+      // The default since the Workbench is the only local page. Still accepted.
       workbench: { type: "boolean" },
+      "cli-only": { type: "boolean" },
       sha256: { type: "string" },
       release: { type: "boolean" },
     },
@@ -179,8 +181,12 @@ export function parameters(build: boolean) {
   check(
     build
       ? !values.release && !values.sha256
-      : !values.execute && !values.workbench,
+      : !values.execute && !values.workbench && !values["cli-only"],
     "Unsupported option",
+  );
+  check(
+    !(values.workbench && values["cli-only"]),
+    "Choose --workbench or --cli-only",
   );
   return { ...values, folder: where(values.candidate) };
 }

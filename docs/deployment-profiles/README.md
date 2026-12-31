@@ -71,6 +71,6 @@ Linux uses absolute XDG base directories with these fallbacks. Each location has
 | ~/.cache/squadron | Reserved cache location |
 | Project root | .squadron and runbook, separate per project |
 
-`start` runs the authenticated [Control Center](../interoperability/README.md) in the foreground. Stop with Ctrl+C in that same terminal. `status` runs read-only diagnostics. A pairing file alone cannot prove liveness. Check port availability at bind. No autostart, remote listener, signal-by-PID or global installation occurs. The Project view shows workspace membership by alias for the bound project. Diagnostics includes local setup, release guidance, space, retention and backup receipts. Validate actual files before restoring.
+`start` runs the authenticated [Workbench](../workbench/README.md) in the foreground, on the saved port. Stop with Ctrl+C in that same terminal. `status` runs read-only diagnostics. A pairing file alone cannot prove liveness. Check port availability at bind. No autostart, remote listener, signal-by-PID or global installation occurs. **Environment** shows workspace membership by alias for the bound project, local setup, space, retention and backup receipts. Validate actual files before restoring.
 
 Windows, WSL, macOS and container profiles have no measured installer support. No paid provider, telemetry backend, update channel or secret storage is required. Restore and storage remain scoped to a trusted local operator. Review the [community release policy](../../GOVERNANCE.md) before distribution.

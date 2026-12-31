@@ -62,7 +62,11 @@ export function projectStatus(root: string, full = false) {
       skills: inventory(db).length,
       plugins: plugins.plugins.length,
       harness: harnesses(root)[0],
-      service: existsSync(safe(root, ".squadron/center.key"))
+      service: [
+        "workbench.key",
+        // An earlier build can still serve the project.
+        "center.key",
+      ].some((name) => existsSync(safe(root, ".squadron/" + name)))
         ? "PAIRING_FILE_PRESENT"
         : "UNKNOWN",
       port: "Checked only at explicit bind",

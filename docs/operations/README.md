@@ -82,7 +82,7 @@ squadron mission acknowledge --mission demo --reason "Known fixture gap"
 squadron mission acknowledge --mission demo --reason "Known fixture gap" --execute --confirm DIGEST
 ```
 
-The first command is a preview and writes nothing. Repeat it with the `confirm` value that it returns. The Control Center offers the same action as **Mark as seen**. Both use the same receipt, so a repeated request returns `UNCHANGED` and adds no event, also when two arrive together. A request with another reason is refused, because the first one stays. After a crash, run `runbook reconcile` first.
+The first command is a preview and writes nothing. Repeat it with the `confirm` value that it returns. The Workbench offers the same action as **Mark as seen**. Both use the same receipt, so a repeated request returns `UNCHANGED` and adds no event, also when two arrive together. A request with another reason is refused, because the first one stays. After a crash, run `runbook reconcile` first.
 
 - The mark covers one failure, not the mission. If the mission blocks again, or another mission blocks, the alert returns.
 - The mission stays `BLOCKED`. Nothing is resolved, released, resumed or retried. `recovery watch` still counts it in `missions.blocked`, and also in `missions.acknowledged`.
@@ -265,7 +265,7 @@ squadron checkpoint list --mission demo --offline --json
 squadron session list --mission demo --offline --json
 ```
 
-The local CLI and Control Center expose a read-only `continuity` summary. Its checkpoint sequence identifies the recorded cut. The journal may have advanced since that cut. An operator can use the following checks before requesting a resume.
+The local CLI and Workbench expose a read-only `continuity` summary. Its checkpoint sequence identifies the recorded cut. The journal may have advanced since that cut. An operator can use the following checks before requesting a resume.
 
 | Checkpoint status | Operator action |
 | --- | --- |
@@ -276,7 +276,7 @@ The local CLI and Control Center expose a read-only `continuity` summary. Its ch
 | `INTERRUPTED` | The writer stopped between a recorded transition and its checkpoint, and nothing else changed since. Confirm that no writer is active, reconcile the projections and resume explicitly. The supervisor keeps its claim held. |
 | `CONSISTENT` | Check current permissions, source revision and outstanding receipts. The authority checks the live workspace again when admitting the command. |
 
-`mission pause` needs the live executor of that mission and refuses otherwise. A refused pause does not stop a restarted supervisor from recovering a mission that it had claimed. A request left by an executor that died does not stop an explicit `mission resume`, which removes it once admission succeeds. It does stop automatic recovery. A supervisor that had claimed the mission stays `BLOCKED` and holds its queue, and `maestro doctor` reports `LEFTOVER_PAUSE_REQUEST`. Run `mission resume --mission ID --execute`, then `maestro stop --offline --execute`, and start the service again. A request made while the mission is starting stops that start. If a separate `mission run` is starting while a `mission advance` of the same mission is alive, `mission pause` asks you to repeat it in a moment. The first request already stops `mission advance`. The repeated one reaches the run. The Control Center and the supervisor pause only a mission that they run themselves. They refuse any other, and they show no Pause button between two steps of `mission advance`. Use `mission pause --mission ID` in a terminal, which reaches it there. Each transition to running, paused, blocked or finished is committed together with its checkpoint. Taking over a crashed session is the one step that still precedes its checkpoint. After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
+`mission pause` needs the live executor of that mission and refuses otherwise. A refused pause does not stop a restarted supervisor from recovering a mission that it had claimed. A request left by an executor that died does not stop an explicit `mission resume`, which removes it once admission succeeds. It does stop automatic recovery. A supervisor that had claimed the mission stays `BLOCKED` and holds its queue, and `maestro doctor` reports `LEFTOVER_PAUSE_REQUEST`. Run `mission resume --mission ID --execute`, then `maestro stop --offline --execute`, and start the service again. A request made while the mission is starting stops that start. If a separate `mission run` is starting while a `mission advance` of the same mission is alive, `mission pause` asks you to repeat it in a moment. The first request already stops `mission advance`. The repeated one reaches the run. The Workbench and the supervisor pause only a mission that they run themselves. They refuse any other, and they show no Pause button between two steps of `mission advance`. Use `mission pause --mission ID` in a terminal, which reaches it there. Each transition to running, paused, blocked or finished is committed together with its checkpoint. Taking over a crashed session is the one step that still precedes its checkpoint. After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
 
 ### Mission drift alerts
 
@@ -330,7 +330,7 @@ The report compares recorded results only. It never accepts, retries or stops a 
 
 `mission status` also shows `resumeRefusal`. It is `null` when the recorded mission can continue, or names the first obstacle: `MISSION_STATE`, `CHECKPOINT` or `TASK_BLOCKED`. A resume still checks the lease, open receipts, policy, workspace and budget.
 
-The supervisor and the Control Center record each request to run, resume or pause a mission as one receipt in the journal. An open receipt blocks other work on that mission. `mission status` counts open receipts as `unresolvedCommands`.
+The supervisor and the Workbench record each request to run, resume or pause a mission as one receipt in the journal. An open receipt blocks other work on that mission. `mission status` counts open receipts as `unresolvedCommands`.
 
 | Receipt | Meaning | Operator action |
 | --- | --- | --- |

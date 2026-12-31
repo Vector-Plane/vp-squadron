@@ -17,14 +17,14 @@ const { values: args } = parseArgs({
   options: {
     execute: { type: "boolean" },
     "run-id": { type: "string" },
-    workbench: { type: "boolean" },
+    "cli-only": { type: "boolean" },
   },
 });
 if (!args.execute) {
   console.log(
     JSON.stringify({
       usage:
-        "node src/release.ts --run-id release-local --execute [--workbench]",
+        "node src/release.ts --run-id release-local --execute [--cli-only]",
       target: "reviewed sibling vp-squadron",
       effects: [
         "Create candidate files in release/output",
@@ -109,7 +109,7 @@ const build = [
   "release/build.ts",
   "--candidate",
   id,
-  ...(args.workbench ? ["--workbench"] : []),
+  ...(args["cli-only"] ? ["--cli-only"] : []),
 ];
 function sample(scenario: string, expected: Data, observed: Data) {
   rows.push({ scenario, expected, observed });
@@ -160,7 +160,7 @@ try {
       {
         status: "UNSIGNED",
         mirror: false,
-        web: !!args.workbench,
+        web: !args["cli-only"],
         format: "CycloneDX",
         packages: 12,
       },

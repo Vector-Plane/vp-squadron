@@ -13,6 +13,7 @@ git status --short
 npm run typecheck
 npm run lint
 npm run build
+npm run build:ui
 node node_modules/typescript/bin/tsc -p release
 node node_modules/eslint/bin/eslint.js release/*.ts
 node release/build.ts --candidate local-core
@@ -26,7 +27,7 @@ node release/build.ts --candidate local-core --execute
 
 The release tools write only a fresh directory under `release/output` and temporary staging directories. They use `npm pack --offline --ignore-scripts` with a private temporary cache. Review package inputs, lockfiles and build outputs first. Building runs the compiled distribution validator from this checkout and system packaging tools. It assumes a trusted build host and does not sandbox arbitrary source. A project npmrc blocks packaging. No package is installed on the OS.
 
-If the static Workbench is wanted, install its locked dependencies through the approved local preparation process. Build with `npm run build:ui`. Inspect `apps/workbench/out` and the third-party and asset notices in `apps/workbench/NOTICES.md`. Plan with `node release/build.ts --candidate local-ui --workbench` and add `--execute` only after review. A core-only plan refuses a checkout with static output present. Workbench candidates require an exported index and notices and reject browser source maps. Use distinct clean worktrees to build the two variants.
+A package contains the Workbench by default. Install its locked dependencies through the approved local preparation process before `npm run build:ui`. Without the built page the plan stops and names the command. Inspect `apps/workbench/out` and the third-party and asset notices in `apps/workbench/NOTICES.md`. For a package without a local page, plan with `node release/build.ts --candidate local-cli --cli-only`. Add `--execute` only after review. Workbench candidates require an exported index and notices and reject browser source maps. `--workbench` is still accepted and changes nothing.
 
 ### Verification and recovery
 

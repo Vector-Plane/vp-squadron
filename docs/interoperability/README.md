@@ -1,4 +1,4 @@
-# Local interoperability and Control Center
+# Local interoperability
 
 Keep your IDE. Keep your AI. Upgrade your engineering.
 
@@ -11,27 +11,22 @@ From the Squadron source checkout, build once under Node 24 and save the absolut
 ```sh
 npm ci --ignore-scripts
 npm run build
+npm --prefix apps/workbench ci --ignore-scripts
+npm run build:ui
 CLI="$PWD/dist/cli/index.js"
 cd /path/to/adopted/product
 "$CLI" host discover --dry-run
 "$CLI" host discover
-"$CLI" control-center start --port 4320
+"$CLI" ui
 ```
 
-Use the exact local address printed at startup, normally [127.0.0.1 on port 4320](http://127.0.0.1:4320/). Select **.squadron/center.key** on that page only. Use Ctrl+H in a Linux file chooser to show hidden directories. Never copy this file into a report, archive, Git index, other application or chat. Keep the entire private state directory inaccessible to other users and outside source distribution. The key is generated for this process, written exclusively with mode 0600 and retained until shutdown. The browser keeps a random 30-minute session in memory. Reloading requires pairing again. Disconnect ends that browser session. A new listener receives a fresh key.
+Use the exact local address printed at startup, normally [127.0.0.1 on port 4350](http://127.0.0.1:4350/). Select **.squadron/workbench.key** on that page only. Use Ctrl+H in a Linux file chooser to show hidden directories. Never copy this file into a report, archive, Git index, other application or chat. Keep the entire private state directory inaccessible to other users and outside source distribution. The key is generated for this process, written exclusively with mode 0600 and retained until shutdown. The browser keeps a random 30-minute session in memory. Reloading requires pairing again. Signing out ends that browser session. A new listener receives a fresh key.
 
 Use Ctrl+C or SIGTERM to stop this specific process. There is no autostart or network shutdown method. The service removes its own unchanged key on orderly shutdown. After an abrupt process loss, verify that the earlier service is gone, inspect the private file and move that stale file to restricted storage with operator authorization. Do not overwrite another running service's key. Inspect pending operations and the latest journal before resuming. Replay never repeats control commands. Access by another local process with your user privileges remains outside this protection boundary.
 
 ## Operate the workspace
 
-| Route | Scope |
-| --- | --- |
-| #overview, #missions | Review the current mission, task dependencies and gates. Create a named local inventory, digest and timer plan, then start separately. Use the CLI for custom graphs. Select a task to inspect dependencies and attempt limits. |
-| #sessions | Inspect Squadron session and checkpoint identifiers, pending counts and recent event sequences. Export a private file handoff. |
-| #projects, #runtimes, #harnesses | Inspect the project, runtime candidates and six harness categories. Refresh records metadata only. Switch projects by starting the CLI in the other adopted root on a different port. |
-| #agents, #extensions | Distinguish profile minimum grades from demonstrated qualification. Inspect actual skill and plugin metadata and current journal projections. Use the guarded CLI for activation and lifecycle changes. |
-| #knowledge, #evidence, #governance | Review source applicability, evidence, gates and local authorization decisions. The console cannot sign grants or approve releases. |
-| #runbook, #settings | Inspect specifications, ADRs, builds, release records, platform and journal cursor. No account credits or billing data are inferred. |
+The [Workbench guide](../workbench/README.md#surfaces-and-ownership) describes the five entries, the search and the addresses. Addresses of the earlier Control Center, such as #missions, #runtimes and #settings, still open the matching page. Use the CLI for custom graphs and for activation and lifecycle changes. The page cannot sign grants or approve releases.
 
 Use Tab and Enter for navigation, / to focus the row filter and Escape to clear it or dismiss a dialog. Tables scroll independently on small screens. The theme switch affects the current page only. The display polls every six seconds while visible. A failed request marks the connection stale. Check current state again before retrying a mutation. Some synchronous local operations can delay polling or a pause request. Cooperative pause takes effect at the next supported boundary. Running a blocked or drifted task may require a new plan.
 
