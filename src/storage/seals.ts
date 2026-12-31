@@ -6,6 +6,9 @@ import type { Entry } from "../domain/record.js";
 const maxBytes = 16 * 1024 * 1024;
 const hex = /^[0-9a-f]{64}$/;
 
+export const sealOf = (record: Entry, bytes: Buffer) =>
+  digest(digest(JSON.stringify(record)) + digest(bytes));
+
 // Remembers which projected bytes were already compared with which journal
 // record, so an unchanged file costs one hash instead of a YAML round trip.
 // A missing, damaged or unmatched seal falls back to the full comparison.
@@ -35,15 +38,15 @@ export class ProjectionSeals {
       this.seals = new Map();
     }
   }
-  private seal(record: Entry, bytes: Buffer) {
-    return digest(digest(JSON.stringify(record)) + digest(bytes));
-  }
   matches(path: string, record: Entry, bytes: Buffer) {
     const known = this.seals.get(path);
-    return known !== undefined && known === this.seal(record, bytes);
+    return known !== undefined && known === sealOf(record, bytes);
   }
   add(path: string, record: Entry, bytes: Buffer) {
-    this.seals.set(path, this.seal(record, bytes));
+    this.keep(path, sealOf(record, bytes));
+  }
+  keep(path: string, seal: string) {
+    this.seals.set(path, seal);
     this.changed = true;
   }
   save() {

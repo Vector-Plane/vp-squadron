@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
 import { InterruptedWrite, isInterrupted } from "./interrupted.js";
-import { ProjectionSeals } from "./seals.js";
+import { ProjectionSeals, sealOf } from "./seals.js";
 import { settleInterrupted } from "./undo.js";
 import { verifiedHistory } from "./verified.js";
 import {
@@ -39,6 +39,8 @@ import type {
 } from "../domain/journal.js";
 export type { Change } from "../domain/journal.js";
 const unsafe = "Unsafe link or special file";
+// Saving rewrites every seal, so a long mission does it once per this many files.
+const maxUnsealed = 256;
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 export const eventFile = (n: number) =>
@@ -324,6 +326,8 @@ export class Journal implements MissionJournal {
   private indexed?: Buffer;
   private counted?: { version: unknown; n: number };
   private readonly hot: string;
+  // Seals of the files that this object wrote, until they are saved.
+  private readonly written = new Map<string, string>();
   constructor(
     readonly root: string,
     create = false,
@@ -366,7 +370,26 @@ export class Journal implements MissionJournal {
     }
   }
   close() {
+    this.sealWritten();
     if (this.#db.isOpen) this.#db.close();
+  }
+  // Without these seals every later reading would parse the same files again.
+  // A seal names the exact bytes, so a file that changed since then still gets
+  // the full comparison.
+  private sealWritten() {
+    if (!this.written.size) return;
+    try {
+      // The project can have been replaced or removed since the last commit.
+      this.verifyOwner?.();
+      if (existsSync(join(this.root, ".squadron/state.sqlite"))) {
+        const seals = new ProjectionSeals(this.root);
+        for (const [path, seal] of this.written) seals.keep(path, seal);
+        seals.save();
+      }
+    } catch {
+      // The next complete check can rebuild them.
+    }
+    this.written.clear();
   }
   // SQLite would undo an interrupted write by itself at the next statement of
   // a writer. Without such a write this costs one look for the file.
@@ -720,6 +743,7 @@ export class Journal implements MissionJournal {
     this.records = next;
     this.verifyOwner?.();
     this.project(true, fresh);
+    if (this.written.size >= maxUnsealed) this.sealWritten();
   }
   index(events = this.events) {
     const e = events.at(-1)!;
@@ -738,13 +762,18 @@ export class Journal implements MissionJournal {
   }
   project(repair = false, batch?: Entry[]) {
     check(!repair || !this.readOnly, "Read-only journal cannot repair files");
-    // A commit projects only its own batch and leaves sealing to a full check.
+    // A commit projects only its own batch and seals it later with others.
     const seals = batch ? undefined : new ProjectionSeals(this.root);
     const verified = batch ? undefined : verifiedHistory(this.root);
     this.transaction(() => {
       this.current();
       check(this.seq, "Empty journal");
       const pages = new Pages(this.book);
+      const write = (p: string, record: Entry, bytes: Buffer) => {
+        atomic(pages.path(p), bytes);
+        if (seals) seals.add(p, record, bytes);
+        else this.written.set(p, sealOf(record, bytes));
+      };
       // An older file is accepted only where a repair can replace it.
       const put = (p: string, r: Entry, before: () => Entry | undefined) => {
         const path = pages.path(p);
@@ -771,7 +800,7 @@ export class Journal implements MissionJournal {
           repair,
           "Missing projection " + p + ". Use runbook reconcile to restore it",
         );
-        atomic(path, yaml(r));
+        write(p, r, Buffer.from(yaml(r)));
       };
       for (const e of batch ?? this.events)
         put(eventFile(e.spec.sequence), e, () => undefined);
@@ -800,7 +829,7 @@ export class Journal implements MissionJournal {
             indexBytes(this.index(this.events.slice(0, -batch.length))))
           : undefined;
       if (text && last && pages.read(name)?.equals(last))
-        atomic(pages.path(name), text);
+        write(name, next, text);
       else
         put(name, next, () => {
           const n = load(pages.path(name))?.spec?.sequence;
