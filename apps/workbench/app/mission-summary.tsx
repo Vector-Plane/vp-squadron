@@ -1,0 +1,426 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Pagination, usePagination } from "./pagination";
+import { RequestError } from "./service";
+import type { RequestPort } from "./types";
+import {
+  deed,
+  factsOf,
+  heading,
+  lead,
+  repeats,
+  saying,
+  subject,
+  treatment,
+} from "./summary-words";
+import type {
+  Compact,
+  Excerpt,
+  Line,
+  MissionSummary,
+} from "../../../src/domain/distillation";
+
+type Answer = { status: string; reason?: string; summary?: MissionSummary };
+type Refusal = "POLICY" | "SIZE" | "ORIGIN" | "FAILED";
+type Reading = {
+  shown?: MissionSummary;
+  // A later answer with other content waits until the reader asks for it.
+  later?: MissionSummary;
+  refusal?: Refusal;
+  // The project sequence of the last snapshot that the answer covers.
+  checked?: number;
+  // The new text came by itself, because the old one held something withheld now.
+  withdrawn?: boolean;
+};
+const pauseMs = 30000,
+  againMs = 60000;
+
+const refused: Record<string, Refusal> = {
+  MANDATORY_LINES_EXCEED_LIMIT: "SIZE",
+  IMPORT_CUSTODY_UNREADABLE: "ORIGIN",
+  RESTRICTED_CORE_RECORD: "POLICY",
+};
+// The service withholds every commit together. Then each reads null or
+// NOT_ALLOWED.
+const namesCommit = ({ mission, lines }: MissionSummary) =>
+  [
+    mission.revision,
+    ...lines.flatMap((l) => [l.facts.commit, l.facts.base]),
+  ].some((v) => typeof v === "string" && v !== "NOT_ALLOWED");
+const links = ({ mission: { previous, replacedBy } }: MissionSummary) =>
+  previous === null ? replacedBy : [previous, ...replacedBy];
+// Whether the old text holds something that the project withholds in the new
+// one: commits, which leave together, the names of linked missions, or records
+// that became restricted.
+const withholds = (next: MissionSummary, old: MissionSummary) =>
+  (namesCommit(old) && !namesCommit(next)) ||
+  (next.mission.hiddenLinks > 0 &&
+    links(old).some((name) => !links(next).includes(name))) ||
+  next.coverage.notExtracted.RESTRICTED > old.coverage.notExtracted.RESTRICTED;
+function read(prior: Reading, { reason, summary }: Answer): Reading {
+  if (!summary) return { refusal: refused[reason ?? ""] ?? "FAILED" };
+  const checked = summary.at.sequence;
+  const { shown } = prior;
+  // What the reader may no longer see does not wait for the button.
+  if (shown && withholds(summary, shown))
+    return { shown: summary, checked, withdrawn: true };
+  return !shown || shown.contentDigest === summary.contentDigest
+    ? { shown: summary, checked }
+    : { shown, later: summary, checked };
+}
+// A refusal removes the text at once. Any other failure keeps what was read.
+function fail(prior: Reading, error: unknown): Reading {
+  const status = error instanceof RequestError ? error.status : undefined;
+  if (status === 403) return { refusal: "POLICY" };
+  if (status === 404) return { refusal: "FAILED" };
+  return prior.shown ? prior : { refusal: "FAILED" };
+}
+
+// One mission summary while its row is open. The caller gives a key by mission.
+export function useSummary(
+  mission: string,
+  sequence: number,
+  online: boolean,
+  request: RequestPort,
+) {
+  const [reading, set] = useState<Reading>({});
+  const [busy, wait] = useState(false),
+    [asked, ask] = useState(0);
+  const last = useRef({ at: 0, asked: 0 }),
+    running = useRef(false),
+    here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const moved = reading.checked !== undefined && sequence > reading.checked;
+  useEffect(() => {
+    if (!online || busy) return;
+    const now = last.current.asked !== asked || !last.current.at;
+    const due = last.current.at + (moved ? pauseMs : againMs) - Date.now();
+    const id = setTimeout(
+      () => {
+        if (running.current || document.hidden) return;
+        running.current = true;
+        last.current = { at: Date.now(), asked };
+        wait(true);
+        // The largest size, so that a long mission is cut as late as possible.
+        request("/api/summary?mission=" + mission + "&size=max")
+          .then(
+            (answer: Answer) => (p: Reading) => read(p, answer),
+            (error: unknown) => (p: Reading) => fail(p, error),
+          )
+          .then((next) => {
+            running.current = false;
+            if (!here.current) return;
+            set(next);
+            wait(false);
+          });
+      },
+      now ? 0 : Math.max(0, due),
+    );
+    return () => clearTimeout(id);
+    // Each snapshot gives a new chance to a check that a hidden page skipped.
+  }, [mission, sequence, online, request, moved, busy, asked]);
+  return {
+    ...reading,
+    busy,
+    moved,
+    check: () => ask((n) => n + 1),
+    renew: () =>
+      set((r) => ({ shown: r.later ?? r.shown, checked: r.checked })),
+  };
+}
+type Summary = ReturnType<typeof useSummary>;
+
+function Text({ text, pt }: { text: Excerpt; pt: boolean }) {
+  const note = treatment(text.state, pt);
+  return (
+    <>
+      {text.value !== null && <q dir="auto">{text.value}</q>}
+      {note && <> ({note})</>}
+    </>
+  );
+}
+function Place({ at, pt }: { at: number; pt: boolean }) {
+  return (
+    <small className="place">
+      <span aria-hidden="true">#{at}</span>
+      <span className="unseen">
+        {pt ? "registro" : "record"} {at}
+      </span>
+    </small>
+  );
+}
+// Reason and expected result make one sentence.
+function Prose({ line, pt }: { line: Line; pt: boolean }) {
+  const { code, facts, text } = line;
+  if (!text) return null;
+  const left =
+    text.field === "acceptance" &&
+    facts.reason !== "UNMET_OBSERVATION" &&
+    ["TASK_OPEN", "TASK_BLOCKED", "TASK_WAITS"].includes(code);
+  return (
+    <>
+      {facts.reason === "UNMET_OBSERVATION" ? ": " : " · "}
+      {left && (pt ? "falta: " : "still needed: ")}
+      <Text text={text} pt={pt} />
+    </>
+  );
+}
+function Fact({ line, pt }: { line: Line; pt: boolean }) {
+  const { asks } = line;
+  return (
+    <li>
+      <span>
+        <strong>{lead(line, pt)}</strong>
+        {[
+          ...subject(line, pt),
+          ...factsOf(line, pt),
+          ...(line.imported
+            ? [pt ? "veio de outra cópia" : "from another copy"]
+            : []),
+        ].map((part, i) => (
+          <span key={i}> · {part}</span>
+        ))}
+        <Prose line={line} pt={pt} />
+        {asks && (
+          <>
+            {asks.question && (
+              <span className="asked">
+                <Text text={asks.question} pt={pt} />
+              </span>
+            )}
+            {Object.entries(asks.options).map(([key, option]) => (
+              <span className="asked" key={key}>
+                {key}
+                {option && (
+                  <>
+                    {" · "}
+                    <Text text={option} pt={pt} />
+                  </>
+                )}
+              </span>
+            ))}
+          </>
+        )}
+      </span>
+      <Place at={line.source.sequence} pt={pt} />
+    </li>
+  );
+}
+// Required lines that did not fit whole: code, task and record only.
+function Brief({ entry, pt }: { entry: Compact; pt: boolean }) {
+  const [code, name] = entry;
+  const denied = entry.length === 5;
+  const at = denied ? entry[4] : entry[2];
+  return (
+    <li>
+      <span>
+        <strong>{saying(code, pt)}</strong>
+        {name && " · " + (denied ? deed(name, pt) : name)}
+        {denied && " · " + entry[2] + "×"}
+      </span>
+      <Place at={at} pt={pt} />
+    </li>
+  );
+}
+
+function Needs({ summary: s, pt }: { summary: MissionSummary; pt: boolean }) {
+  const [all, show] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const t = (en: string, br: string) => (pt ? br : en);
+  const rows: ReactNode[] =
+    s.form === "COMPACT"
+      ? s.compact.map((entry, i) => <Brief key={i} entry={entry} pt={pt} />)
+      : s.lines
+          .filter((l) => l.attention)
+          .map((l) => <Fact key={l.id} line={l} pt={pt} />);
+  const { replacedBy } = s.mission;
+  return (
+    <>
+      {s.partial.includes("UNKNOWN_RECORDS") && (
+        <p className="gap">
+          {t(
+            "This summary can be incomplete. Before you decide, check the events in Activity, Replay.",
+            "Este resumo pode estar incompleto. Antes de decidir, confira os eventos em Atividade, Reprodução.",
+          )}
+        </p>
+      )}
+      {s.partial.includes("RESTRICTED_RECORDS") && (
+        <p className="gap">
+          {t(
+            "Restricted records exist and are not shown here. Check them before you decide.",
+            "Há registros restritos que este resumo não mostra. Confira-os antes de decidir.",
+          )}
+        </p>
+      )}
+      {replacedBy.length > 0 && (
+        <p>
+          {t("Replaced by", "Substituída por")} {replacedBy.join(", ")}
+        </p>
+      )}
+      {rows.length ? (
+        <>
+          <h2>{t("Needs you", "Precisa de você")}</h2>
+          <ul className="lines" tabIndex={-1} ref={list}>
+            {all ? rows : rows.slice(0, 6)}
+          </ul>
+          {rows.length > 6 && !all && (
+            <button
+              onClick={() => {
+                show(true);
+                list.current?.focus();
+              }}
+            >
+              {t("Show all", "Mostrar todos")} · {rows.length}
+            </button>
+          )}
+          {s.form === "COMPACT" && (
+            <p>
+              {t(
+                "Shortened to fit. The terminal shows each item with mission summary.",
+                "Encurtado para caber. O terminal mostra cada item com mission summary.",
+              )}
+            </p>
+          )}
+        </>
+      ) : (
+        <p>{t("Nothing needs attention", "Nada precisa de atenção")}</p>
+      )}
+    </>
+  );
+}
+function Details({ summary: s, pt }: { summary: MissionSummary; pt: boolean }) {
+  const above = s.lines.filter((l) => l.attention);
+  const lines = s.lines.filter((l) => !l.attention && !repeats(l, above));
+  const { rows, controls } = usePagination(lines);
+  const left = Object.values(s.omitted).reduce((n, o) => n + o.count, 0);
+  const sections = [...new Set(rows.map((l) => l.section))];
+  if (!lines.length && !left) return null;
+  return (
+    <details>
+      <summary>
+        {pt ? "Detalhes" : "Details"} · {lines.length}
+      </summary>
+      {sections.map((section) => (
+        <div key={section}>
+          <h3>{heading(section, pt)}</h3>
+          <ul className="lines">
+            {rows
+              .filter((l) => l.section === section)
+              .map((l) => (
+                <Fact key={l.id} line={l} pt={pt} />
+              ))}
+          </ul>
+        </div>
+      ))}
+      {controls.total > controls.size && <Pagination {...controls} pt={pt} />}
+      {left > 0 && (
+        <p>
+          {pt
+            ? `O limite de tamanho deixou mais ${left} de fora. Consulte Atividade, Reprodução.`
+            : `The size limit left ${left} more out. See Activity, Replay.`}
+        </p>
+      )}
+    </details>
+  );
+}
+
+const reasons: Record<Refusal, [en: string, pt: string]> = {
+  POLICY: [
+    "Not allowed by the project policy",
+    "Não permitido pela política do projeto",
+  ],
+  SIZE: [
+    "The open items are too many for this page. Use mission status in the terminal. It does not list policy denials.",
+    "Os itens em aberto são muitos para esta página. Use mission status no terminal. Ele não lista as negações da política.",
+  ],
+  ORIGIN: [
+    "The origin of this copy cannot be read. Import it again into an empty folder.",
+    "A origem desta cópia não pode ser lida. Importe de novo em uma pasta vazia.",
+  ],
+  FAILED: ["Could not read this summary", "Não foi possível ler este resumo"],
+};
+// What needs the reader, the next step, whether this is current, and the rest.
+export function SummaryView({
+  summary: {
+    shown,
+    later,
+    refusal,
+    withdrawn,
+    checked,
+    busy,
+    moved,
+    check,
+    renew,
+  },
+  online,
+  pt,
+  next,
+  muted,
+}: {
+  summary: Summary;
+  online: boolean;
+  pt: boolean;
+  next: ReactNode;
+  muted: ReactNode;
+}) {
+  const line = useRef<HTMLParagraphElement>(null);
+  const t = (en: string, br: string) => (pt ? br : en);
+  // The button that was used can leave, so the focus moves to its line.
+  const then = (step: () => void) => () => {
+    step();
+    line.current?.focus();
+  };
+  const old = !!later || !online || moved;
+  const changed =
+    t("This summary changed after #", "Este resumo mudou depois de #") +
+    shown?.at.sequence;
+  const problem = refusal && reasons[refusal][pt ? 1 : 0];
+  const less = t(
+    "Part of this summary can no longer be shown. This is the new one",
+    "Uma parte deste resumo não pode mais ser mostrada. Este é o novo",
+  );
+  return (
+    <div className="mission-summary">
+      {shown && <Needs summary={shown} pt={pt} />}
+      {next}
+      {!shown && muted}
+      <p className="validity" tabIndex={-1} ref={line}>
+        {problem ??
+          (!shown
+            ? online
+              ? t("Reading the summary…", "Lendo o resumo…")
+              : t("Not read yet", "Ainda não lido")
+            : later
+              ? changed
+              : old
+                ? t("Checked at #", "Conferido em #") + checked
+                : withdrawn
+                  ? less
+                  : t("Summary is current", "Resumo em dia"))}
+        {later ? (
+          <button className="plain" onClick={then(renew)}>
+            {t("Show the new one", "Mostrar o novo")}
+          </button>
+        ) : (
+          online &&
+          !busy &&
+          (refusal === "FAILED" || (shown && old)) && (
+            <button className="plain" onClick={then(check)}>
+              {refusal
+                ? t("Try again", "Tentar de novo")
+                : t("Check now", "Conferir agora")}
+            </button>
+          )
+        )}
+      </p>
+      <span className="unseen" role="status">
+        {problem ?? (later ? changed : withdrawn ? less : "")}
+      </span>
+      {shown && <Details summary={shown} pt={pt} />}
+    </div>
+  );
+}

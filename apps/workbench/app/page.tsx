@@ -41,7 +41,11 @@ export default function Workbench() {
   }, []);
   const request: RequestPort = useCallback(
     async (path, payload) => {
-      if (!/^\/api\/[a-z-]+(?:\?after=\d+)?$/.test(path))
+      if (
+        !/^\/api\/(?:[a-z-]+(?:\?after=\d+)?|summary\?mission=[\w.-]+&size=max)$/.test(
+          path,
+        )
+      )
         throw Error("Unsupported route");
       const generation = revision.current;
       const response = await fetch(path, {

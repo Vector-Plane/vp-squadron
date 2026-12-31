@@ -108,6 +108,8 @@ export type PageProps = {
   request: RequestPort;
   refresh: () => void;
   readOnly: boolean;
+  // The service answers and its data is current.
+  online: boolean;
   actions: Actions;
 };
 export const when = (time: string, pt: boolean) =>

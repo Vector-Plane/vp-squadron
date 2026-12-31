@@ -216,6 +216,7 @@ export default function Shell({
     pt,
     query,
     readOnly,
+    online,
     refresh,
     request,
     actions,
@@ -238,7 +239,7 @@ export default function Shell({
     </div>
   );
   const pages: Record<string, () => ReactNode> = {
-    overview: () => <Missions {...props} />,
+    overview: () => <Missions {...props} summary={mode === "operator"} />,
     pipeline: () => <Planning {...props} sequence={s.sequence} agile={false} />,
     agile: () => <Planning {...props} sequence={s.sequence} agile />,
     "squad-room": () => <Room {...props} key={theme} stale={stale} />,
@@ -271,7 +272,7 @@ export default function Shell({
     })),
     ...topics
       .filter(([, surface]) => allowed(surface))
-      .map(([url, surface, en, br]) => {
+      .map(([url, surface, en, br, also = ""]) => {
         const target = entryOf(pageOf(url)),
           own = s.modules.find((m) => m.id === surface)!;
         return {
@@ -279,6 +280,7 @@ export default function Shell({
           group: target ? t(target.en, target.pt) : t(own.en, own.pt),
           url: "#" + url,
           filter: "",
+          also,
         };
       }),
     ...(allowed("overview")
@@ -308,7 +310,7 @@ export default function Shell({
         : [];
     }),
   ].filter((i) =>
-    (i.name + " " + i.group)
+    (i.name + " " + i.group + ("also" in i ? " " + i.also : ""))
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );

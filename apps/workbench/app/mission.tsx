@@ -1,21 +1,78 @@
 import { human } from "./labels";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { SummaryView, useSummary } from "./mission-summary";
 import type { Mission, PageProps } from "./types";
 import { when } from "./types";
 import { Table } from "./views";
 
 // One opened mission, under its own row. The row already says the name, state,
-// count and action. A mission summary belongs first here, before the details.
+// count and action.
 export function MissionView({
   mission: m,
-  pt,
-}: {
+  summary,
+  ...props
+}: Pick<PageProps, "pt" | "online" | "request"> & {
   mission: Mission;
-  pt: boolean;
+  sequence: number;
+  // The other presentations do not read operator text.
+  summary: boolean;
 }) {
+  const { pt } = props;
+  const c = m.continuity;
+  const next = c && (
+    <p>
+      {pt ? "Próximo passo" : "Next step"} ·{" "}
+      <strong>{human(c.nextAction, pt)}</strong>
+      {c.unresolvedCommands !== 0 &&
+        (pt ? " · Comandos sem resultado " : " · Unresolved commands ") +
+          c.unresolvedCommands}
+    </p>
+  );
+  const seen = m.failure?.seen;
+  // A summary says this in its own line.
+  const muted = seen && (
+    <p>
+      {pt ? "Alerta silenciado" : "Alert muted"} {seen.at && when(seen.at, pt)}
+      {seen.reason && (
+        <>
+          {" · "}
+          <q dir="auto">{seen.reason}</q>
+        </>
+      )}
+      . {pt ? "A missão continua bloqueada." : "The mission is still blocked."}
+    </p>
+  );
+  return (
+    <>
+      {summary ? (
+        <Summary {...props} {...{ next, muted }} mission={m.id} />
+      ) : (
+        <>
+          {next}
+          {muted}
+        </>
+      )}
+      <Tasks mission={m} pt={pt} />
+    </>
+  );
+}
+function Summary({
+  mission,
+  sequence,
+  request,
+  ...view
+}: Pick<PageProps, "pt" | "online" | "request"> & {
+  mission: string;
+  sequence: number;
+  next: ReactNode;
+  muted: ReactNode;
+}) {
+  const summary = useSummary(mission, sequence, view.online, request);
+  return <SummaryView {...view} summary={summary} />;
+}
+function Tasks({ mission: m, pt }: { mission: Mission; pt: boolean }) {
   const t = (en: string, br: string) => (pt ? br : en);
   const c = m.continuity;
-  const seen = m.failure?.seen;
   const facts: [string, string | number][] = [
     ...(c?.checkpoint
       ? ([
@@ -41,59 +98,34 @@ export function MissionView({
     ],
   ];
   return (
-    <>
-      {c && (
-        <p>
-          {t("Next step", "Próximo passo")} ·{" "}
-          <strong>{human(c.nextAction, pt)}</strong>
-          {c.unresolvedCommands !== 0 &&
-            " · " +
-              t("Unresolved commands", "Comandos sem resultado") +
-              " " +
-              c.unresolvedCommands}
-        </p>
-      )}
-      {seen && (
-        <p>
-          {t("Failure seen", "Falha vista")} {seen.at && when(seen.at, pt)}
-          {seen.reason && (
-            <>
-              {" · "}
-              <q dir="auto">{seen.reason}</q>
-            </>
-          )}
-          . {t("The mission is still blocked.", "A missão continua bloqueada.")}
-        </p>
-      )}
-      <details>
-        <summary>
-          {t("Tasks and limits", "Tarefas e limites")} · {m.tasks.length}
-        </summary>
-        <Table
-          pt={pt}
-          name={t("Tasks of", "Tarefas de") + " " + m.id}
-          rows={m.tasks.map((task) => ({ ...task }))}
-          cols={[
-            "id",
-            "state",
-            "action",
-            "depends",
-            "owner",
-            "attempt",
-            "resources",
-            "documentation",
-          ]}
-        />
-        <dl className="facts">
-          {facts.map(([name, value]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </details>
-    </>
+    <details>
+      <summary>
+        {t("Tasks and limits", "Tarefas e limites")} · {m.tasks.length}
+      </summary>
+      <Table
+        pt={pt}
+        name={t("Tasks of", "Tarefas de") + " " + m.id}
+        rows={m.tasks.map((task) => ({ ...task }))}
+        cols={[
+          "id",
+          "state",
+          "action",
+          "depends",
+          "owner",
+          "attempt",
+          "resources",
+          "documentation",
+        ]}
+      />
+      <dl className="facts">
+        {facts.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
 
@@ -110,8 +142,11 @@ export function Missions({
   state: s,
   query,
   readOnly,
+  online,
+  request,
   actions,
-}: PageProps) {
+  summary,
+}: PageProps & { summary: boolean }) {
   const [opened, open] = useState("");
   const t = (en: string, br: string) => (pt ? br : en);
   const find = (id: unknown) => s.missions.find((m) => m.id === id)!;
@@ -141,7 +176,14 @@ export function Missions({
           open={{
             id: opened,
             toggle: (id) => open(id === opened ? "" : id),
-            content: (id) => <MissionView mission={find(id)} pt={pt} />,
+            content: (id) => (
+              <MissionView
+                {...{ pt, online, request, summary }}
+                key={id}
+                mission={find(id)}
+                sequence={s.sequence}
+              />
+            ),
           }}
           action={readOnly ? undefined : (r) => actions.forMission(find(r.id))}
         />

@@ -45,8 +45,8 @@ const texts: Record<Action, [string, string, string, string]> = {
     "Pedir uma pausa cooperativa no próximo ponto seguro da execução.",
   ],
   acknowledge: [
-    "Mark as seen",
-    "Marcar como vista",
+    "Mute alert",
+    "Silenciar alerta",
     "Stop the alert for this failure only. The mission stays blocked. Nothing is resolved, resumed or retried. A new failure alerts again.",
     "Encerrar o alerta apenas desta falha. A missão continua bloqueada. Nada é resolvido, retomado ou repetido. Uma nova falha alerta de novo.",
   ],
@@ -142,7 +142,12 @@ export function useActions({
         disabled={!free(action) || !!pending}
         title={
           allowed
-            ? undefined
+            ? action === "acknowledge"
+              ? t(
+                  "Stops this alert only. The mission stays blocked.",
+                  "Encerra só este alerta. A missão continua bloqueada.",
+                )
+              : undefined
             : t(
                 "Project policy restricts this action",
                 "A política do projeto restringe esta ação",

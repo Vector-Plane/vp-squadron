@@ -801,6 +801,66 @@ td .opener {
 .facts dd {
   margin: 0;
 }
+.mission-summary h2 {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: normal;
+}
+.mission-summary h3 {
+  margin: 12px 0 0;
+  font-size: 13.3px;
+}
+.mission-summary p,
+.mission-summary details {
+  margin: 0 0 8px;
+}
+.mission-summary .validity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mission-summary .gap {
+  color: var(--amber);
+}
+.lines {
+  display: grid;
+  gap: 7px;
+  margin: 5px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.lines li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.lines q {
+  unicode-bidi: isolate;
+}
+.lines .asked {
+  display: block;
+  margin-top: 3px;
+}
+.lines .place {
+  /* Keeps the text for screen readers inside a table that scrolls. */
+  position: relative;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .service p,
 .outcome {
   margin: 0 0 10px;

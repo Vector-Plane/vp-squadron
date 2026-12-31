@@ -105,7 +105,7 @@ squadron mission acknowledge --mission demo --reason "Known fixture gap"
 squadron mission acknowledge --mission demo --reason "Known fixture gap" --execute --confirm DIGEST
 ```
 
-The first command is a preview and writes nothing. Repeat it with the `confirm` value that it returns. The Workbench offers the same action as **Mark as seen**. Both use the same receipt, so a repeated request returns `UNCHANGED` and adds no event, also when two arrive together. A request with another reason is refused, because the first one stays. After a crash, run `runbook reconcile` first.
+The first command is a preview and writes nothing. Repeat it with the `confirm` value that it returns. The Workbench offers the same action as **Mute alert**. Both use the same receipt, so a repeated request returns `UNCHANGED` and adds no event, also when two arrive together. A request with another reason is refused, because the first one stays. After a crash, run `runbook reconcile` first.
 
 - The mark covers one failure, not the mission. If the mission blocks again, or another mission blocks, the alert returns.
 - The mission stays `BLOCKED`. Nothing is resolved, released, resumed or retried. `recovery watch` still counts it in `missions.blocked`, and also in `missions.acknowledged`.

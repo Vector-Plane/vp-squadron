@@ -84,7 +84,16 @@ export const topics: [
   surface: string,
   en: string,
   pt: string,
+  // Earlier names that search still finds.
+  also?: string,
 ][] = [
+  [
+    "overview",
+    "overview",
+    "Mute alert",
+    "Silenciar alerta",
+    "Mark as seen Marcar como vista",
+  ],
   ["agile", "agile", "Sprints", "Sprints"],
   ["replay", "replay", "Replay", "Reprodução do histórico"],
   ["runtimes", "observatory", "Installed tools", "Ferramentas instaladas"],
