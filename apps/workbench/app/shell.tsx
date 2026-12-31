@@ -13,6 +13,7 @@ import { Icon, Mark, Credit } from "./controls";
 import type { View, RequestPort } from "./types";
 import { when } from "./types";
 import { Overview, Records, Table } from "./views";
+import { useActions } from "./actions";
 import { SignOutAll } from "./access";
 import { fresh, serviceName, ServiceNotice, type Service } from "./service";
 const Planning = dynamic(() => import("../planning"), { ssr: false });
@@ -109,12 +110,14 @@ export default function Shell({
         )
         .map((m) => ({ name: m.id, status: m.state })),
     );
+  const closeReview = useRef(() => {});
   useEffect(() => {
     function change() {
       go(location.hash.slice(1) || "overview");
       filter("");
       toggle(false);
       open("");
+      closeReview.current();
       window.scrollTo(0, 0);
     }
     function key(e: KeyboardEvent) {
@@ -193,6 +196,8 @@ export default function Shell({
         checkpoints: [],
       }
     : s;
+  const actions = useActions({ state: shown, pt, readOnly, request, refresh });
+  closeReview.current = actions.close;
   const props = {
     state: shown,
     pt,
@@ -200,6 +205,7 @@ export default function Shell({
     readOnly,
     refresh,
     request,
+    actions,
   };
   const pages: Record<string, () => ReactNode> = {
     overview: () => <Overview {...props} />,
@@ -405,6 +411,7 @@ export default function Shell({
             )}
           </div>
           <ServiceNotice service={service} view={s} pt={pt} />
+          {actions.view}
           {mode !== "operator" && (
             <p>
               {t("Read only", "Somente leitura")} · {mode}

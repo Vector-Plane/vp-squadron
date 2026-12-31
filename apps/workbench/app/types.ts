@@ -1,3 +1,4 @@
+import type { Actions } from "./actions";
 import type { Service } from "./service";
 import type { Surface } from "../../../src/control-api/contracts";
 export type RequestPort = (path: string, payload?: unknown) => Promise<any>;
@@ -13,6 +14,8 @@ export interface Task {
   effort: string;
   session: string;
   depends: string[];
+  resources: number;
+  documentation: string;
 }
 export interface Mission {
   id: string;
@@ -20,8 +23,22 @@ export interface Mission {
   tasks: Task[];
   session: string;
   at: string;
-  failure?: { seen: object | null } | null;
-  continuity?: object;
+  waves: number;
+  parallel: number | null;
+  maxAttempts: number | null;
+  deadlineMs: number | null;
+  failure?: {
+    digest: string;
+    seen: { at: string | null; reason: string | null } | null;
+  } | null;
+  continuity?: {
+    schemaVersion: number;
+    checkpoint: { status: string; sequence: number | null };
+    unresolvedCommands: number;
+    resumeRefusal: string | null;
+    nextAction: string;
+    independentAcceptance: string;
+  };
 }
 export type EventRow = {
   sequence: number;
@@ -51,7 +68,12 @@ export interface View {
   service?: Service;
   federation: {
     workspace: string;
-    members: { id: string; status: string; current: boolean }[];
+    members: {
+      id: string;
+      status: string;
+      current: boolean;
+      active: boolean;
+    }[];
   };
   setup: Row;
   platform: Row;
@@ -86,6 +108,7 @@ export type PageProps = {
   request: RequestPort;
   refresh: () => void;
   readOnly: boolean;
+  actions: Actions;
 };
 export const when = (time: string, pt: boolean) =>
   new Date(time).toLocaleString(pt ? "pt-BR" : "en", {

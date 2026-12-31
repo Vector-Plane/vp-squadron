@@ -768,14 +768,45 @@ tr:hover td {
 .state[data-value="FAILED"]:before {
   background: var(--red);
 }
-.service p {
+td .opener {
+  justify-content: flex-start;
+  gap: 4px;
+  padding-inline: 0;
+  text-align: start;
+  font-weight: 600;
+}
+.opened > td,
+.opened:hover > td {
+  max-width: none;
+  background: var(--quiet);
+  padding: 4px 14px 14px 32px;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 12px 0 0;
+}
+.facts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.facts dd {
+  margin: 0;
+}
+.service p,
+.outcome {
   margin: 0 0 10px;
 }
-.service p:empty {
+.service p:empty,
+.outcome:empty {
   margin: 0;
 }
 .service:not([data-state="READY"]) p {
   color: var(--amber);
+}
+.outcome[data-tone="failed"] {
+  color: var(--red);
 }
 .pagination {
   display: flex;

@@ -828,7 +828,7 @@ export default function Room({
               <dt>{t("Effort", "Esforço")}</dt>
               <dd>{human(item.effort, pt)}</dd>
               <dt>{t("Session", "Sessão")}</dt>
-              <dd>{item.session}</dd>
+              <dd>{human(item.session, pt)}</dd>
               <dt>Checkpoint</dt>
               <dd>{cp?.sequence ?? "—"}</dd>
               <dt>{t("Prerequisites", "Dependências")}</dt>

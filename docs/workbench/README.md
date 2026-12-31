@@ -40,14 +40,14 @@ Review the UI SDK exported as `@vectorplane/squadron/ui-sdk`, [surface schema](.
 
 | Route | Source, role and flow | Limit or recovery |
 | --- | --- | --- |
-| #overview | Local operator inspects missions, checkpoints, gates and event tail. Confirm eligible run, resume or handoff. | Re-read the journal after a conflict. Rearrange, hide or widen sections using buttons. |
+| #overview | Local operator inspects missions, checkpoints, gates and event tail. Open a mission by its name to see the next step, tasks and limits. Plan a mission, run, pause, resume, mark a failure as seen or export a handoff. Each one opens a review first. | The record decides which action a mission offers. A mark never repairs or resumes a mission. Re-read the journal after a conflict. Rearrange, hide or widen sections using buttons. |
 | #pipeline and #agile | [Planning](../planning/README.md) owns versioned work items and sprints. Create, edit, move, import reviewed JSON and inspect prerequisites, capacity and recorded measurements. | Lists and buttons are keyboard alternatives. Formal verification needs independent evidence. No tracker sync. |
 | #squad-room | Latest task records supply stations and roles. Rotate, zoom, reset, select a station, expand the scene or switch to the grid list. | At most 12 stations per page. A task is not proof of a different agent or ongoing work. The same session can own several tasks. No invented meetings or elapsed time. |
 | #architecture | Mission task links and decision metadata with owner and dependencies. | Accessible dependency table only. No automatic C4 drift verdict. |
 | #knowledge and #docs | Version coverage, document source metadata, SPEC, ADR and build records. | Publication remains an independent explicit operation. |
-| #observatory and #engineering-lab | Authorized host metadata, local sessions, harness and evidence records. | Installation does not imply authorization or availability. No browser-triggered external runs. |
+| #observatory and #engineering-lab | Authorized host metadata, local sessions, harness and evidence records. Refresh inventory records installation metadata again. | A version marked Unverified is a hint from package metadata. Installation does not imply authorization or availability. No browser-triggered external runs. |
 | #sentinel and #git | Policy evidence, approvals and read-only counts via Git adapter. | No raw patches or mutating Git controls. Missing Git is reported. |
-| #academy | Profile prerequisites and recorded extensions. | Minimum grades are requirements. No automatic graduation. |
+| #academy | Profile prerequisites, skills and plugins of the local catalog, and recorded extensions. | Minimum grades are requirements. No automatic graduation. |
 | #infrastructure and #finops | Platform, workspace membership and local ceilings. | Unreported tokens and money are unknown. No provisioner. |
 | #replay | Local read-only history and cursor selection. | Gap indicators and scoped refresh. No execution on seek. |
 | #exchange | Local [Exchange](../exchange/README.md) metadata, package details, permission requests, source, trust, registry status and author command preview. | Verify and plan from the terminal. No browser installation, telemetry, ratings or public index. |

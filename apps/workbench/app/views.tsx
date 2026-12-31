@@ -1,8 +1,8 @@
 import { human } from "./labels";
-import { Drawer } from "./drawer";
+import { MissionView } from "./mission";
 import { Icon } from "./controls";
 import { Pagination, usePagination } from "./pagination";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import type { PageProps, Row } from "./types";
 import { when } from "./types";
 const words: Record<string, string> = {
@@ -42,6 +42,20 @@ const words: Record<string, string> = {
   completed: "Concluídas",
   pending: "Pendentes",
   observations: "Observações",
+  identity: "Identidade",
+  integration: "Integração",
+  pathTrust: "Confiança do caminho",
+  operations: "Operações",
+  resources: "Recursos de escrita",
+  documentation: "Documentação",
+  active: "Selecionado no CLI",
+  correlation: "Correlação",
+  trust: "Confiança",
+  claims: "Permissões",
+  mode: "Modo",
+  match: "Correspondência",
+  category: "Categoria",
+  engine: "Tipo",
 };
 const print = (v: unknown, pt: boolean): string =>
   v == null || v === ""
@@ -66,6 +80,8 @@ export function Table({
   cols,
   action,
   size = 12,
+  name,
+  open,
 }: {
   rows: Row[];
   pt: boolean;
@@ -73,7 +89,15 @@ export function Table({
   cols?: string[];
   size?: number;
   action?: (row: Row) => ReactNode;
+  name?: string;
+  // Rows with an id that open in place, one at a time.
+  open?: {
+    id: string;
+    toggle: (id: string) => void;
+    content: (id: string) => ReactNode;
+  };
 }) {
+  const region = useId();
   const visible = rows.filter((r) =>
     Object.values(r)
       .join(" ")
@@ -86,7 +110,7 @@ export function Table({
   const fields = cols ?? Object.keys(visible[0]).slice(0, 6);
   return (
     <>
-      <div className="table" tabIndex={0}>
+      <div className="table" tabIndex={0} role="region" aria-label={name}>
         <table>
           <thead>
             <tr>
@@ -97,30 +121,57 @@ export function Table({
             </tr>
           </thead>
           <tbody>
-            {paging.rows.map((r, i) => (
-              <tr key={i}>
-                {fields.map((k) => (
-                  <td key={k}>
-                    {["state", "status"].includes(k) ? (
-                      <span
-                        className="state"
-                        data-value={String(r[k])}
-                        title={String(r[k])}
-                      >
-                        {human(print(r[k], pt), pt)}
-                      </span>
-                    ) : ["action", "kind", "role"].includes(k) ? (
-                      <span title={String(r[k])}>
-                        {human(print(r[k], pt), pt)}
-                      </span>
-                    ) : (
-                      print(r[k], pt)
-                    )}
-                  </td>
-                ))}
-                {action && <td>{action(r)}</td>}
-              </tr>
-            ))}
+            {paging.rows.map((r, i) => {
+              const id = String(r.id),
+                expanded = open?.id === id;
+              return (
+                <Fragment key={open ? id : i}>
+                  <tr>
+                    {fields.map((k) => (
+                      <td key={k}>
+                        {open && k === "id" ? (
+                          <button
+                            className="plain opener"
+                            aria-expanded={expanded}
+                            aria-controls={expanded ? region : undefined}
+                            onClick={() => open.toggle(id)}
+                          >
+                            <Icon id={expanded ? "down" : "right"} />
+                            {id}
+                          </button>
+                        ) : ["state", "status"].includes(k) ? (
+                          <span
+                            className="state"
+                            data-value={String(r[k])}
+                            title={String(r[k])}
+                          >
+                            {human(print(r[k], pt), pt)}
+                          </span>
+                        ) : ["action", "kind", "role"].includes(k) ? (
+                          <span title={String(r[k])}>
+                            {human(print(r[k], pt), pt)}
+                          </span>
+                        ) : ["id", "name", "mission"].includes(k) ? (
+                          print(r[k], pt)
+                        ) : (
+                          human(print(r[k], pt), pt)
+                        )}
+                      </td>
+                    ))}
+                    {action && <td>{action(r)}</td>}
+                  </tr>
+                  {open && expanded && (
+                    <tr className="opened">
+                      <td colSpan={fields.length + (action ? 1 : 0)}>
+                        <div id={region} role="region" aria-label={id}>
+                          {open.content(id)}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -131,9 +182,9 @@ export function Table({
 export function Overview({
   pt,
   state: s,
-  request,
   readOnly,
   refresh,
+  actions,
 }: PageProps) {
   const t = (en: string, br: string) => (pt ? br : en);
   const [order, arrange] = useState([
@@ -145,7 +196,7 @@ export function Overview({
     [editing, edit] = useState(false),
     [hidden, hide] = useState<string[]>([]),
     [wide, resize] = useState<string[]>([]),
-    [outcome, report] = useState("");
+    [opened, inspect] = useState("");
   const tasks = s.missions.flatMap((m) => m.tasks);
   const done = tasks.filter((r) => r.state === "COMPLETED").length;
   const blocked = tasks.filter((t) => t.state === "BLOCKED").length;
@@ -177,36 +228,6 @@ export function Overview({
       ["name", "status"],
     ],
   };
-  const [pending, review] = useState<{
-    action: string;
-    mission?: string;
-    sequence: number;
-    id: string;
-  }>();
-  const [busy, wait] = useState(false);
-  function send(action: string, mission?: string) {
-    if (readOnly || busy || pending) return;
-    review({ action, mission, sequence: s.sequence, id: crypto.randomUUID() });
-  }
-  async function apply() {
-    if (!pending || busy || readOnly || pending.sequence !== s.sequence) return;
-    wait(true);
-    try {
-      const res = await request("/api/action", pending);
-      report(res.status);
-      refresh();
-    } catch {
-      report(
-        t(
-          "Check the journal before retrying.",
-          "Consulte o diário antes de tentar novamente.",
-        ),
-      );
-    } finally {
-      wait(false);
-      review(undefined);
-    }
-  }
   const toggle = (values: string[], k: string) =>
     values.includes(k) ? values.filter((v) => v !== k) : [...values, k];
   return (
@@ -245,56 +266,9 @@ export function Overview({
         <button onClick={() => edit(!editing)} aria-pressed={editing}>
           {t("Layout", "Organizar")}
         </button>
-        {!readOnly && s.permissions.handoff && (
-          <button onClick={() => send("handoff")}>
-            {t("Export handoff", "Exportar transição")}
-          </button>
-        )}
+        {actions.offer("plan")}
+        {actions.offer("handoff")}
       </div>
-      <span role="status">{outcome}</span>
-      {pending && (
-        <Drawer
-          pt={pt}
-          title={t("Review local action", "Revisar ação local")}
-          close={() => review(undefined)}
-        >
-          <p>
-            {pending.action === "handoff"
-              ? t(
-                  "Export a private copy of the local journal.",
-                  "Exportar uma cópia privada do histórico local.",
-                )
-              : pending.action === "resume"
-                ? t(
-                    "Resume this mission from its last checkpoint.",
-                    "Retomar esta missão a partir do último ponto de recuperação.",
-                  )
-                : t(
-                    "Run the planned tasks in this mission.",
-                    "Executar as tarefas planejadas nesta missão.",
-                  )}
-          </p>
-          <p>
-            <strong>{pending.mission ?? s.project.id}</strong> · #
-            {pending.sequence}
-          </p>
-          {pending.sequence !== s.sequence && (
-            <p role="alert">
-              {t(
-                "The journal has changed. Close and review again.",
-                "O histórico mudou. Feche o painel e revise a ação.",
-              )}
-            </p>
-          )}
-          <button
-            className="primary"
-            disabled={readOnly || busy || pending.sequence !== s.sequence}
-            onClick={apply}
-          >
-            {t("Confirm", "Confirmar")}
-          </button>
-        </Drawer>
-      )}
       {editing && (
         <button
           onClick={() => {
@@ -347,33 +321,23 @@ export function Overview({
                   <Table
                     {...{ pt, rows, cols }}
                     size={6}
-                    action={
-                      id === "missions" &&
-                      !readOnly &&
-                      s.missions.some(
-                        (m) =>
-                          m.state === "SUSPENDED" || m.state === "PLANNING",
-                      )
-                        ? (m) => {
-                            const action =
-                              m.state === "SUSPENDED"
-                                ? "resume"
-                                : m.state === "PLANNING"
-                                  ? "run"
-                                  : "";
-                            return action && s.permissions[action] ? (
-                              <button
-                                disabled={busy || !!pending}
-                                onClick={() => send(action, String(m.id))}
-                              >
-                                {action === "resume"
-                                  ? t("Resume", "Retomar")
-                                  : t("Run", "Executar")}
-                              </button>
-                            ) : null;
-                          }
-                        : undefined
-                    }
+                    name={name}
+                    {...(id === "missions" && {
+                      open: {
+                        id: opened,
+                        toggle: (key) => inspect(key === opened ? "" : key),
+                        content: (key) => {
+                          const m = s.missions.find((x) => x.id === key);
+                          return m && <MissionView mission={m} pt={pt} />;
+                        },
+                      },
+                      action: readOnly
+                        ? undefined
+                        : (row) =>
+                            actions.forMission(
+                              s.missions.find((m) => m.id === row.id)!,
+                            ),
+                    })}
                   />
                 </>
               )}
@@ -384,20 +348,27 @@ export function Overview({
     </>
   );
 }
+type Catalog = { skills: Row[] | null; plugins: Row[] | null };
 export function Records({
   pt,
   state: s,
   query,
   route,
   request,
+  actions,
 }: PageProps & { route: string }) {
   const t = (en: string, br: string) => (pt ? br : en);
   const [git, set] = useState<Row>({ status: "…" });
+  const [catalog, list] = useState<Catalog>();
   useEffect(() => {
     if (route === "git")
       request("/api/git")
         .then(set)
         .catch(() => set({ status: "UNAVAILABLE" }));
+    if (route === "academy")
+      request("/api/extensions")
+        .then(list)
+        .catch(() => list({ skills: null, plugins: null }));
   }, [route, request, s.sequence]);
   const values = (r: Row) =>
     Object.entries(r).map(([name, value]) => ({ name, value }));
@@ -419,19 +390,39 @@ export function Records({
     ],
     knowledge: [
       [t("Version coverage", "Cobertura de versões"), values(s.knowledge)],
-      [t("Documentation sources", "Fontes de documentação"), s.sources],
+      [
+        t("Documentation sources", "Fontes de documentação"),
+        s.sources.map((r) => ({
+          ...r,
+          status:
+            r.expires && Date.parse(String(r.expires)) <= Date.parse(s.at)
+              ? "STALE"
+              : r.status,
+        })),
+      ],
     ],
     observatory: [
       [
         t("Runtime discovery", "Ambientes detectados"),
-        s.runtimes,
+        // A version read from package metadata is a hint, not an identity.
+        s.runtimes.map((r) => ({
+          ...r,
+          observedVersion:
+            r.observedVersion && r.identity !== "VERIFIED"
+              ? r.observedVersion + " · " + t("Unverified", "Não verificada")
+              : r.observedVersion,
+        })),
         [
           "id",
           "installation",
+          "kind",
           "observedVersion",
+          "health",
+          "identity",
           "authentication",
           "permission",
-          "health",
+          "integration",
+          "pathTrust",
         ],
       ],
       [t("Sessions", "Sessões"), s.sessions],
@@ -441,7 +432,11 @@ export function Records({
       ],
     ],
     "engineering-lab": [
-      ["Harness", s.harnesses],
+      [
+        "Harness",
+        s.harnesses,
+        ["name", "status", "scope", "health", "operations"],
+      ],
       [t("Evidence", "Evidências"), s.evidence],
     ],
     sentinel: [
@@ -457,10 +452,21 @@ export function Records({
     ],
     academy: [
       [t("Specialist requirements", "Requisitos de especialistas"), s.agents],
-      [t("Skills and plugins", "Skills e plugins"), s.extensions],
+      [
+        "Skills",
+        catalog?.skills ?? [],
+        ["id", "version", "grade", "mode", "status", "digest"],
+      ],
+      [
+        "Plugins",
+        catalog?.plugins ?? [],
+        ["id", "version", "status", "trust", "claims", "digest"],
+      ],
+      [t("Extension history", "Histórico de extensões"), s.extensions],
     ],
     infrastructure: [
       [t("Local platform", "Plataforma local"), values(s.platform)],
+      [t("Project", "Projeto"), values(s.project)],
       [t("Workspace", "Projetos"), s.federation.members],
     ],
     finops: [[t("Resource limits", "Limites de recursos"), values(s.budgets)]],
@@ -485,10 +491,35 @@ export function Records({
           )}
         </p>
       )}
+      {["observatory", "engineering-lab"].includes(route) && (
+        <div className="row tools">{actions.offer("refresh")}</div>
+      )}
+      {route === "engineering-lab" && (
+        <p>
+          {t("Release acceptance", "Aceite da versão")} ·{" "}
+          {human(s.acceptance, pt)}
+        </p>
+      )}
+      {route === "academy" &&
+        catalog &&
+        !(catalog.skills && catalog.plugins) && (
+          <p role="alert">
+            {t(
+              "Part of the local catalog could not be read. Check the local policy.",
+              "Parte do catálogo local não pôde ser lida. Confira a política local.",
+            )}
+          </p>
+        )}
+      {route === "settings" && (
+        <p>
+          {t("Preview an update with", "Veja uma atualização antes com")}{" "}
+          <code>squadron update --dry-run</code>
+        </p>
+      )}
       {pages[route].map(([name, rows, cols]) => (
         <section className="sheet" key={name}>
           <h2>{name}</h2>
-          <Table {...{ pt, rows, cols, query }} />
+          <Table {...{ pt, rows, cols, query, name }} />
         </section>
       ))}
     </>
