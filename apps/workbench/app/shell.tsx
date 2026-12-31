@@ -1,5 +1,11 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import dynamic from "next/dynamic";
 import { Drawer } from "./drawer";
 import { Pagination, usePagination } from "./pagination";
@@ -7,6 +13,8 @@ import { Icon, Mark, Credit } from "./controls";
 import type { View, RequestPort } from "./types";
 import { when } from "./types";
 import { Overview, Records, Table } from "./views";
+import { SignOutAll } from "./access";
+import { fresh, serviceName, ServiceNotice, type Service } from "./service";
 const Planning = dynamic(() => import("../planning"), { ssr: false });
 const Room = dynamic(() => import("./room"), { ssr: false });
 const Sharing = dynamic(() => import("./sharing"), { ssr: false });
@@ -17,9 +25,10 @@ type Props = {
   theme: string;
   controls: ReactNode;
   state: View;
-  stale: boolean;
+  service: Service;
   request: RequestPort;
   logout: () => void;
+  logoutAll: () => Promise<boolean>;
   refresh: () => void;
 };
 const groups = [
@@ -32,11 +41,14 @@ export default function Shell({
   theme,
   controls,
   state: s,
-  stale,
+  service,
   request,
   logout,
+  logoutAll,
   refresh,
 }: Props) {
+  const stale = !fresh(service),
+    online = service.status === "READY";
   const [route, go] = useState("overview"),
     [query, filter] = useState(""),
     [drawer, toggle] = useState(false),
@@ -75,7 +87,7 @@ export default function Shell({
     return () => document.removeEventListener("focusin", outside);
   }, [panel]);
   const presentation = mode === "presentation",
-    readOnly = mode !== "operator" || stale;
+    readOnly = mode !== "operator" || !online;
   const modules = s.modules.filter(
     (m) =>
       mode === "operator" ||
@@ -115,6 +127,17 @@ export default function Shell({
         e.preventDefault();
         open("find");
       }
+      const field = document.querySelector<HTMLElement>(".title .filter input");
+      if (
+        e.key === "/" &&
+        field &&
+        !(e.ctrlKey || e.metaKey || e.altKey || e.isComposing) &&
+        !document.querySelector("[data-drawer],:fullscreen") &&
+        !(e.target as Element).closest?.("input,textarea,select")
+      ) {
+        e.preventDefault();
+        field.focus();
+      }
     }
     change();
     window.addEventListener("hashchange", change);
@@ -127,21 +150,51 @@ export default function Shell({
   useEffect(() => {
     title.current?.focus({ preventScroll: true });
   }, [route]);
+  // A new snapshot can remove or disable the control in use. Keep the keyboard
+  // in the page then, and leave it alone after a click elsewhere.
+  const held = useRef<Element | null>(null);
+  const keep = useCallback(() => {
+    const el = held.current;
+    if (el && document.activeElement === document.body)
+      if (!el.isConnected || el.matches(":disabled"))
+        title.current?.focus({ preventScroll: true });
+      else held.current = null;
+  }, []);
+  useEffect(() => {
+    const take = (e: FocusEvent) => {
+      held.current = e.target as Element;
+    };
+    // The browser reports a removed control before it leaves the page.
+    const leave = () => window.setTimeout(keep);
+    document.addEventListener("focusin", take);
+    document.addEventListener("focusout", leave);
+    return () => {
+      document.removeEventListener("focusin", take);
+      document.removeEventListener("focusout", leave);
+    };
+  }, [keep]);
+  // After a drawer had its turn to give the focus back.
+  useEffect(() => {
+    window.setTimeout(keep);
+  });
+  const shown: View = presentation
+    ? {
+        ...s,
+        permissions: {},
+        setup: {},
+        missions: s.missions.map((m) => ({
+          ...m,
+          session: "—",
+          failure: null,
+          continuity: undefined,
+          tasks: m.tasks.map((r) => ({ ...r, owner: "—", session: "—" })),
+        })),
+        events: [],
+        checkpoints: [],
+      }
+    : s;
   const props = {
-    state: presentation
-      ? {
-          ...s,
-          permissions: {},
-          setup: {},
-          missions: s.missions.map((m) => ({
-            ...m,
-            session: "—",
-            tasks: m.tasks.map((r) => ({ ...r, owner: "—", session: "—" })),
-          })),
-          events: [],
-          checkpoints: [],
-        }
-      : s,
+    state: shown,
     pt,
     query,
     readOnly,
@@ -180,6 +233,9 @@ export default function Shell({
     ? t(active.en, active.pt)
     : t("Unavailable page", "Página indisponível");
   const group = groups.find(([id]) => id === active?.group);
+  useEffect(() => {
+    document.title = name + " · Squadron";
+  }, [name]);
   const searchable = !["overview", "sharing"].includes(route);
   const stamp = new Date(s.at).toLocaleTimeString(pt ? "pt-BR" : "en", {
     hour: "2-digit",
@@ -285,9 +341,9 @@ export default function Shell({
           </button>
           <button
             onClick={refresh}
-            className={stale ? "warn" : "ok"}
+            className={online ? "ok" : "warn"}
             aria-label={
-              (stale ? t("Disconnected", "Sem conexão") : t("Local", "Local")) +
+              serviceName(service, pt) +
               " · " +
               t("Refresh snapshot", "Atualizar dados")
             }
@@ -300,9 +356,7 @@ export default function Shell({
             }
           >
             <span className="pulse" />
-            <span className="connection">
-              {stale ? t("Stale", "Desatualizado") : t("Local", "Local")}
-            </span>
+            <span className="connection">{serviceName(service, pt)}</span>
           </button>
           <button
             aria-label={t("Attention", "Atenção") + " · " + notices.length}
@@ -350,16 +404,8 @@ export default function Shell({
               </label>
             )}
           </div>
-          {stale && (
-            <p role="alert">
-              {t(
-                "Connection lost. Last snapshot",
-                "Sem conexão. Última leitura",
-              )}{" "}
-              · {when(s.at, pt)}
-            </p>
-          )}
-          {readOnly && (
+          <ServiceNotice service={service} view={s} pt={pt} />
+          {mode !== "operator" && (
             <p>
               {t("Read only", "Somente leitura")} · {mode}
             </p>
@@ -381,6 +427,7 @@ export default function Shell({
               <button aria-pressed={compact} onClick={() => shrink(!compact)}>
                 {t("Compact", "Compacto")}
               </button>
+              <SignOutAll pt={pt} end={logoutAll} />
             </section>
           )}
           {!active ? (

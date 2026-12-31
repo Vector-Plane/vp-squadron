@@ -718,14 +718,19 @@ th {
   color: var(--muted);
   font-weight: 550;
   background: var(--quiet);
-  text-transform: capitalize;
   white-space: nowrap;
+}
+th::first-letter {
+  text-transform: uppercase;
 }
 td {
   color: var(--secondary);
   max-width: 38ch;
   min-width: 8ch;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+td .tools {
+  margin: 0;
 }
 td:first-child {
   color: var(--text);
@@ -762,6 +767,15 @@ tr:hover td {
 }
 .state[data-value="FAILED"]:before {
   background: var(--red);
+}
+.service p {
+  margin: 0 0 10px;
+}
+.service p:empty {
+  margin: 0;
+}
+.service:not([data-state="READY"]) p {
+  color: var(--amber);
 }
 .pagination {
   display: flex;
@@ -952,6 +966,10 @@ tr:hover td {
 @media (max-width: 680px) {
   :root {
     --space: 15px;
+  }
+  td,
+  th {
+    padding-inline: 5px;
   }
   .top {
     min-height: 50px;

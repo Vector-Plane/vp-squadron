@@ -72,11 +72,13 @@ export default function Pairing({
   controls,
   pair,
   error,
+  good,
 }: {
   pt: boolean;
   controls: ReactNode;
   pair: (file: File) => Promise<void>;
   error: string;
+  good?: boolean;
 }) {
   const [file, select] = useState<File>(),
     [pending, busy] = useState(false);
@@ -151,7 +153,7 @@ export default function Pairing({
           >
             {pending ? "…" : pt ? "Conectar" : "Connect"} <Icon id="arrow" />
           </button>
-          {error && <p role="alert">{error}</p>}
+          {error && <p role={good ? "status" : "alert"}>{error}</p>}
           <details>
             <summary>
               {pt ? "Onde encontro a chave?" : "Where is my key?"}

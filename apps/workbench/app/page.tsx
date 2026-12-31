@@ -4,10 +4,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { View, RequestPort } from "./types";
 import Pairing from "./pairing";
 import { usePreferences } from "./controls";
+import { notice } from "./notices";
+import {
+  answered,
+  explain,
+  fresh,
+  RequestError,
+  type Service,
+} from "./service";
 const Shell = dynamic(() => import("./shell"), { ssr: false });
+const lost = (e: Error) =>
+  new RequestError(
+    "No response from the local service.",
+    undefined,
+    undefined,
+    e.name === "TimeoutError" ? "time" : "connection",
+  );
 export default function Workbench() {
   const preferences = usePreferences(),
     { pt } = preferences;
+  const [service, serve] = useState<Service>({ status: "CHECKING" });
   const [view, set] = useState<View>(),
     [error, alert] = useState(""),
     [tick, refresh] = useState(0),
@@ -21,17 +37,19 @@ export default function Workbench() {
     connect(false);
     set(undefined);
     mark(false);
+    serve({ status: "CHECKING" });
   }, []);
   const request: RequestPort = useCallback(
     async (path, payload) => {
-      if (!/^\/api\/[a-z]+(?:\?after=\d+)?$/.test(path))
+      if (!/^\/api\/[a-z-]+(?:\?after=\d+)?$/.test(path))
         throw Error("Unsupported route");
       const generation = revision.current;
       const response = await fetch(path, {
         cache: "no-store",
         redirect: "error",
         credentials: "omit",
-        signal: AbortSignal.timeout(15000),
+        // The answer to a run arrives only when the mission stops.
+        signal: AbortSignal.timeout(path === "/api/action" ? 120000 : 15000),
         method: payload ? "POST" : "GET",
         headers: {
           ...(token.current
@@ -42,28 +60,72 @@ export default function Workbench() {
             : {}),
         },
         body: payload ? JSON.stringify(payload) : undefined,
+      }).catch((e) => {
+        throw lost(e);
       });
-      const result = await response.json();
-      if (generation !== revision.current) throw Error("Session ended");
+      const result = await response.json().catch((e) => {
+        throw e.name === "SyntaxError"
+          ? new RequestError("Unreadable answer.", response.status)
+          : lost(e);
+      });
+      if (generation !== revision.current)
+        throw new RequestError("Session ended", response.status);
       if (!response.ok) {
-        if (
-          response.status === 401 ||
-          ([403, 409].includes(response.status) && path === "/api/workbench")
-        ) {
+        if (response.status === 401) {
           forget();
-          alert("Pair again. / Conecte novamente.");
+          alert("PAIR_AGAIN");
         }
-        throw Error(result.error ?? "Unavailable");
+        throw new RequestError(
+          result.error ?? "Unavailable",
+          response.status,
+          response.status === 503 ? result.service : undefined,
+        );
       }
       return result;
     },
     [forget],
   );
+  // The status alone says whether the service ended something. Zero is no answer.
+  const signOut = useCallback(
+    (path: string) =>
+      request(path, {}).then(
+        () => 200,
+        (e) => (e instanceof RequestError && e.status) || 0,
+      ),
+    [request],
+  );
+  // Send with the departing session, then clear the view before waiting.
+  const end = useCallback(
+    async (policy = false) => {
+      const job = signOut("/api/logout");
+      forget();
+      alert(policy ? "POLICY" : "");
+      const generation = revision.current;
+      if (
+        ![200, 401].includes(await job) &&
+        generation === revision.current &&
+        !token.current
+      )
+        alert(policy ? "POLICY_UNCONFIRMED" : "LEFT_UNCONFIRMED");
+    },
+    [forget, signOut],
+  );
+  // Too many requests is an answer: nothing ended, so this page stays too.
+  const endAll = useCallback(async () => {
+    const own = token.current;
+    const status = await signOut("/api/logout-all");
+    if (status === 429) return false;
+    // Another poll can have cleared this session first. Keep a new pairing.
+    if (token.current && token.current !== own) return true;
+    forget();
+    alert(status === 200 ? "ALL_ENDED" : "ALL_UNCONFIRMED");
+    return true;
+  }, [forget, signOut]);
   useEffect(() => {
     if (!connected) return;
     const timeout = setTimeout(() => {
       forget();
-      alert("Session expired. / Sessão expirada.");
+      alert("EXPIRED");
     }, 1800000);
     const leave = () => forget();
     window.addEventListener("pagehide", leave);
@@ -76,13 +138,18 @@ export default function Workbench() {
   useEffect(() => {
     if (!connected) return;
     const enterRoom = () => {
-      if (location.hash === "#squad-room" && !document.hidden) update();
+      if (location.hash === "#squad-room") update();
+    };
+    // A hidden page asks nothing. On return its data is old until an answer.
+    const turn = () => {
+      serve((s) => (fresh(s) ? { status: "CHECKING" } : s));
+      update();
     };
     window.addEventListener("hashchange", enterRoom);
-    document.addEventListener("visibilitychange", enterRoom);
+    document.addEventListener("visibilitychange", turn);
     return () => {
       window.removeEventListener("hashchange", enterRoom);
-      document.removeEventListener("visibilitychange", enterRoom);
+      document.removeEventListener("visibilitychange", turn);
     };
   }, [connected, update]);
   useEffect(() => {
@@ -90,25 +157,51 @@ export default function Workbench() {
     let active = true,
       timer: number;
     async function poll() {
+      if (document.hidden) return;
+      const generation = revision.current;
+      let leaving = false;
       try {
         const data = await request("/api/workbench");
         if (data.version !== 1 || !Array.isArray(data.modules)) throw Error();
         if (active) {
           set(data);
           mark(false);
+          serve((s) => answered(s, data.service));
         }
-      } catch {
-        if (active) mark(true);
+      } catch (error) {
+        // The session already ended, and its reason is on the page.
+        if (generation !== revision.current) return;
+        const known = error instanceof RequestError ? error : null;
+        if ([403, 409].includes(known?.status ?? 0)) return void end(true);
+        leaving = known?.service?.status === "STOPPING";
+        if (active) {
+          mark(true);
+          serve((s) => explain(s, error));
+        }
       }
-      const watching = location.hash === "#squad-room" && !document.hidden;
-      if (active) timer = window.setTimeout(poll, watching ? 2000 : 8000);
+      // The service waits seven seconds for each page to read that it stops.
+      const watching = location.hash === "#squad-room";
+      if (active)
+        timer = window.setTimeout(
+          poll,
+          leaving ? 1000 : watching ? 2000 : 6000,
+        );
     }
     poll();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [connected, request, tick]);
+  }, [connected, request, end, tick]);
+  // Two missed reads, or a suspended machine, end the claim of current data.
+  useEffect(() => {
+    if (!view || !fresh(service)) return;
+    const id = setInterval(() => {
+      if (Date.now() - Date.parse(view.at) > 15000)
+        serve({ status: "CHECKING" });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [view, service]);
   async function pair(file: File) {
     try {
       if (file.size > 66 || file.name !== "workbench.key") throw Error();
@@ -119,19 +212,11 @@ export default function Workbench() {
       alert("");
       connect(true);
     } catch {
-      alert(
-        pt
-          ? "Use o arquivo workbench.key da instância atual."
-          : "Choose the workbench.key from the running instance.",
-      );
+      alert("WRONG_KEY");
     }
   }
-  async function logout() {
-    const job = request("/api/logout", {});
-    forget();
-    await job.catch(() => {});
-  }
-  if (!connected) return <Pairing {...preferences} pair={pair} error={error} />;
+  if (!connected)
+    return <Pairing {...preferences} pair={pair} {...notice(error, pt)} />;
   if (!view)
     return (
       <main className="document">
@@ -147,7 +232,7 @@ export default function Workbench() {
         {stale && (
           <button onClick={update}>{pt ? "Tentar novamente" : "Retry"}</button>
         )}
-        <button onClick={logout}>{pt ? "Sair" : "Sign out"}</button>
+        <button onClick={() => end()}>{pt ? "Sair" : "Sign out"}</button>
       </main>
     );
   return (
@@ -155,9 +240,10 @@ export default function Workbench() {
       {...preferences}
       state={view}
       request={request}
-      stale={stale}
+      service={service}
       refresh={update}
-      logout={logout}
+      logout={() => end()}
+      logoutAll={endAll}
     />
   );
 }

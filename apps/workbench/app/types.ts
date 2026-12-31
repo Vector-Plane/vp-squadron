@@ -1,3 +1,4 @@
+import type { Service } from "./service";
 import type { Surface } from "../../../src/control-api/contracts";
 export type RequestPort = (path: string, payload?: unknown) => Promise<any>;
 export type Row = Record<string, unknown>;
@@ -20,6 +21,7 @@ export interface Mission {
   session: string;
   at: string;
   failure?: { seen: object | null } | null;
+  continuity?: object;
 }
 export type EventRow = {
   sequence: number;
@@ -46,6 +48,7 @@ export interface View {
     files: number | null;
     classification: string;
   };
+  service?: Service;
   federation: {
     workspace: string;
     members: { id: string; status: string; current: boolean }[];

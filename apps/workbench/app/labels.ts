@@ -22,6 +22,7 @@ const labels: Record<string, [string, string]> = {
   HIGH: ["High", "Alto"],
   POLICY_ALLOW: ["Access allowed", "Acesso permitido"],
   POLICY_DENY: ["Access denied", "Acesso negado"],
+  MANIFEST_RECORDED: ["Project recorded", "Projeto registrado"],
   WORKITEM_UPDATED: ["Item updated", "Item atualizado"],
   PLANNING_RECORDED: ["Plan saved", "Plano salvo"],
   PolicyDecision: ["Decision", "Decisão"],

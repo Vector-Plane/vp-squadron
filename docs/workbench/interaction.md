@@ -12,10 +12,12 @@ A developer checking progress beside a terminal needs to identify the current ta
 | --- | --- | --- |
 | Task room | Inline Three.js with a viewport-sized layout, optional Full screen, grid list and task details | The page fits the viewport. Controls, selection and camera remain usable while expanded. Escape and the exit button restore the workspace. |
 | Grid list | Tasks use mission and task identity. A physical station represents one task from the last local snapshot. | Twelve per page. Motion reduction starts with the list. WebGL failure keeps the list available. |
+| Service state | One line under the title states degraded, stopping, stopped, no response or current again. | The state is announced once. The growing age stays outside the live region. |
 | Records | Apply the query before slicing. Use Previous, Next and a numbered native selector above one page. | Narrowing filters returns to the first page, shrinking results clamps the cursor. Display the visible range and total for nonempty results. |
 | Planning | Use the board or the list to edit a work item and request a transition. | The same journal and optimistic version checks govern each layout. Six per lane, twelve per ordinary list. The full filtered counts stay visible. |
 | Search, alerts, editors and review | Use a non-modal right drawer or a bottom sheet on narrow screens. Close with the close button or Escape. | Forms retain labels and explicit submission. A change to the relevant revision invalidates consent. |
 | Actions | Review the exact mission, operation and sequence. A planned mission uses the Maestro PLANNING state. | Cancel sends no action. The local service evaluates permission on every command. |
+| Keyboard | `/` moves to the filter of the page. Ctrl+K or Cmd+K opens the search. | Neither one takes a key while you type. |
 | Sharing | Disposable loopback only. Read active settings from the owner on return. Display a code with its guest identifier. | Keep secrets outside URLs, logs, screenshots and retained reports. Return to a room without exposing the original code. |
 | Public pages | Downloads, gallery and public catalog remain available without project access. | No project inventory, embedded login data or automatic download. |
 | Guest | Live repository owns the static invitation interface. | Explicit invitation and owner approval remain mandatory. The guest can only see authorized counts. |

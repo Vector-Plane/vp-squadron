@@ -184,7 +184,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Policy | Tools | Protection |
 | --- | --- | --- |
-| ✅ Policy explanations | ✅ Tool authorization | 🟡 Session revocation |
+| ✅ Policy explanations | ✅ Tool authorization | ✅ Session revocation |
 | ✅ Approval tracking | ✅ Capability restrictions | ⬜ Device passkeys |
 | ⬜ Grant epochs | ✅ Native process sandboxing | ⬜ Architecture Guardian |
 | | | ✅ Shared credential formats |
