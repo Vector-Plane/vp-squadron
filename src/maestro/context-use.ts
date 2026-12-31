@@ -47,6 +47,9 @@ function nextCall(task: AgentTask, start: AgentStart) {
           : {}),
         ...(summary ? { summaryBytes: known(summary.bytes) } : {}),
         ...(summary?.leftOut ? { summaryLeftOut: summary.leftOut } : {}),
+        ...(summary?.reasonsLeftOut
+          ? { summaryReasonsLeftOut: summary.reasonsLeftOut }
+          : {}),
         ...(summary && "omitted" in summary
           ? { summaryOmitted: summary.omitted }
           : {}),

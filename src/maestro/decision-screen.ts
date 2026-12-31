@@ -44,6 +44,16 @@ export function decisionScreen(
       ...(view.copyRemoved
         ? { "kept copy": "None left to read, " + view.copyRemoved }
         : {}),
+      ...(view.answerReason
+        ? {
+            "your reason": view.answerReason.text,
+            "who reads it": view.answerReason.nextAttempt
+              ? "You, the next session and the agent of the next attempt and of every later one of this task"
+              : view.answerReason.noRoom
+                ? "You and the next session. No agent, because your constraints and earlier reasons leave no room for it"
+                : "You and the next session. No agent",
+          }
+        : {}),
       "waiting tasks": heldTasks.join(", ") || "none",
       effect: "Records your answer. Nothing is started or applied",
     },

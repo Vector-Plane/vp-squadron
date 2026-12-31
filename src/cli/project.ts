@@ -399,22 +399,28 @@ export async function projectCommand({
       }
       case "mission decide":
         return await owner((confirmation) => {
-          const { answer, digest } = v;
+          const { answer, reason, digest } = v;
           return decideTask(
             db,
             mission,
             id(opt("task")),
-            { answer, digest, execute, confirmation } as DecisionOptions,
+            {
+              ...{ answer, reason, digest },
+              ...{ execute, confirmation },
+            } as DecisionOptions,
             agents,
           );
         });
       case "agents review":
         return await owner((confirmation) => {
-          const { decision, digest } = v;
+          const { decision, reason, digest } = v;
           return reviewRun(
             db,
             id(opt("id")),
-            { decision, digest, execute, confirmation } as ReviewOptions,
+            {
+              ...{ decision, reason, digest },
+              ...{ execute, confirmation },
+            } as ReviewOptions,
             agents,
           );
         });

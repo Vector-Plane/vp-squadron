@@ -37,7 +37,7 @@ import { eventsOf, folderOf, headerEvents } from "./sources.js";
 
 // A change to a function needs a new version. A change to the declared part
 // moves the digest by itself.
-const version = "mission-summary/3";
+const version = "mission-summary/4";
 export const rules = {
   version,
   digest: digest(

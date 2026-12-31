@@ -151,7 +151,7 @@ export interface Measured {
   offered?: { files: number; bytes: number; omitted: Record<string, number> };
   // Only those that will be sent count.
   lessons?: { sent: readonly Data[]; omitted: Record<string, number> };
-  summary?: { bytes?: number; leftOut?: number };
+  summary?: { bytes?: number; leftOut?: number; reasonsLeftOut?: number };
 }
 export interface ContextAlert {
   size: keyof typeof contextLimits;
@@ -198,7 +198,9 @@ export function contextAlerts(measured: Measured) {
   if (summary?.bytes !== undefined)
     compare(
       ...(["summaryBytes", summary.bytes] as const),
-      !!summary.leftOut || summary.bytes > contextLimits.summaryBytes,
+      !!summary.leftOut ||
+        !!summary.reasonsLeftOut ||
+        summary.bytes > contextLimits.summaryBytes,
     );
   return alerts;
 }

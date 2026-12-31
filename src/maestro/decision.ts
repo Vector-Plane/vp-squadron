@@ -3,6 +3,7 @@ import {
   unconfirmed,
   type Confirmation,
 } from "../domain/confirmation.js";
+import { answerReason } from "./answer-reason.js";
 import { decisionScreen } from "./decision-screen.js";
 import {
   attemptsLeft,
@@ -134,6 +135,7 @@ function decisionRecord(
   waits: Pending,
   answer: string,
   run: Data | undefined,
+  reason: string | undefined,
 ) {
   const subject = subjectDigest(waits.subject);
   return db.change(
@@ -153,6 +155,7 @@ function decisionRecord(
         : {}),
       subject,
       answer,
+      ...(reason ? { reason } : {}),
       reviewer: "OPERATOR",
       ...typedInTerminal,
       formalApproval: false,
@@ -170,6 +173,7 @@ export function decideTask(
   task: string,
   options: {
     answer?: string;
+    reason?: string;
     digest?: string;
     execute: boolean;
     command?: string;
@@ -196,6 +200,22 @@ export function decideTask(
       : null;
   const lessons = spec && lessonsReceived(spec);
   const summary = spec && summaryReceived(spec);
+  const given =
+    options.reason === undefined
+      ? undefined
+      : answerReason(
+          options.reason,
+          {
+            ...{ kind, answer: options.answer, mission, task },
+            attempt: Number(
+              db.records.get("missions/" + mission + "/tasks/" + task + ".yaml")
+                ?.spec.attempt,
+            ),
+          },
+          dag,
+          agents,
+        );
+  const reason = given && "text" in given ? given : undefined;
   const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
@@ -225,6 +245,7 @@ export function decideTask(
     // What the run received, by digest. lesson list has the text.
     ...(lessons ? { lessons } : {}),
     ...(summary ? { summary } : {}),
+    ...(reason ? { answerReason: reason } : {}),
     // Refused for good. The operator can still read what the agent wrote.
     ...(kind === "RETRY" && spec?.protectedPaths
       ? {
@@ -248,6 +269,8 @@ export function decideTask(
     (writer && writer.expires > Date.now())
   )
     return blocked("MISSION_RUNNING", view);
+  if (given && "refused" in given)
+    return blocked(given.refused, { ...view, next: given.next });
   if (!options.execute) return { version: 1, status: "PREVIEW", ...view };
   if (options.digest !== undefined && options.digest !== subject)
     return blocked("STALE_OR_WRONG_DIGEST", view);
@@ -256,7 +279,9 @@ export function decideTask(
   const path = decisionPath(subject);
   const prior = db.records.get(path)?.spec;
   if (prior)
-    return prior.subject === subject && prior.answer === options.answer
+    return prior.subject === subject &&
+      prior.answer === options.answer &&
+      (!reason || prior.reason === reason.text)
       ? { version: 1, status: "UNCHANGED", answer: prior.answer, ...view }
       : blocked("ALREADY_DECIDED", { answer: prior.answer, ...view });
   if (options.answer === "accept" && spec?.diffDigest && !stored)
@@ -267,7 +292,7 @@ export function decideTask(
   if (open) return open;
   db.commit([
     audit(db, verdict),
-    decisionRecord(db, waits, options.answer, spec),
+    decisionRecord(db, waits, options.answer, spec, reason?.text),
   ]);
   return {
     version: 1,
@@ -291,6 +316,7 @@ export function reviewRun(
   run: string,
   options: {
     decision?: string;
+    reason?: string;
     digest?: string;
     execute: boolean;
     confirmation?: Confirmation;
@@ -308,13 +334,16 @@ export function reviewRun(
     options.digest !== waits.subject.content
   )
     return blocked("STALE_OR_WRONG_DIGEST", { run });
-  const { decision: answer, execute, confirmation } = options;
+  const { decision: answer, reason, execute, confirmation } = options;
   const digest = subjectDigest(waits.subject);
   return decideTask(
     db,
     spec.mission,
     spec.task,
-    { answer, digest, execute, command: "agents review", confirmation },
+    {
+      ...{ answer, reason, digest, execute, confirmation },
+      command: "agents review",
+    },
     agents,
   );
 }

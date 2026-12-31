@@ -200,9 +200,11 @@ class ProjectRuns {
       task,
       mission,
       follows,
-    }: Pick<RunRequest, "task" | "mission" | "follows">,
+      reason,
+    }: Pick<RunRequest, "task" | "mission" | "follows"> &
+      Pick<Parameters<AgentTasks["plan"]>[2], "reason">,
   ) {
-    const audience = { mission, task: task.id, follows };
+    const audience = { mission, task: task.id, follows, reason };
     return summaryOffer(this.db, limits, audience, () =>
       this.#once("summary " + mission, () => wholeSummary(this.db, mission)),
     );

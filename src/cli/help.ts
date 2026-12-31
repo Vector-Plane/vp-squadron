@@ -84,16 +84,17 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents clean --id NAME [--digest SHA256 | --confirm NAME] [--execute]
     Remove the worktree that an interrupted run left behind. The preview lists
     its changed files. Removing those needs the digest that it shows.
-  agents review --id RUN [--decision accept|reject|retry [--digest DIFF] --execute]
+  agents review --id RUN [--decision accept|reject|retry [--reason TEXT] [--digest DIFF] --execute]
     Answer the exact diff of a mission run. Nothing is applied. This and mission decide
     show everything and ask you for a new code in a terminal. --digest is optional in both.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
   mission pause --cancel-agents        end a running agent call. Its cost can stay unknown
-  mission decide --mission ID --task TASK [--answer KEY --digest SHA256 --execute]
+  mission decide --mission ID --task TASK [--answer KEY [--reason TEXT] --digest SHA256 --execute]
     Show or answer what a held task waits for. Then use mission resume,
-    unless a mission advance with --wait is open.
+    unless a mission advance with --wait is open. With reject or retry of a diff, --reason
+    records one line of up to 200 characters. Never put a secret in it.
   mission autonomy --mission ID [--mode ASSISTED|CONTINUOUS] [--execute] [--confirm DIGEST]
     Show or change who takes the next approved step. No mode accepts a diff or confirms a commit.
     CONTINUOUS asks you for a new code in a terminal. ASSISTED does not.

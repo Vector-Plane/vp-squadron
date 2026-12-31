@@ -158,6 +158,8 @@ export interface SummaryOmitted {
   // Of the text that did not fit.
   bytes?: number;
   leftOut?: undefined;
+  reasonsLeftOut?: undefined;
+  reasonFits?: boolean;
 }
 export interface AgentTasks {
   // One synchronous reading of many tasks. They share the settings, the policy
@@ -169,7 +171,10 @@ export interface AgentTasks {
     // What the next call starts from. Without the optional part: the current
     // revision, without accepted diffs, and every active lesson.
     start: Pick<RunRequest, "mission" | "follows"> &
-      Partial<Pick<RunRequest, "baseRevision" | "inputs" | "lessons">>,
+      Partial<Pick<RunRequest, "baseRevision" | "inputs" | "lessons">> & {
+        // Not recorded yet. The summary says whether it will be told.
+        reason?: { attempt: number; value: string };
+      },
   ): {
     blockers: string[];
     ceilingMicroUsd: number;
@@ -187,7 +192,14 @@ export interface AgentTasks {
     // Only if the opt-in tells agents about the mission: the exact text, or why
     // there is none.
     summary?:
-      { text: string; bytes: number; leftOut?: number } | SummaryOmitted;
+      | {
+          text: string;
+          bytes: number;
+          leftOut?: number;
+          reasonsLeftOut?: number;
+          reasonFits?: boolean;
+        }
+      | SummaryOmitted;
   };
   // The part of prepare that starts no agent program and writes nothing.
   refusal(run: RunRequest): string | null;

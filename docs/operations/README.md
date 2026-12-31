@@ -249,7 +249,7 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 | `bytes` of the list of those files | 16,384 bytes | The rest is left out and counted in `omitted` |
 | `lessons` that will be sent | 6 | The rest is left out and counted in `lessonsOmitted` |
 | `lessonBytes` of those lessons | 8,192 bytes | The rest is left out and counted in `lessonsOmitted` |
-| `summaryBytes` of the [facts about the mission](../adapters/README.md#what-an-agent-is-told-about-its-mission) | 4,096 bytes | Older facts are left out and counted in `summaryLeftOut`. Constraints never are. If they alone do not fit, none is sent, and `summaryOmitted` says `TOO_LARGE` |
+| `summaryBytes` of the [facts about the mission](../adapters/README.md#what-an-agent-is-told-about-its-mission) | 4,096 bytes | Older facts are left out and counted in `summaryLeftOut`. Your reasons for a new attempt stay until only constraints are left, and `summaryReasonsLeftOut` counts those without room. Constraints are never left out. If they alone do not fit, none is sent, and `summaryOmitted` says `TOO_LARGE` |
 
 `NEAR` starts at 80% of a limit. `REACHED` means that a prompt is too large or that files, lessons or facts were left out. `inputBytes` is the whole text that the agent receives: the prompt, the list of files, the lessons, the facts about the mission and, with `proposals` on, the request to suggest one. It has no limit of its own. Lessons appear only when the opt-in sends them, and only those that the plan showed count.
 

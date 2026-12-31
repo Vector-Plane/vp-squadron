@@ -224,6 +224,14 @@ squadron agents review --id RUN --decision accept --execute
 squadron mission resume --mission demo
 ```
 
+To say why a diff goes back, add `--reason` to `reject` or `retry`, in either command:
+
+```sh
+squadron mission decide --mission demo --task fix --answer retry --reason "Keep the old name of the export"
+```
+
+It is optional, takes one line of up to 200 characters, and is recorded with the answer for good. It cannot be added or changed later, and it also travels in exports and backups, so never put a secret in it. Text that looks like a credential or a personal folder is refused with `REASON_NOT_ACCEPTED`. Any other answer is refused with `REASON_NOT_OFFERED`. The reason decides nothing. `mission summary` and `mission handoff` show it. After `retry`, the agent of the next attempt and of every later attempt of the same task also receives it if the project [tells agents about their mission](#what-an-agent-is-told-about-its-mission). Its room is reserved next to your constraints and non-goals. If they and your earlier reasons leave no room for it, no agent receives it and the next attempt starts without it. `answerReason` in the preview, with `nextAttempt` and `noRoom`, and `who reads it` in the terminal say which one applies before you confirm.
+
 A task with the reason `START_NOT_RECORDED` was about to start, and nothing was reserved or called. Another project may have used the balance first. `mission resume` tries again.
 
 The plan pins the task, the prompt and the opt-in. A later change to any of them stops the mission before a call. `totalUsd` covers every attempt of the task and `budgetUsd` at the top covers the mission. `wallMs` is at most 120000. Calls of one mission run one at a time, each in one slot, while other tasks use the remaining slots. `mission status` explains an empty slot with `PROVIDER_LIMIT`.
@@ -264,11 +272,11 @@ With `context: { decisions: true }` in the opt-in, the agent of a mission task a
 squadron mission summary --mission ID --task TASK
 ```
 
-This shows the exact `text`, also while the switch is off. `sent` says whether the next call would carry it, and `notSent` why not. `mission plan` shows it in `agentTasks` for each task. What ends later enters by itself, but only in these forms: a code from a fixed list, a task name, an attempt number, or text that is already in your plan or request.
+This shows the exact `text`, also while the switch is off. `sent` says whether the next call would carry it, and `notSent` why not. `mission plan` shows it in `agentTasks` for each task. What ends later enters by itself, but only in these forms: a code from a fixed list, a task name, an attempt number, text that is already in your plan or request, or the reason that you gave with `retry`.
 
-The text is one line of JSON after the prompt and the lessons, marked as data. It holds no diff, file name, output, cost, command or run ID, and nothing that an agent wrote. It changes no path, cost, time or review. The attempt that is starting is not in it, because it has not ended.
+The text is one line of JSON after the prompt and the lessons, marked as data. It holds no diff, file name, output, cost, command or run ID, and nothing that an agent wrote. Only the task that you sent back receives your reason. It changes no path, cost, time or review. The attempt that is starting is not in it, because it has not ended.
 
-It takes at most 4,096 bytes. A constraint or a non-goal is never cut and never left out. When there is no room, older results of the tasks before go first, then older facts of the task itself. The agent and the run record are told how many in `leftOut`.
+It takes at most 4,096 bytes. A constraint or a non-goal is never cut and never left out. When there is no room, older results of the tasks before go first, then older facts of the task itself. The agent and the run record are told how many in `leftOut`. Your reasons for a new attempt go only after all of these, and the earliest one is kept first. `reasonsLeftOut` in the run record counts those that found no room.
 
 A constraint with a personal folder, something like a credential or an invisible character is not sent. The agent then reads `WITHHELD` in its place, so it knows that a constraint exists. `mission plan` and `mission summary --task` show you which one in `withheld`, by its position in the request, and `rewrite` says what to do. Look there before you run the mission.
 

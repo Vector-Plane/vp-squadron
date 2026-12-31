@@ -225,7 +225,9 @@ export const answer: Family = {
                     .filter((part) => part !== undefined)
                     .join(": "),
                 }
-              : { field: "acceptance", value: task?.acceptance },
+              : spec.kind === "DIFF" && spec.answer !== "accept" && spec.reason
+                ? { field: "reason", value: spec.reason }
+                : { field: "acceptance", value: task?.acceptance },
           source: last,
           also: used ? [used] : [],
         },
