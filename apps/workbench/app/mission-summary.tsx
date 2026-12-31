@@ -165,6 +165,7 @@ function Prose({ line, pt }: { line: Line; pt: boolean }) {
     <>
       {facts.reason === "UNMET_OBSERVATION" ? ": " : " · "}
       {left && (pt ? "falta: " : "still needed: ")}
+      {text.field === "reason" && (pt ? "seu motivo: " : "your reason: ")}
       <Text text={text} pt={pt} />
     </>
   );
