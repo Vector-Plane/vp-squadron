@@ -89,6 +89,7 @@ function indexBytes(r: Entry) {
   const lines = records.map((path: string) => "\n    - " + path);
   return Buffer.from(open.slice(0, -" []\n".length) + lines.join("") + "\n");
 }
+const stale = "Stale sequence. Reopen and reconcile";
 // One pass over projected files. It checks each folder once and every file
 // through the handle it reads, so a file cannot change between the two.
 class Pages {
@@ -521,21 +522,52 @@ export class Journal implements MissionJournal {
     return row && { owner: row.owner, expires: Number(row.expires) };
   }
   reload() {
+    const through = this.lastSequence();
+    check(through >= this.seq, stale);
+    const read = () => this.batches(0, through);
     const verified = verifiedHistory(this.root);
     if (verified) {
-      const all = this.prepare("SELECT seq, body FROM events ORDER BY seq");
-      Object.assign(
-        this,
-        verified.open(() => all.iterate(), advance),
-      );
-      this.seq = this.events.length;
-      return;
+      Object.assign(this, verified.open(read, advance));
+    } else {
+      const events = Array.from(read(), (row) => JSON.parse(String(row.body)));
+      const records = replay(events);
+      this.events = events;
+      this.records = records;
     }
-    this.events = this.prepare("SELECT body FROM events ORDER BY seq")
-      .all()
-      .map((row) => JSON.parse(String(row.body)));
-    this.records = replay(this.events);
-    this.seq = this.events.length;
+    this.seq = through;
+  }
+  private lastSequence(): number {
+    const row = this.prepare(
+      "SELECT seq, (SELECT seq FROM events ORDER BY seq LIMIT 1) AS firstSeq FROM events ORDER BY seq DESC LIMIT 1",
+    ).get();
+    if (!row) return 0;
+    check(
+      row.firstSeq === 1 &&
+        typeof row.seq === "number" &&
+        Number.isSafeInteger(row.seq) &&
+        row.seq > 0,
+      "Invalid journal sequence",
+    );
+    return row.seq;
+  }
+  // The journal is append-only. Fix the end before the first page so a busy
+  // writer cannot keep this reader chasing an ever-growing tail. The first
+  // key is checked along with the head, including on incremental reads.
+  private *batches(after: number, through: number) {
+    check(after <= through, stale);
+    if (after === through) return;
+    let cursor = after;
+    while (cursor < through) {
+      // Recheck interrupted writes before each page outside a transaction.
+      const rows = this.prepare(
+        "SELECT seq, body FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT 256",
+      ).all(cursor, through);
+      check(rows.length > 0, "Incomplete journal sequence");
+      for (const row of rows) {
+        check(row.seq === ++cursor, "Invalid journal sequence");
+        yield row;
+      }
+    }
   }
   transaction<T>(fn: () => T) {
     this.settle();
@@ -678,24 +710,26 @@ export class Journal implements MissionJournal {
   }
   // Validate and append only what other processes wrote since the last read.
   follow() {
-    const rows = this.prepare(
-      "SELECT seq, body FROM events WHERE seq>? ORDER BY seq",
-    ).all(this.seq);
-    if (!rows.length) return;
+    this.take(this.lastSequence());
+  }
+  private take(through: number) {
+    if (through === this.seq) return;
+    const rows = this.batches(this.seq, through);
     const verified = verifiedHistory(this.root);
+    let tail: Entry[], records: Map<string, Entry>;
     if (verified) {
-      const { tail, records } = verified.follow(rows, this, advance);
-      this.records = records;
-      this.events.push(...tail);
+      ({ tail, records } = verified.follow(rows, this, advance));
     } else {
-      const tail = rows.map((row) => JSON.parse(String(row.body)));
-      this.records = advance(tail, this.records, this.events);
-      this.events.push(...tail);
+      tail = Array.from(rows, (row) => JSON.parse(String(row.body)));
+      records = advance(tail, this.records, this.events);
     }
-    this.seq = this.events.length;
+    // A long suffix can exceed the argument limit of a spread call.
+    for (const event of tail) this.events.push(event);
+    this.records = records;
+    this.seq = through;
   }
   current() {
-    check(this.atHead(), "Stale sequence. Reopen and reconcile");
+    check(this.atHead(), stale);
   }
   commit(
     changes: Change[],
@@ -767,7 +801,7 @@ export class Journal implements MissionJournal {
       if (lease) this.heartbeat(lease);
       return result;
     });
-    this.events.push(...fresh);
+    for (const event of fresh) this.events.push(event);
     this.seq = this.events.length;
     this.records = next;
     this.verifyOwner?.();

@@ -50,6 +50,7 @@ export class VerifiedHistory {
       this.events = [];
       this.records = new Map();
       this.count = 0;
+      this.known = createHash("sha256");
       this.files.clear();
       return this.open(read, advance);
     }
@@ -68,28 +69,34 @@ export class VerifiedHistory {
   // The events that another reader with the given history finds after it. They
   // are kept here too when that history is this one, so there is one copy.
   follow(
-    rows: Record<string, unknown>[],
+    rows: Iterable<Record<string, unknown>>,
     history: { events: Entry[]; records: Records },
     advance: Advance,
   ) {
     const { events, records } = history;
-    const tail = rows.map(({ body }, i) => {
-      const own = this.events[events.length + i];
-      return own && JSON.stringify(own) === body
-        ? own
-        : freeze<Entry>(JSON.parse(String(body)));
-    });
-    const next = advance(tail, records, events);
-    // The kept history can already hold a first part of these events.
+    const tail: Entry[] = [];
     const from = this.count - events.length;
+    // Hash only the suffix beyond the shared prefix. A late malformed page
+    // must leave the previously validated digest intact.
+    const hash = this.known.copy();
+    for (const row of rows) {
+      const own = this.events[events.length + tail.length];
+      const body = String(row.body);
+      if (tail.length >= from) absorb(hash, row.seq, body);
+      tail.push(
+        own && JSON.stringify(own) === row.body
+          ? own
+          : freeze<Entry>(JSON.parse(body)),
+      );
+    }
+    const next = advance(tail, records, events);
     const last = from ? tail[from - 1] : events.at(-1);
     if (from >= 0 && last === this.events.at(-1)) {
       // Computed from the kept records. The reader can be a writer whose own
       // records may still change.
       const fresh = tail.slice(from);
       this.records = advance(fresh, this.records, this.events);
-      for (const { seq, body } of rows.slice(from))
-        absorb(this.known, seq, String(body));
+      this.known = hash;
       this.append(fresh);
       this.count = this.events.length;
     }

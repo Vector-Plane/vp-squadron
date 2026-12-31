@@ -49,7 +49,8 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Project authority | ✅ Local mission journal | ✅ Architecture fitness checks |
 | ✅ Command authorization | ✅ Runbook reconciliation | ✅ Module dependency checks |
-| ✅ Read-only MCP server | ✅ Journal consistency checks | ✅ Architecture decision records |
+| ✅ Read-only MCP server | 🟡 Journal consistency checks | ✅ Architecture decision records |
+| | 🟡 Paged journal reads | |
 
 ### Autonomous Execution Fabric
 
