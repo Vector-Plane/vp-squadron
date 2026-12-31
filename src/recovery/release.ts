@@ -11,6 +11,7 @@ import type { Data } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
 import { check, digest, safe } from "../policies/files.js";
 import { registered } from "../plugins/registry.js";
+import { InterruptedWrite } from "../storage/interrupted.js";
 import { importedFence, Journal } from "../storage/journal.js";
 import {
   endCustody,
@@ -269,7 +270,8 @@ export function release(
   let reader: Journal;
   try {
     reader = open(!interrupted);
-  } catch {
+  } catch (error) {
+    if (error instanceof InterruptedWrite) return error.answer;
     return {
       ...unavailable,
       reason: "JOURNAL_UNAVAILABLE",

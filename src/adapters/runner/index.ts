@@ -11,6 +11,7 @@ import {
   type Selection,
   type Sources,
 } from "../../knowledge/context.js";
+import { InterruptedWrite } from "../../storage/interrupted.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
@@ -51,7 +52,7 @@ export const runDirectory = (data: string, root: string, run: string) =>
 const cutShort = (error: unknown) =>
   error instanceof Error &&
   (/^(?:Missing|Conflicting) projection /.test(error.message) ||
-    (error as { errcode?: number }).errcode === 776);
+    (error instanceof InterruptedWrite && !error.unsafe));
 
 const projected = (db: Journal) => db.project();
 
@@ -67,6 +68,8 @@ async function withJournal<T>(
       db = new Journal(root, false, !write);
       prepare(db);
     } catch (error) {
+      if (error instanceof InterruptedWrite && write)
+        return blocked(error.reason, { next: error.message });
       if (!cutShort(error)) throw error;
       return blocked("RUNBOOK_NEEDS_RECONCILE", {
         detail: (error as Error).message,

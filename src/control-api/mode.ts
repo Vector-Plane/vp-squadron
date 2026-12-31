@@ -1,8 +1,8 @@
 import { lstatSync, statfsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
 import { check, safe } from "../policies/files.js";
 import { journalCustody } from "../storage/custody.js";
+import { isInterrupted } from "../storage/interrupted.js";
 import type { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
 
@@ -19,6 +19,11 @@ const reasons = {
     reads: false,
     message: "Could not confirm that you own the project journal.",
     next: "Restore owner-only permissions on .squadron and its files, then run squadron recovery inspect.",
+  },
+  WRITE_INTERRUPTED: {
+    reads: false,
+    message: "A write stopped before it finished, so nothing is shown.",
+    next: "This service returns to the last complete record within seconds. If this continues, run squadron runbook reconcile and follow its answer.",
   },
   JOURNAL_UNAVAILABLE: {
     reads: false,
@@ -46,6 +51,7 @@ export interface Signals {
   stopping: boolean;
   custody: "HELD" | "REPLACED" | "UNCONFIRMED";
   readable: boolean;
+  interrupted?: boolean;
   freeBytes: number;
 }
 export function observeMode(signals: Signals): Mode {
@@ -61,11 +67,13 @@ export function observeMode(signals: Signals): Mode {
       ? "JOURNAL_REPLACED"
       : signals.custody === "UNCONFIRMED"
         ? "OWNER_UNCONFIRMED"
-        : !signals.readable
-          ? "JOURNAL_UNAVAILABLE"
-          : signals.freeBytes < reserveBytes
-            ? "STORAGE_LOW"
-            : null;
+        : signals.interrupted
+          ? "WRITE_INTERRUPTED"
+          : !signals.readable
+            ? "JOURNAL_UNAVAILABLE"
+            : signals.freeBytes < reserveBytes
+              ? "STORAGE_LOW"
+              : null;
   return reason
     ? { status: "DEGRADED", reason, ...reasons[reason] }
     : { status: "READY", reads: true };
@@ -90,6 +98,7 @@ export class ServiceMonitor {
   observe(db: Journal, acting = false): Mode {
     let custody = this.holds();
     let readable = false,
+      interrupted = false,
       freeBytes = 0;
     if (custody === "HELD" && !this.stopping)
       try {
@@ -101,13 +110,15 @@ export class ServiceMonitor {
         const disk = statfsSync(safe(this.root, ".squadron"));
         freeBytes = disk.bavail * disk.bsize;
         readable = true;
-      } catch {
-        /* Reported as an unavailable journal. */
+      } catch (error) {
+        // Everything else is reported as an unavailable journal.
+        interrupted = isInterrupted(error);
       }
     const mode = observeMode({
       stopping: this.stopping,
       custody,
       readable,
+      interrupted,
       freeBytes,
     });
     this.last = { at: performance.now(), mode };
@@ -135,13 +146,14 @@ export class ServiceMonitor {
       return "UNCONFIRMED";
     }
   }
-  // Opens the file by path, with a cold cache. Read-write access lets SQLite
-  // roll back a transaction from a crashed writer. It never creates the file.
+  // Opens the file by path, with a cold cache. Read-only, because callers
+  // without a session get here too, and a writer would make SQLite undo an
+  // interrupted write without a check. It never creates the file.
   // Returns whether the history that this service has read is still there.
   private probe(db: Journal, acting: boolean) {
-    const url = pathToFileURL(safe(this.root, ".squadron/state.sqlite"));
-    url.searchParams.set("mode", "rw");
-    const file = new DatabaseSync(url, {
+    const path = safe(this.root, ".squadron/state.sqlite");
+    const file = new DatabaseSync(path, {
+      readOnly: true,
       timeout: 1000,
       enableDoubleQuotedStringLiterals: false,
     });

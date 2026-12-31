@@ -4,7 +4,7 @@ import { discover } from "../discovery/index.js";
 import { unresolvedCommands } from "../domain/continuity.js";
 import { decide } from "../governance/index.js";
 import { check } from "../policies/files.js";
-import { Journal } from "../storage/journal.js";
+import { Journal, openSettled } from "../storage/journal.js";
 import { Maestro } from "./index.js";
 import {
   iso,
@@ -132,7 +132,7 @@ export class Occurrences {
     this.observe();
     this.stale = !this.watcher;
     try {
-      this.view ??= new Journal(this.root, false, true);
+      this.view ??= openSettled(this.root);
       this.view.follow();
       this.queue.guard(this.view);
       const active = schedules(this.view).filter((s) => s.state === "ACTIVE");
@@ -156,6 +156,8 @@ export class Occurrences {
       }
     } catch {
       // The host or the journal changed. The queue refuses work by itself.
+      this.view?.close();
+      this.view = undefined;
       this.stale = true;
     }
     return next;

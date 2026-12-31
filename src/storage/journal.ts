@@ -17,7 +17,9 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
+import { InterruptedWrite, isInterrupted } from "./interrupted.js";
 import { ProjectionSeals } from "./seals.js";
+import { settleInterrupted } from "./undo.js";
 import { verifiedHistory } from "./verified.js";
 import {
   admit,
@@ -39,7 +41,8 @@ export type { Change } from "../domain/journal.js";
 const unsafe = "Unsafe link or special file";
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
-const encode = (n: number) => "events/" + String(n).padStart(9, "0") + ".yaml";
+export const eventFile = (n: number) =>
+  "events/" + String(n).padStart(9, "0") + ".yaml";
 function key(p: string) {
   check(
     /^(?:[\w-]+\/)*[\w.-]+\.yaml$/.test(p) &&
@@ -320,6 +323,7 @@ export class Journal implements MissionJournal {
   // The index file as this object last wrote it.
   private indexed?: Buffer;
   private counted?: { version: unknown; n: number };
+  private readonly hot: string;
   constructor(
     readonly root: string,
     create = false,
@@ -340,6 +344,8 @@ export class Journal implements MissionJournal {
         ? "Import incomplete. Review squadron recovery release"
         : "Missing local database. Use init or runbook restore",
     );
+    this.hot = path + "-journal";
+    this.settle();
     this.#db = new DatabaseSync(path, {
       timeout: 5000,
       readOnly,
@@ -356,15 +362,79 @@ export class Journal implements MissionJournal {
       this.reload();
     } catch (error) {
       this.close();
-      throw error;
+      throw readOnly && isInterrupted(error) ? new InterruptedWrite() : error;
     }
   }
   close() {
     if (this.#db.isOpen) this.#db.close();
   }
+  // SQLite would undo an interrupted write by itself at the next statement of
+  // a writer. Without such a write this costs one look for the file.
+  private settle() {
+    if (!this.readOnly && existsSync(this.hot))
+      undoInterrupted(this.root, this.permit);
+  }
+  // Every statement outside a transaction starts here.
+  private prepare(sql: string) {
+    if (!this.#db.isTransaction) this.settle();
+    return this.#db.prepare(sql);
+  }
+  // Throws unless a copy with the write undone is a valid history that holds
+  // everything already shown in the runbook, which is only written after a
+  // commit. The writer fence must not fall behind that history.
+  static reviewUndone(
+    copy: string,
+    leaseEnds: number,
+    root: string,
+    permit?: ImportPermit,
+  ) {
+    const raw = new DatabaseSync(join(copy, ".squadron/state.sqlite"), {
+      readOnly: true,
+    });
+    const shown = (name: string) => existsSync(safe(root, "runbook/" + name));
+    try {
+      const empty =
+        !raw.prepare("SELECT 1 FROM sqlite_schema WHERE name='events'").get() ||
+        !raw.prepare("SELECT 1 FROM events LIMIT 1").get();
+      if (empty) {
+        // The first write of a new journal, or of an import that can repeat.
+        check(
+          permit || !(shown("index.yaml") || shown(eventFile(1))),
+          "The runbook is ahead of the journal",
+        );
+        return;
+      }
+      const writer = raw.prepare("SELECT fence FROM writer WHERE id=1").get();
+      const db = new Journal(copy, false, true);
+      try {
+        // An import has no writer until its release continues above the source.
+        // An older journal must not erase the lease of a release that runs.
+        if (permit && !writer && leaseEnds > Date.now())
+          throw new InterruptedWrite("WRITER_ACTIVE");
+        const highest = importedFence(db.events);
+        check(
+          (permit && !writer) ||
+            (highest !== null && Number(writer?.fence ?? 0) >= highest),
+          "The writer fence is behind the history",
+        );
+        check(!permit || permit.matches(db.events), "Another import");
+        db.checkIntegrity();
+        const { sequence, head } = load(safe(root, "runbook/index.yaml")).spec;
+        check(
+          db.events[sequence - 1]?.spec.digest === head &&
+            !shown(eventFile(db.seq + 1)),
+          "The runbook is ahead of the journal",
+        );
+      } finally {
+        db.close();
+      }
+    } finally {
+      raw.close();
+    }
+  }
   checkIntegrity() {
     check(
-      this.#db.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
+      this.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
       "Store integrity check failed",
     );
   }
@@ -393,15 +463,15 @@ export class Journal implements MissionJournal {
   }
   // Observation only. Never expose the writer fence to projection clients.
   writerStatus() {
-    const row = this.#db
-      .prepare("SELECT owner, expires FROM writer WHERE id=1")
-      .get();
+    const row = this.prepare(
+      "SELECT owner, expires FROM writer WHERE id=1",
+    ).get();
     return row && { owner: row.owner, expires: Number(row.expires) };
   }
   reload() {
     const verified = verifiedHistory(this.root);
     if (verified) {
-      const all = this.#db.prepare("SELECT seq, body FROM events ORDER BY seq");
+      const all = this.prepare("SELECT seq, body FROM events ORDER BY seq");
       Object.assign(
         this,
         verified.open(() => all.iterate(), advance),
@@ -409,14 +479,14 @@ export class Journal implements MissionJournal {
       this.seq = this.events.length;
       return;
     }
-    this.events = this.#db
-      .prepare("SELECT body FROM events ORDER BY seq")
+    this.events = this.prepare("SELECT body FROM events ORDER BY seq")
       .all()
       .map((row) => JSON.parse(String(row.body)));
     this.records = replay(this.events);
     this.seq = this.events.length;
   }
   transaction<T>(fn: () => T) {
+    this.settle();
     this.#db.exec(this.readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const result = fn();
@@ -431,7 +501,7 @@ export class Journal implements MissionJournal {
   }
   lease(owner: string, ttl = 5000, admission?: LeaseAdmission) {
     const result = this.transaction(() => {
-      const row = this.#db.prepare("SELECT * FROM writer WHERE id=1").get();
+      const row = this.prepare("SELECT * FROM writer WHERE id=1").get();
       const now = Date.now();
       if (admission) {
         this.current();
@@ -459,9 +529,11 @@ export class Journal implements MissionJournal {
         "Maestro lease busy. Wait for expiry",
       );
       const fence = Number(row?.fence ?? 0) + 1;
-      this.#db
-        .prepare("INSERT OR REPLACE INTO writer VALUES(1,?,?,?)")
-        .run(owner, fence, Date.now() + ttl);
+      this.prepare("INSERT OR REPLACE INTO writer VALUES(1,?,?,?)").run(
+        owner,
+        fence,
+        Date.now() + ttl,
+      );
       return { owner, fence, ttl };
     });
     // Never turn an ambiguous SQL failure into a retryable refusal.
@@ -476,18 +548,17 @@ export class Journal implements MissionJournal {
     ttl = l.ttl ?? 5000,
   ) {
     check(
-      this.#db
-        .prepare(
-          "UPDATE writer SET expires=? WHERE id=1 AND owner=? AND fence=? AND expires>?",
-        )
-        .run(Date.now() + ttl, l.owner, l.fence, Date.now()).changes === 1,
+      this.prepare(
+        "UPDATE writer SET expires=? WHERE id=1 AND owner=? AND fence=? AND expires>?",
+      ).run(Date.now() + ttl, l.owner, l.fence, Date.now()).changes === 1,
       "Expired or fenced lease",
     );
   }
   release(l: { owner: string; fence: number }) {
-    this.#db
-      .prepare("UPDATE writer SET expires=0 WHERE owner=? AND fence=?")
-      .run(l.owner, l.fence);
+    this.prepare("UPDATE writer SET expires=0 WHERE owner=? AND fence=?").run(
+      l.owner,
+      l.fence,
+    );
   }
   // An imported copy starts without the source fence. Continue above every
   // generation its history mentions. Later source generations stay unknown.
@@ -495,7 +566,7 @@ export class Journal implements MissionJournal {
     check(this.permit, "Import custody required");
     return this.transaction(() => {
       this.current();
-      const row = this.#db.prepare("SELECT * FROM writer WHERE id=1").get();
+      const row = this.prepare("SELECT * FROM writer WHERE id=1").get();
       check(
         !row || Number(row.expires) <= Date.now(),
         "Maestro lease busy. Wait for expiry",
@@ -503,9 +574,11 @@ export class Journal implements MissionJournal {
       const imported = importedFence(this.events);
       check(imported !== null, "Imported writer fence is unusable");
       const fence = Math.max(imported, Number(row?.fence ?? 0)) + 1;
-      this.#db
-        .prepare("INSERT OR REPLACE INTO writer VALUES(1,?,?,?)")
-        .run(owner, fence, Date.now() + ttl);
+      this.prepare("INSERT OR REPLACE INTO writer VALUES(1,?,?,?)").run(
+        owner,
+        fence,
+        Date.now() + ttl,
+      );
       return { owner, fence, ttl };
     });
   }
@@ -530,10 +603,10 @@ export class Journal implements MissionJournal {
   // Counting reads the whole table. SQLite changes data_version when any other
   // connection commits. A commit adds its own events to the count.
   private atHead() {
-    const version = this.#db.prepare("PRAGMA data_version").get()?.data_version;
+    const version = this.prepare("PRAGMA data_version").get()?.data_version;
     let counted = this.counted;
     if (counted?.version !== version) {
-      const row = this.#db.prepare("SELECT COUNT(*) AS n FROM events").get();
+      const row = this.prepare("SELECT COUNT(*) AS n FROM events").get();
       counted = this.counted = { version, n: Number(row?.n) };
     }
     return counted?.n === this.seq;
@@ -553,9 +626,9 @@ export class Journal implements MissionJournal {
   }
   // Validate and append only what other processes wrote since the last read.
   follow() {
-    const rows = this.#db
-      .prepare("SELECT seq, body FROM events WHERE seq>? ORDER BY seq")
-      .all(this.seq);
+    const rows = this.prepare(
+      "SELECT seq, body FROM events WHERE seq>? ORDER BY seq",
+    ).all(this.seq);
     if (!rows.length) return;
     const verified = verifiedHistory(this.root);
     if (verified) {
@@ -586,9 +659,9 @@ export class Journal implements MissionJournal {
       if (lease) this.heartbeat(lease);
       else
         check(
-          !this.#db
-            .prepare("SELECT id FROM writer WHERE id=1 AND expires>?")
-            .get(Date.now()),
+          !this.prepare("SELECT id FROM writer WHERE id=1 AND expires>?").get(
+            Date.now(),
+          ),
           "Maestro lease busy. Retry after completion",
         );
       let previous = this.events.at(-1)?.spec.digest ?? "GENESIS";
@@ -622,9 +695,10 @@ export class Journal implements MissionJournal {
           "Projection exceeds 16 MB. Narrow the scope",
         );
         fresh.push(event);
-        this.#db
-          .prepare("INSERT INTO events VALUES(?,?)")
-          .run(sequence, JSON.stringify(event));
+        this.prepare("INSERT INTO events VALUES(?,?)").run(
+          sequence,
+          JSON.stringify(event),
+        );
         if (this.counted) this.counted.n++;
       };
       changes.forEach(append);
@@ -700,7 +774,7 @@ export class Journal implements MissionJournal {
         atomic(path, yaml(r));
       };
       for (const e of batch ?? this.events)
-        put(encode(e.spec.sequence), e, () => undefined);
+        put(eventFile(e.spec.sequence), e, () => undefined);
       for (const p of batch
         ? new Set<string>(batch.map((e) => e.spec.path))
         : this.records.keys()) {
@@ -762,13 +836,27 @@ export class Journal implements MissionJournal {
       this.current();
       this.counted = undefined;
       for (const ev of events)
-        this.#db
-          .prepare("INSERT INTO events VALUES(?,?)")
-          .run(ev.spec.sequence, JSON.stringify(ev));
+        this.prepare("INSERT INTO events VALUES(?,?)").run(
+          ev.spec.sequence,
+          JSON.stringify(ev),
+        );
     });
     this.reload();
     this.project(true);
   }
+}
+// Undo what a dead process left, before a reader looks at the journal. Only a
+// component that may write calls this.
+export function undoInterrupted(root: string, permit?: ImportPermit) {
+  if (!existsSync(safe(root, ".squadron/state.sqlite-journal"))) return;
+  admitWriter(root, permit);
+  settleInterrupted(root, (copy, leaseEnds) =>
+    Journal.reviewUndone(copy, leaseEnds, root, permit),
+  );
+}
+export function openSettled(root: string) {
+  undoInterrupted(root);
+  return new Journal(root, false, true);
 }
 export function layout(root: string) {
   for (const p of [

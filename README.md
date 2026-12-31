@@ -496,6 +496,7 @@ Compare the mission ID, source revision, last checkpoint and outstanding effects
 | Situation | Next step |
 | --- | --- |
 | A mission stopped mid-task | Wait for the previous writer to release its lease. Inspect the last checkpoint, source drift, locks and external effects. Use `mission resume --mission ID` only when the remaining actions are safe to repeat. |
+| A command answers that a write stopped before it finished | Run `runbook reconcile`, or start `maestro serve`, to return to the last complete record. If it cannot be undone safely, nothing changes. Preserve `.squadron` and `runbook` and compare a trusted copy. |
 | The database is intact but YAML views are missing | Preserve a copy, then run `runbook reconcile` followed by `runbook validate`. Reconciliation writes immediately. |
 | Reviewed event YAML exists but the database is absent | Use `runbook restore --execute` in an isolated copy with intact `runbook/events/`. Validate the reconstructed journal, then preview `recovery release` before resuming. |
 | You need to move a mission to another workstation | `handoff export --id transfer` writes `.squadron/transfer.yaml`. `runbook export` is an alias. Transfer privately and use `handoff import` in a fresh copy of the matching source. The copy stays read-only until `recovery release`. |

@@ -1,5 +1,6 @@
 import { journalCustody } from "../storage/custody.js";
 import { parseDecision } from "../collaboration/decision.js";
+import { InterruptedWrite } from "../storage/interrupted.js";
 import { Journal } from "../storage/journal.js";
 import type { Invocation } from "./arguments.js";
 
@@ -14,7 +15,8 @@ export async function decisionCommand(root: string, invocation: Invocation) {
     } finally {
       db.close();
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof InterruptedWrite) return error.answer;
     return {
       status: "BLOCKED",
       reason: "LOCAL_AUTHORITY_UNAVAILABLE_OR_DENIED",

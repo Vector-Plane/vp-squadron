@@ -228,7 +228,7 @@ const outcomes = {
   TRANSACTION_UNSETTLED: [
     "UNKNOWN",
     "RECONCILE_WRITER",
-    "An unfinished journal transaction blocks read-only access. Preserve a copy and confirm that the writer ended before you open the project again.",
+    "An unfinished journal transaction blocks read-only access. Preserve a copy and confirm that the writer ended. Then run squadron runbook reconcile or start maestro serve.",
   ],
   LEASE_INVALID: [
     "UNKNOWN",

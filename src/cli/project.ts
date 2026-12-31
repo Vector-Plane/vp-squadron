@@ -7,6 +7,7 @@ import { load, valid } from "../domain/record.js";
 import type { Confirmation } from "../domain/confirmation.js";
 import { confirmed, interactive } from "./confirmation.js";
 import { Journal } from "../storage/journal.js";
+import { removeUndoCopies } from "../storage/undo-copies.js";
 import { importCustody } from "../storage/quarantine.js";
 import { append, bundle } from "../runbook/index.js";
 import { trace } from "../specs/index.js";
@@ -188,6 +189,7 @@ export async function projectCommand({
       return replay(db, after);
     }
     if (command === "runbook reconcile") {
+      removeUndoCopies(root);
       db.project(true);
       return db.index();
     }

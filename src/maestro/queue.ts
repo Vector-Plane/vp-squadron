@@ -17,10 +17,11 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { observeStatus } from "../control-api/state.js";
 import { Maestro } from "./index.js";
-import { Journal } from "../storage/journal.js";
+import { Journal, openSettled, undoInterrupted } from "../storage/journal.js";
 import { keepVerified } from "../storage/verified.js";
 import { journalCustody } from "../storage/custody.js";
 import { admitWriter } from "../storage/quarantine.js";
+import { removeUndoCopies } from "../storage/undo-copies.js";
 import { audit, enforce } from "../governance/index.js";
 import { orphanedQueues } from "../recovery/watch.js";
 import { Occurrences, permitted } from "./occurrences.js";
@@ -183,8 +184,9 @@ export class MissionQueue {
       full: () => this.jobs.length >= capacity,
       changed: () => this.look(),
     });
-    const db = new Journal(root, false, true);
+    const db = openSettled(root);
     try {
+      removeUndoCopies(root);
       this.file = safe(
         state,
         "queue-" +
@@ -382,7 +384,7 @@ export class MissionQueue {
     );
     if (this.active)
       return this.answer(this.active.db, verb, mission, due, latest);
-    const db = new Journal(this.root, false, true);
+    const db = openSettled(this.root);
     try {
       this.guard(db);
       // Settling writes through its own connection, so it precedes the snapshot.
@@ -723,7 +725,7 @@ export class MissionQueue {
     const job = this.jobs.find((j) => j.mission === mission);
     if (!job?.schedule || job.claimed) return false;
     check(journalCustody(this.root) === this.custody, "Host changed");
-    const db = new Journal(this.root, false, true);
+    const db = openSettled(this.root);
     try {
       if (db.records.has(commandPath(receiptKey(job)))) return false;
     } finally {
@@ -740,10 +742,11 @@ export class MissionQueue {
     yieldOnce: boolean,
   ) {
     const from = performance.now();
-    const probe = new Journal(this.root, false, true);
+    const probe = openSettled(this.root);
     try {
       this.guard(probe);
       for (;;) {
+        undoInterrupted(this.root);
         const writer = probe.writerStatus();
         const now = Date.now();
         const remaining = budget.end - performance.now();
@@ -853,7 +856,7 @@ export class MissionQueue {
         }
       }
     } else {
-      const probe = new Journal(this.root, false, true);
+      const probe = openSettled(this.root);
       let wait = 0;
       try {
         this.guard(probe);

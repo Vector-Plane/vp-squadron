@@ -7,7 +7,7 @@ import { timingSafeEqual, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { check, safe, digest } from "../policies/files.js";
 import { decide, enforce, audit } from "../governance/index.js";
-import { Journal } from "../storage/journal.js";
+import { Journal, undoInterrupted } from "../storage/journal.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { acknowledge, AcknowledgeRefusal } from "../maestro/acknowledge.js";
 import { Maestro } from "../maestro/index.js";
@@ -617,6 +617,14 @@ export async function startCenter(
   // Leave interrupted supervisor work for the supervisor or an explicit resume.
   let reviewed = -1;
   const settle = () => {
+    // Requests never undo an interrupted write. The service does it here.
+    if (!monitor.stopping)
+      try {
+        monitor.verifyOwner();
+        undoInterrupted(db.root);
+      } catch {
+        /* The mode shows that the write is still interrupted. */
+      }
     if (active.size || monitor.observe(db).status !== "READY") return;
     try {
       const writer = db.writerStatus();

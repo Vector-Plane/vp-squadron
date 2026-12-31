@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homes } from "../config/local.js";
 import type { AgentSupport } from "../domain/execution.js";
+import { InterruptedWrite } from "../storage/interrupted.js";
 import type { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
 import { atomic, check, digest, safe } from "../policies/files.js";
@@ -21,12 +22,19 @@ const denied = {
 // SQLite reports a full disk as SQLITE_FULL, which is 13.
 const isFull = (error: unknown) =>
   error instanceof Error &&
-  (("code" in error && error.code === "ENOSPC") ||
+  ((error instanceof InterruptedWrite && error.reason === "STORAGE_FULL") ||
+    ("code" in error && error.code === "ENOSPC") ||
     ("errcode" in error && (Number(error.errcode) & 0xff) === 13));
 // Name a full disk and what is certain about the request. The queue is the last
 // write of a submit or resume, and serve fails before it starts any work. A
 // pause or stop can fail between two writes.
 function refusal(error: unknown, verb: string) {
+  if (error instanceof InterruptedWrite && error.reason !== "STORAGE_FULL")
+    return {
+      status: "BLOCKED",
+      reason: error.reason,
+      guidance: error.message,
+    };
   if (!isFull(error)) return denied;
   const [outcome, known, next] =
     verb === "serve"

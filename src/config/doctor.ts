@@ -6,6 +6,8 @@ import { pluginInventory } from "../plugins/registry.js";
 import { safe } from "../policies/files.js";
 import { currentSettings, homes, version } from "./local.js";
 import { pending } from "./setup.js";
+import { InterruptedWrite } from "../storage/interrupted.js";
+import { leftUndoCopies } from "../storage/undo-copies.js";
 import { Journal } from "../storage/journal.js";
 import { heldCustody } from "../storage/quarantine.js";
 import { dataStatus } from "../backup/inventory.js";
@@ -75,6 +77,26 @@ export function projectStatus(root: string, full = false) {
     db.close();
   }
 }
+// Private copies that a killed process left while it checked an undo.
+function undoCopies(root: string) {
+  try {
+    const { abandoned, unproven } = leftUndoCopies(root);
+    if (!abandoned.length && !unproven.length) return null;
+    return {
+      abandoned,
+      unproven,
+      next:
+        (abandoned.length
+          ? "Run squadron runbook reconcile to remove the abandoned copies. "
+          : "") +
+        (unproven.length
+          ? "Squadron cannot prove that it made the unproven ones or that their process ended, so it keeps them. Each can hold a copy of the journal. Confirm that no Squadron process uses this project before you remove them from .squadron."
+          : ""),
+    };
+  } catch {
+    return null;
+  }
+}
 export async function diagnostics(root: string) {
   const report: Data = {
     ...doctor(),
@@ -113,13 +135,18 @@ export async function diagnostics(root: string) {
       ...(project.adopted ? await runner.projectCopies(root, homes()) : {}),
     };
     report.installations = installations(root);
-  } catch {
+  } catch (error) {
     report.status = "BLOCKED";
     report.project = {
       status: "BLOCKED",
       ...heldCustody(root),
-      next: "Inspect project policy, runbook validate, skills validate and plugins list before repair.",
+      next:
+        error instanceof InterruptedWrite
+          ? error.message
+          : "Inspect project policy, runbook validate, skills validate and plugins list before repair.",
     };
   }
+  const copies = undoCopies(root);
+  if (copies) report.undoCopies = copies;
   return report;
 }

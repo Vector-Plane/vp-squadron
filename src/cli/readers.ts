@@ -4,6 +4,7 @@ import { enforce } from "../governance/index.js";
 import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { id, outsideProjects, safe } from "../policies/files.js";
+import { InterruptedWrite } from "../storage/interrupted.js";
 import { Journal } from "../storage/journal.js";
 import { assuranceReader, type Invocation } from "./arguments.js";
 
@@ -154,6 +155,7 @@ export async function readCommand(root: string, invocation: Invocation) {
       ].includes(error.message)
     )
       throw error;
+    if (error instanceof InterruptedWrite) return error.answer;
     const denied = error instanceof Error && error.message.startsWith("DENY ");
     if (command === "session list" && denied) throw error;
     return {

@@ -25,10 +25,33 @@ Inspection refuses stores above 64 MiB, more than 16,384 events or individual ev
 Stop additional writers and capture a restricted copy of the runbook, source revision, uncommitted changes, protocol and observations. Use an approved consistent backup process for the owner database. Never restore over changes you have not reconciled. The operational objective is to retain committed records and resume within a minute for the tiny local example. There is no production SLA.
 
 1. Inspect mission status and checkpoint list with the same --mission ID. Confirm the journal head, source fingerprint, pending work, attempts and external effects. After a hard stop verify process ownership and reconcile the lease before considering a retry.
-2. Run runbook validate. For missing projections or a prior materialized revision, use runbook reconcile and validate again. A conflict, stale checkpoint or invalid chain must stop processing. Preserve both versions. Compare against an independent backup and recover into a fresh directory. Never remove an event to make replay work.
+2. Run runbook validate. For missing projections or a prior materialized revision, use runbook reconcile and validate again. A conflict, stale checkpoint or invalid chain must stop processing. Preserve both versions. Compare against an independent backup and recover into a fresh directory. Never remove an event to make replay work. If it answers that a write stopped before it finished, a process ended during a commit. Readers never repair this. Every command that writes, such as `runbook reconcile`, and `maestro serve` first undo the write on a private copy, check the history against the runbook and only then change the journal. A live writer keeps its lock and is never interrupted. If the check fails, nothing changes. Preserve `.squadron` and `runbook`, including `state.sqlite-journal`, and compare a trusted copy. Never delete that file by hand. See [Interrupted writes](#interrupted-writes).
 3. Keep dispatch disabled. Only with owner approval, use `runbook restore --execute` in an isolated fresh checkout with an intact portable history and no database. Reconcile later effects, reservations and current revocations from independent records before any cutover. A restored or imported project stays in [import custody](../data-governance/README.md#import-custody) until `recovery release` is previewed and confirmed. For a manual move export a handoff, transfer the reviewed YAML through an approved channel, then import in a fresh copy of the same source. Verify hashes and keep referenced HTTP artifacts separately. Handoffs are limited to 64 MiB. Transfer the file unedited. The journal can outgrow a single handoff.
 4. Run mission resume only for unfinished repeatable actions. Known completed tasks retain their attempt IDs. Resolve drift by reviewing changes, refreshing discovery and planning a new mission identifier. An exhausted loop remains escalated. Stop if the effect of any external operation is unknown.
 5. Recheck quality and record the result. Rebuild public artifacts only from approved summaries.
+
+## Interrupted writes
+
+A process that ends during a commit leaves `.squadron/state.sqlite-journal`. The next command that opens the project for writing undoes that write. It first does it on a private copy in `.squadron/undo-*`, and it changes the project only when the copy holds a valid history that agrees with the runbook. Without that file the check costs one look for it. A running Workbench or Control Center shows `WRITE_INTERRUPTED` and does the same check on its own every five seconds. No request to it undoes a write.
+
+| Reason | Meaning and next step |
+| --- | --- |
+| `WRITE_INTERRUPTED` | Run `runbook reconcile`. If the message says that the write cannot be undone safely, preserve `.squadron` and `runbook` and compare a trusted copy. |
+| `WRITER_ACTIVE` | The journal of an imported copy still shows an active release, and the undo would erase its lease. Wait until it ends, usually within 30 seconds, and try again. |
+| `STORAGE_FULL` | The disk has no room for the private copy. It needs the size of `state.sqlite` and its journal plus 1 MiB. |
+| `STORAGE_DENIED`, `STORAGE_READ_ONLY` | The files or their folder cannot be written. Check the owner, the permissions and how the disk is mounted. |
+| `STORAGE_UNAVAILABLE` | Another storage problem stopped the check. Look at the disk and the open file limit. |
+
+After a refusal, a running supervisor remembers the answer and makes no other copy until one of the files changes. After a storage problem it tries again after a minute at the earliest. A process that is killed during the check leaves its private copy. The next `runbook reconcile` or `maestro serve` removes a copy when its name, owner and content prove that Squadron made it and that its process ended. `doctor` lists the copies under `undoCopies`, also those it cannot prove. This proof needs Linux, `/etc/machine-id` and a `/proc` that belongs to the same PID namespace.
+
+Limits of the check:
+
+- A SQLite journal does not name its project. While the history records no writer fence, a journal from another project with the same page layout can replace the writer row. An older journal of the same project can return the lease expiry to an earlier value when nothing else changed since. The recorded history stays exact.
+- SQLite samples one byte in every 200 of each page. Damage between those bytes is found only if it breaks the history, the database structure or the writer fence.
+- The check reads the files in small parts, but it loads the whole history into memory, as every command does. The disk holds the copy until the check ends.
+- Squadron compares the files again just before it changes them. Another program that replaces them in the instant after that comparison is not detected.
+- A write that stops while another command already waits for its turn is undone by SQLite without the private copy. With an intact journal the result is exact. In the worst case, when the journal is also damaged or was replaced, the database is corrupted or keeps part of the write. Then stop every writer, preserve `.squadron` and `runbook`, and recover into a new checkout with `runbook restore` from the reviewed runbook, or with `backup restore`.
+- Cloned virtual machines can share one `/etc/machine-id`. If two of them work on the same shared folder, one can take a copy that the other still uses for abandoned and remove it. The other then stops its check without changing the project. Give each clone its own machine ID, and do not share a project folder between machines.
 
 ## Watch for stalled work
 
