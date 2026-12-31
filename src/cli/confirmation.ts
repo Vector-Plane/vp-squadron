@@ -43,6 +43,25 @@ async function discard() {
   if (!stdin.destroyed) stdin.setRawMode(false);
 }
 
+const mark = (on: boolean) => {
+  if (process.env.TERM && process.env.TERM !== "dumb")
+    process.stdout.write(on ? pasteMode.on : pasteMode.off);
+};
+// Node restores the terminal by itself only while no listener takes the signal.
+const stopped = (signal: NodeJS.Signals) => {
+  mark(false);
+  if (!process.stdin.destroyed) process.stdin.setRawMode(false);
+  process.kill(process.pid, signal);
+};
+// The window was closed. Reading or writing can fail before its signal arrives,
+// so the command ends as that signal ends it. This stays on after the question,
+// because the last write can fail later.
+const lost = (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EIO") throw error;
+  process.off("SIGHUP", stopped);
+  process.kill(process.pid, "SIGHUP");
+};
+
 function read(question: string, ms?: number) {
   const { stdin: input, stdout: output } = process;
   return new Promise<string>((done) => {
@@ -57,6 +76,7 @@ function read(question: string, ms?: number) {
       lines.close();
     };
     input.on("keypress", key);
+    lines.on("error", lost);
     // The lines of a marked paste end nothing before its end mark.
     lines.on("line", (text) => {
       if (pasted) return;
@@ -73,32 +93,24 @@ function read(question: string, ms?: number) {
   });
 }
 
-// The one reader for decisions. A closed terminal and a paste that the terminal
-// marks give an empty answer, which confirms nothing. Without marks a paste
-// looks like typing.
+// The one reader for decisions. An ended input, as with Ctrl+D, and a paste that
+// the terminal marks give an empty answer, which confirms nothing. Without marks
+// a paste looks like typing.
 export async function ask(question: string, ms?: number) {
   const { stdin, stdout } = process;
-  const marks = !!process.env.TERM && process.env.TERM !== "dumb";
-  const unmark = () => marks && stdout.write(pasteMode.off);
-  const stopped = (signal: NodeJS.Signals) => {
-    unmark();
-    process.kill(process.pid, signal);
-  };
-  // A closed terminal is an error of the input, after which it ends.
-  const lost = () => {};
-  stdin.on("error", lost);
+  for (const stream of [stdin, stdout])
+    if (!stream.listeners("error").includes(lost)) stream.on("error", lost);
   process.once("SIGTERM", stopped).once("SIGHUP", stopped);
   try {
     await discard();
     if (stdin.readableEnded || stdin.destroyed) return "";
-    if (marks) stdout.write(pasteMode.on);
+    mark(true);
     const answer = await read(question, ms);
-    unmark();
+    mark(false);
     await discard();
     return answer;
   } finally {
     process.off("SIGTERM", stopped).off("SIGHUP", stopped);
-    stdin.off("error", lost);
   }
 }
 
