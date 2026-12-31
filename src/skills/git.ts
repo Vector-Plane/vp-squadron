@@ -15,6 +15,7 @@ import { check, digest, safe } from "../policies/files.js";
 import type { Data } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
 import { decide } from "../governance/index.js";
+import { condensed } from "./condense.js";
 import { diffRows, wrappedValue } from "./diff-lines.js";
 
 const binary = "/usr/bin/git";
@@ -98,16 +99,19 @@ const construction =
 const everyPrivateValue = new RegExp(privateValue, "gi");
 function refusedAt(text: string, file = "") {
   const known = text.search(knownFormat);
-  for (const { index } of text.matchAll(everyPrivateValue)) {
+  const short = condensed(text);
+  for (const match of short.text.matchAll(everyPrivateValue)) {
+    const index = short.at(match.index);
     if (known >= 0 && known < index) break;
     if (!code.test(file) || !construction.test(text.slice(index, index + 1000)))
       return index;
   }
   return known;
 }
-// The same rules, only for a match that ends in the text after `below`.
+// The same rules, only for a match that ends in the text after `below`. The
+// joined text has no long run of spaces, so no place in it moves.
 const crosses = (text: string, below: number, file: string) =>
-  [...text.matchAll(everyPrivateValue)].some(
+  [...condensed(text).text.matchAll(everyPrivateValue)].some(
     ({ index, 0: found }) =>
       index < below &&
       index + found.length > below &&
@@ -213,7 +217,7 @@ export function validateMessage(
   };
   if (
     /[\p{Cf}\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/u.test(text) ||
-    /[\t ]+$/m.test(text)
+    /[\t ]$/m.test(text)
   )
     reject("unsafe-format");
   if (/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(text))
@@ -246,7 +250,7 @@ export function validateMessage(
   const sensitive = sensitiveIn(text).index;
   if (sensitive >= 0) reject("sensitive-content");
   if (
-    /(?:^|[\s(])(?:#\d+|[A-Z][A-Z0-9]+-\d+|(?:fix(?:es)?|close[sd]?|resolve[sd]?|refs?|issues?)\s*:?\s*(?:#|https?:\/\/|\d))/im.test(
+    /(?:^|[\s(])(?:#\d+|[A-Z][A-Z0-9]+-\d+|(?:fix(?:es)?|close[sd]?|resolve[sd]?|refs?|issues?)\s*(?::\s*)?(?:#|https?:\/\/|\d))/im.test(
       text.replace(
         /\bGPT-\d+(?:\.\d+)?(?= (?:support|adapter|model|integration)\b)/gi,
         "GPT",
@@ -269,8 +273,9 @@ export function validateMessage(
   )
     reject("no-coauthor");
   // Check generic credit trailers even when the model or assistant is unknown.
+  // It looks from the last line break, or empty lines would be read many times.
   const genericCredit =
-    /(?:^|\n)\s*(?:(?:ai|model|llm)[- ]+)?(?:generated|written|assisted|created|produced|powered|co-created|developed|authored)[- ]+(?:by|with|using)\s*[:=]|\b(?:ai|llm)[ -]+(?:assisted|generated|authored)\b/i;
+    /(?:^|\n)[^\S\n]*(?:(?:ai|model|llm)[- ]+)?(?:generated|written|assisted|created|produced|powered|co-created|developed|authored)[- ]+(?:by|with|using)\s*[:=]|\b(?:ai|llm)[ -]+(?:assisted|generated|authored)\b/i;
   const model =
     /\b(?:claude|codex|chatgpt|gemini|copilot|cursor|gpt[\w.-]*|openai|anthropic|deepseek|windsurf|ai|llm|artificial intelligence|language model|coding agent|model assistant)\b/i;
   const credit =

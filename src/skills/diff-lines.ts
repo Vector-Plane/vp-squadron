@@ -60,8 +60,9 @@ const marker = /^(?:\/\/+|\/\*+|<!--|#+|\*\/?|--|;)\s*/;
 const note = /^(?:\/\/.*|\/\*.*?(?:\*\/|$)|\*\/|<!--.*|[#*;-].*)\s*/;
 // What a line can still hold after the separator when its value comes below: a
 // comment, an open quote or parenthesis, a continuation or a YAML block mark.
+// Only the first anchor of a word is followed to the end of that word.
 const trailing =
-  /((?:=|:(?=\s))\s*(?:(?:[&!]\S*\s)?[|>][+-]?\d?[+-]?\s)?)(?:\/\/|\/\*|<!--|(?:#|--|;)(?=\s|$)).*$/;
+  /((?:=|:(?=\s))\s*(?:(?:[&!](?<!=[&!]\S*?=[&!])\S*\s)?[|>][+-]?\d?[+-]?\s)?)(?:\/\/|\/\*|<!--|(?:#|--|;)(?=\s|$)).*$/;
 const opening =
   /([:=])\s*(?:["'`]{1,3}|\(|\\|(?<=:\s)(?:[&!]\S*\s)?[|>][+-]?\d?[+-]?)$/;
 // In YAML another key below a key opens a mapping, not a value.
