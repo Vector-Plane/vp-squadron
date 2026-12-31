@@ -27,6 +27,8 @@ export interface Station {
   column: Column;
   // One sentence about the work, then what the service recorded about it.
   headline: string;
+  // More about why it waits: the recorded reason, or the tasks that come first.
+  reason?: string;
   owner: string;
   who: string;
   // The member of the squad who has this task, and the area. Both are empty
@@ -157,7 +159,30 @@ const states: Record<string, Words> = {
   ESCALATED: ["Sent to somebody with authority", "Enviada a quem decide"],
   FAILED: ["Ended with a failure", "Terminou com falha"],
   REJECTED: ["The result was refused", "O resultado foi recusado"],
+  CANCELLED: ["Cancelled", "Cancelada"],
 };
+// The same states in one or two words.
+const brief: Record<string, Words> = {
+  READY: ["Ready", "Pronta"],
+  ASSIGNED: ["Assigned", "Atribuída"],
+  RETRYING: ["Trying again", "Nova tentativa"],
+  IMPLEMENTED: ["Not reviewed yet", "Ainda sem revisão"],
+  REVIEWING: ["In review", "Em revisão"],
+  REMEDIATING: ["Being corrected", "Em correção"],
+  VERIFYING: ["Being checked", "Em conferência"],
+  VERIFIED: ["Verified", "Verificada"],
+  REJECTED: ["Refused", "Recusada"],
+  ESCALATED: ["Escalated", "Escalada"],
+  CANCELLED: ["Cancelled", "Cancelada"],
+  implementer: ["Implementer", "Implementador"],
+  handoff: ["Handoff", "Repasse"],
+};
+// A code that has no words here never reaches the page.
+export function worded(code: string, pt: boolean) {
+  const words = Object.hasOwn(brief, code) ? brief[code][pt ? 1 : 0] : null;
+  const known = words ?? human(code, pt);
+  return known === code ? (pt ? "Desconhecido" : "Unknown") : known;
+}
 const why: Record<string, Words> = {
   QUESTION: ["A question has no answer yet", "Falta responder uma pergunta"],
   REJECTED: ["The operator refused it", "O operador recusou"],
@@ -184,8 +209,18 @@ const why: Record<string, Words> = {
   INTERRUPTED: ["The work was interrupted", "O trabalho foi interrompido"],
   LOW_DISK: ["The disk is almost full", "Pouco espaço em disco"],
   PAUSING: ["The mission is pausing", "A missão está pausando"],
+  CHAT_OFFERED: [
+    "Not handed to the editor chat yet",
+    "Falta entregar ao chat do editor",
+  ],
+  IN_EDITOR: [
+    "The work is in the editor chat",
+    "O trabalho está no chat do editor",
+  ],
   OTHER: ["Another reason", "Outro motivo"],
 };
+const reasonOf = (code: string, pt: boolean) =>
+  (Object.hasOwn(why, code) ? why[code] : why.OTHER)[pt ? 1 : 0];
 const waitsFor: Record<string, Words> = {
   OWNER: ["Waits for the owner", "Espera o dono decidir"],
   REVIEWER: ["Waits for someone to read the diff", "Aguarda leitura do diff"],
@@ -195,7 +230,15 @@ const waitsFor: Record<string, Words> = {
   SLOT: ["Waits for a free slot", "Espera uma vaga"],
   MISSION: ["The mission is not running", "A missão não está rodando"],
 };
+const inEditor: Words = [
+  "Waits for the owner in the editor",
+  "Espera o dono no editor",
+];
 const settled = (task: Task) => ["done", "stuck"].includes(columnOf(task));
+// The mission stopped, but this task has something of its own to tell.
+const begun = (task: Task) =>
+  task.waits?.for === "MISSION" &&
+  ["RETRYING", "IMPLEMENTED", "REVIEWING", "VERIFYING"].includes(task.state);
 
 export function headline(
   task: Task,
@@ -210,10 +253,42 @@ export function headline(
       ? say(doing[kind])
       : say(["No session confirms it now", "Nenhuma sessão confirma agora"]);
   if (task.blocked && columnOf(task) === "stuck")
-    return say(why[task.blocked] ?? why.OTHER);
-  if (task.waits && !settled(task))
-    return say(waitsFor[task.waits.for] ?? ["Waiting", "Em espera"]);
+    return task.blocked !== "OTHER" && Object.hasOwn(why, task.blocked)
+      ? say(why[task.blocked])
+      : say(["Stopped for another reason", "Parada por outro motivo"]);
+  if (task.waits && !settled(task) && !begun(task))
+    return task.waits.for === "OWNER" && task.waits.why === "IN_EDITOR"
+      ? say(inEditor)
+      : Object.hasOwn(waitsFor, task.waits.for)
+        ? say(waitsFor[task.waits.for])
+        : say(["Waiting", "Em espera"]);
   return say(states[task.state] ?? ["Unknown state", "Estado desconhecido"]);
+}
+// The tasks that come first. One is named, and more are counted.
+const listed = (by: string[], pt: boolean, names: boolean) =>
+  names && by.length === 1
+    ? by[0]
+    : by.length +
+      (pt
+        ? by.length > 1
+          ? " tarefas"
+          : " tarefa"
+        : by.length > 1
+          ? " tasks"
+          : " task");
+function moreAbout(task: Task, pt: boolean, names: boolean) {
+  const { waits } = task;
+  // The headline of a task in progress is about its work, not about a wait.
+  if (!waits || settled(task)) return "";
+  if (["IN_PROGRESS", "REMEDIATING"].includes(task.state)) return "";
+  return [
+    begun(task) && waitsFor.MISSION[pt ? 1 : 0],
+    waits.why && reasonOf(waits.why, pt),
+    waits.by?.length &&
+      (pt ? "Depois de " : "After ") + listed(waits.by, pt, names),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 const clock = (at: number | string, pt: boolean, seconds = false) =>
   new Date(at).toLocaleTimeString(pt ? "pt-BR" : "en", {
@@ -239,19 +314,13 @@ export function factsOf(
     if (value) facts.push([label, value]);
   };
   const cause = task.waits?.why;
-  if (cause && !settled(task))
-    add(t("Reason", "Motivo"), (why[cause] ?? why.OTHER)[pt ? 1 : 0]);
+  if (cause && !settled(task)) add(t("Reason", "Motivo"), reasonOf(cause, pt));
+  if (begun(task)) add(t("Reason", "Motivo"), waitsFor.MISSION[pt ? 1 : 0]);
   const own = mission.tasks.filter((x) => task.depends.includes(x.id)),
     open = own.filter((x) => columnOf(x) !== "done").map((x) => x.id),
     by = task.waits?.by ?? open;
   if (by.length && !settled(task))
-    add(
-      t("Waits for", "Espera por"),
-      names && by.length === 1
-        ? by[0]
-        : by.length +
-            (by.length > 1 ? t(" tasks", " tarefas") : t(" task", " tarefa")),
-    );
+    add(t("Waits for", "Espera por"), listed(by, pt, names));
   if (task.checks)
     add(
       task.checks.of === "DELIVERY"
@@ -265,7 +334,7 @@ export function factsOf(
     );
   const next = mission.continuity?.nextAction;
   if (columnOf(task) === "stuck" && next && next !== "UNKNOWN")
-    add(t("Next step", "Próximo passo"), human(next, pt));
+    add(t("Next step", "Próximo passo"), worded(next, pt));
   if (task.attempt)
     add(
       t("Attempt", "Tentativa"),
@@ -283,7 +352,7 @@ export function factsOf(
   if (["agent", "manual"].includes(kind) && task.resources)
     add(t("Areas it may change", "Áreas que pode mudar"), "" + task.resources);
   if (["VERIFIED", "BLOCKED", "STALE"].includes(task.documentation))
-    add(t("Documentation", "Documentação"), human(task.documentation, pt));
+    add(t("Documentation", "Documentação"), worded(task.documentation, pt));
   if (own.length && !open.length)
     add(
       t("Tasks before it", "Tarefas anteriores"),
@@ -413,7 +482,7 @@ export function stationsOf(
     return {
       id,
       name: names ? task.id : (pt ? "Estação " : "Station ") + (i + 1),
-      action: human(task.action, pt),
+      action: worded(task.action, pt),
       state:
         mood === "unconfirmed" && working.includes(task.state)
           ? pt
@@ -426,15 +495,18 @@ export function stationsOf(
             ? pt
               ? "Em espera"
               : "Waiting"
-            : human(task.state, pt),
+            : worded(task.state, pt),
       mood,
       kind,
       column: columnOf(task),
       headline: headline(task, kind, mood !== "unconfirmed", pt),
+      reason: moreAbout(task, pt, names),
       owner: names && task.owner !== "UNKNOWN" ? task.owner : "",
-      who: [task.role, names ? task.owner : undefined]
-        .filter((x) => x && x !== "UNKNOWN")
-        .map((x) => named(x!, pt))
+      who: [
+        task.role && task.role !== "UNKNOWN" ? worded(task.role, pt) : "",
+        names && task.owner !== "UNKNOWN" ? named(task.owner, pt) : "",
+      ]
+        .filter(Boolean)
         .join(" · "),
       person: names ? (member?.name ?? "") : "",
       // Without a member and an area of the task, there is nothing to say.

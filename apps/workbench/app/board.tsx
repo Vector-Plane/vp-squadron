@@ -2,7 +2,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import css from "./board.module.css";
 import { Drawer } from "./drawer";
-import { human } from "./labels";
 import {
   colors,
   columns,
@@ -10,6 +9,7 @@ import {
   inColumn,
   remember,
   stationsOf,
+  worded,
   type Memory,
   type Station,
 } from "./tasks";
@@ -66,9 +66,14 @@ export default function Board({
   // The times come from the service, so its clock is the one to compare with.
   const now = Date.parse(view.at);
   const all = stationsOf(view, mission, online, now, pt, true, seen.memory);
+  // The record says that it runs, and the service sees no session that runs it.
+  const lost =
+    online &&
+    mission.state === "RUNNING" &&
+    mission.tasks.some((task) => task.waits?.for === "MISSION");
   const wanted = query.trim().toLowerCase();
   const tasks = all.filter((s) =>
-    [s.name, s.headline, s.who, s.state, s.person, s.area]
+    [s.name, s.headline, s.reason, s.who, s.state, s.person, s.area]
       .join(" ")
       .toLowerCase()
       .includes(wanted),
@@ -103,7 +108,15 @@ export default function Board({
         </label>
         <p>
           {!online && t("Last state: ", "Último estado: ")}
-          <strong>{human(mission.state, pt)}</strong> · {all.length}{" "}
+          <strong>
+            {lost
+              ? t(
+                  "Started, but not running now",
+                  "Começou, mas não está rodando",
+                )
+              : worded(mission.state, pt)}
+          </strong>{" "}
+          · {all.length}{" "}
           {all.length === 1 ? t("task", "tarefa") : t("tasks", "tarefas")}
         </p>
       </div>
@@ -119,7 +132,7 @@ export default function Board({
                 <ul>
                   {list.map((s) => (
                     <li key={s.id}>
-                      <Card station={s} open={() => open(s.id)} />
+                      <Card station={s} pt={pt} open={() => open(s.id)} />
                     </li>
                   ))}
                 </ul>
@@ -164,7 +177,19 @@ export default function Board({
     </div>
   );
 }
-function Card({ station: s, open }: { station: Station; open: () => void }) {
+function Card({
+  station: s,
+  pt,
+  open,
+}: {
+  station: Station;
+  pt: boolean;
+  open: () => void;
+}) {
+  // The column and the sentence tell the state, except in the column of what
+  // stopped, where a failure and a block are together.
+  const state = s.column === "stuck" ? s.state : "",
+    spent = s.spent && (pt ? "há " : "for ") + s.spent;
   return (
     <button
       className={css.card}
@@ -175,7 +200,10 @@ function Card({ station: s, open }: { station: Station; open: () => void }) {
     >
       <strong>{s.name}</strong>
       <span>{s.headline}</span>
-      <span>{[s.state, s.spent].filter(Boolean).join(" · ")}</span>
+      {s.reason && <span>{s.reason}</span>}
+      {(state || spent) && (
+        <span>{[state, spent].filter(Boolean).join(" · ")}</span>
+      )}
       {(s.person || s.area) && (
         <span className={css.person}>
           {s.person && <b>{s.person}</b>}
