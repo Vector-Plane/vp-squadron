@@ -1,7 +1,8 @@
 import { human } from "./labels";
 import { useState, type ReactNode } from "react";
 import { SummaryView, useSummary } from "./mission-summary";
-import type { Mission, PageProps } from "./types";
+import { areaName, personOf } from "./squad";
+import type { Mission, PageProps, Squad } from "./types";
 import { when } from "./types";
 import { Table } from "./views";
 
@@ -9,10 +10,12 @@ import { Table } from "./views";
 // count and action.
 export function MissionView({
   mission: m,
+  squad,
   summary,
   ...props
 }: Pick<PageProps, "pt" | "online" | "request"> & {
   mission: Mission;
+  squad?: Squad;
   sequence: number;
   // The other presentations do not read operator text.
   summary: boolean;
@@ -52,7 +55,7 @@ export function MissionView({
           {muted}
         </>
       )}
-      <Tasks mission={m} pt={pt} />
+      <Tasks mission={m} {...{ pt, squad }} />
     </>
   );
 }
@@ -70,7 +73,15 @@ function Summary({
   const summary = useSummary(mission, sequence, view.online, request);
   return <SummaryView {...view} summary={summary} />;
 }
-function Tasks({ mission: m, pt }: { mission: Mission; pt: boolean }) {
+function Tasks({
+  mission: m,
+  pt,
+  squad,
+}: {
+  mission: Mission;
+  pt: boolean;
+  squad?: Squad;
+}) {
   const t = (en: string, br: string) => (pt ? br : en);
   const c = m.continuity;
   const facts: [string, string | number][] = [
@@ -105,11 +116,20 @@ function Tasks({ mission: m, pt }: { mission: Mission; pt: boolean }) {
       <Table
         pt={pt}
         name={t("Tasks of", "Tarefas de") + " " + m.id}
-        rows={m.tasks.map((task) => ({ ...task }))}
+        rows={m.tasks.map((task) => ({
+          ...task,
+          person: personOf(squad, task)?.name,
+          area: task.area && areaName(task.area, pt),
+        }))}
         cols={[
           "id",
           "state",
           "action",
+          ...(squad ? ["person", "area"] : []),
+          "role",
+          ...(["program", "model"] as const).filter((k) =>
+            m.tasks.some((task) => task[k]),
+          ),
           "depends",
           "owner",
           "attempt",
@@ -181,6 +201,7 @@ export function Missions({
                 {...{ pt, online, request, summary }}
                 key={id}
                 mission={find(id)}
+                squad={s.squad}
                 sequence={s.sequence}
               />
             ),

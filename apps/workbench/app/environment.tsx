@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { SignOutAll, Televisions } from "./access";
 import { title as actionTitle } from "./actions";
+import { SquadForm } from "./squad-form";
 import type { PageProps, Row } from "./types";
 import { Table, values } from "./views";
 
@@ -103,6 +104,8 @@ export default function Environment({
   request,
   refresh,
   actions,
+  readOnly,
+  online,
   route,
   visit,
   allowed,
@@ -191,6 +194,22 @@ export default function Environment({
         </>
       ),
     ],
+    ...(s.squad
+      ? ([
+          [
+            "squad-room",
+            ["squad"],
+            "Squad",
+            () => (
+              <SquadForm
+                {...{ pt, request, refresh, squad: s.squad! }}
+                parallel={Number(s.budgets.maxParallel)}
+                canSave={online && !readOnly}
+              />
+            ),
+          ],
+        ] as [string, string[], string, () => ReactNode][])
+      : []),
     [
       "settings",
       ["settings"],

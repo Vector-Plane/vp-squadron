@@ -666,6 +666,22 @@ export function parseInvocation(argv: string[]) {
     )
       return rejectArguments("Use the documented read-only arguments.");
   }
+  if (/^squad\b/.test(raw)) {
+    const extra: Record<string, string[]> = {
+      "squad show": [],
+      "squad draw": ["execute"],
+      "squad set": ["file", "execute"],
+    };
+    const allowed = ["target", "json", "offline", "non-interactive"];
+    if (
+      !extra[raw] ||
+      duplicateOption ||
+      (raw === "squad set") !== (v.file !== undefined) ||
+      (v.target !== undefined && !String(v.target).trim()) ||
+      Object.keys(v).some((k) => ![...allowed, ...extra[raw]].includes(k))
+    )
+      return rejectArguments("Use squad show, draw or set --file FILE.yaml.");
+  }
   if (v.plan) v["dry-run"] = true;
   check(!(v.live && v.local), "Choose one UI mode");
   const isExchange = positionals[0] === "exchange";

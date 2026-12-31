@@ -31,6 +31,10 @@ const words: Record<string, string> = {
   sequence: "Sequência",
   mission: "Missão",
   task: "Tarefa",
+  person: "Integrante",
+  area: "Área",
+  program: "Programa",
+  model: "Modelo",
   owner: "Responsável",
   depends: "Dependências",
   attempt: "Tentativa",
@@ -174,7 +178,15 @@ export function Table({
                           <span title={String(r[k])}>
                             {human(print(r[k], pt), pt)}
                           </span>
-                        ) : ["id", "name", "mission"].includes(k) ? (
+                        ) : [
+                            "id",
+                            "name",
+                            "mission",
+                            "person",
+                            "area",
+                            "program",
+                            "model",
+                          ].includes(k) ? (
                           print(r[k], pt)
                         ) : (
                           human(print(r[k], pt), pt)

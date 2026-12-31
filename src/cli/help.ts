@@ -87,6 +87,10 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents review --id RUN [--decision accept|reject|retry [--reason TEXT] [--digest DIFF] --execute]
     Answer the exact diff of a mission run. Nothing is applied. This and mission decide
     show everything and ask you for a new code in a terminal. --digest is optional in both.
+  squad show                           names, areas and titles of the squad
+  squad set --file squad.yaml [--execute]     squad draw [--execute]
+    The file has the version and the squad that squad show prints. A draw changes only
+    names. Presentation only: no permission or task assignment depends on it.
   route explain [--role discovery] [--domain typescript] [--effort LOW] [--critical] [--illustrate] [--exclude IDS] [--budget N]
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]

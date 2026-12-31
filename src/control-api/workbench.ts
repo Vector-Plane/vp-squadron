@@ -8,6 +8,7 @@ import { inspectGit, defaults } from "../skills/git.js";
 import type { Journal } from "../storage/journal.js";
 import { snapshot } from "./state.js";
 import { surfaces } from "./surfaces.js";
+import { squadView } from "../squad/index.js";
 
 const valid = lazySchema<Surface>(
   JSON.parse(
@@ -44,6 +45,7 @@ export function workbenchView(db: Journal, enableLive = false) {
   const { maxParallel, maxWallMs, maxAttempts } = policy(db);
   return {
     ...state,
+    ...squadView(db, state.missions),
     modules,
     budgets: { maxParallel, maxWallMs, maxAttempts },
     sharing: enabled.has("sharing"),

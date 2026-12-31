@@ -145,6 +145,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Kanban task creation | ✅ Sprint creation | ✅ 2D and 3D views |
 | ✅ Backlog status changes | ✅ Sprint retrospectives | ✅ Task station selection |
 | ✅ Subtasks | ✅ Stale edit rejection | 🟡 Camera controls |
+| | | 🟡 Squad names and plates |
 
 ### Desktop & Mobile
 
@@ -600,6 +601,7 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 | Explain a decision | `agents list`, `route explain --role discovery --illustrate`, `spec validate --strict`, `adr list` |
 | Plan a graph | `mission simulate --file graph.yaml --dry-run`, `mission plan --mission ID --file graph.yaml` |
 | Track execution | `mission status --mission ID`, `checkpoint list --mission ID`, `events replay --after 0`, `recovery watch --offline --json`, `observe watch` |
+| [Name the squad](docs/workbench/README.md) | `squad show`, `squad set --file squad.yaml --execute`, `squad draw --execute` |
 | [Understand and continue a mission](docs/operations/README.md#read-what-happened-in-a-mission) | `mission summary --mission ID`, `mission context --mission ID`, `mission handoff --mission ID`, `mission decide --mission ID --task TASK`, `mission advance --mission ID --execute --wait MINUTES` |
 | [Queue local missions](docs/operations/README.md#command-receipts) | `maestro serve --offline --execute`, `maestro submit --mission ID --offline --execute`, `maestro submit --mission ID --due-at UTC --latest-start UTC --offline --execute`, `maestro doctor --offline` |
 | [Try an agent run (experimental)](docs/adapters/README.md#experimental-agent-runs) | `agents allow`, `agents run --agent claude --file task.md --reach commit`, `agents settle --id ID --budget USD`, `agents clean --id ID`. Each is a preview until you add `--execute`. `agents allow` and `agents settle` then need a terminal and a code that you type. |

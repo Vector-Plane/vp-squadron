@@ -37,6 +37,7 @@ import {
 } from "./television.js";
 import { LiveManager, type LiveRequest } from "../live/index.js";
 import { planningCommand, planningView } from "../planning/index.js";
+import { newDraw, saveSquad, SquadRefusal } from "../squad/identity.js";
 import { summaryAddress, SummaryRoute, type SummaryReader } from "./summary.js";
 import { replay, snapshot, extensionSnapshot, mayInspect } from "./state.js";
 import type { Data } from "../domain/record.js";
@@ -64,7 +65,7 @@ function refuse(res: ServerResponse, mode: Mode) {
   json(res, 503, { error: mode.message + " " + mode.next, service: mode });
   return true;
 }
-async function body(req: IncomingMessage) {
+async function body(req: IncomingMessage, most = 2048) {
   if (
     !/^application\/json(?:;\s*charset=utf-8)?$/i.test(
       req.headers["content-type"] ?? "",
@@ -77,7 +78,7 @@ async function body(req: IncomingMessage) {
   try {
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 2048) return null;
+      if (size > most) return null;
       pieces.push(chunk);
     }
     const x = JSON.parse(Buffer.concat(pieces).toString());
@@ -493,11 +494,16 @@ export async function startCenter(
             "/api/git",
             "/api/workbench",
             "/api/planning",
+            "/api/squad",
             "/api/exchange",
             "/api/live",
           ].includes(url)
         ) {
-          const data = livePost ? liveBody : post ? await body(req) : null;
+          const data = livePost
+            ? liveBody
+            : post
+              ? await body(req, url === "/api/squad" ? 4096 : 2048)
+              : null;
           if ((sessions.get(digest(auth[1])) ?? 0) <= Date.now())
             return json(res, 401, { error: "Pair again" });
           db.refreshIfStale();
@@ -579,6 +585,26 @@ export async function startCenter(
                 throw error;
               }
             }
+            if (url === "/api/squad")
+              try {
+                const { action, version, squad, ...rest } = data;
+                if (Object.keys(rest).length === 0) {
+                  if (action === "draw" && Object.keys(data).length === 1)
+                    return json(res, 200, newDraw());
+                  // A mission of this service holds the writer lease.
+                  const [running] = active.values();
+                  if (action === "save")
+                    return json(
+                      res,
+                      200,
+                      saveSquad(db, version, squad, running?.lease),
+                    );
+                }
+              } catch (e) {
+                if (e instanceof SquadRefusal)
+                  return json(res, e.statusCode, { error: e.message });
+                throw e;
+              }
             if (url === "/api/planning")
               try {
                 return json(res, 200, planningCommand(db, data));

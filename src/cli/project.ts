@@ -71,6 +71,7 @@ const queries = new Set([
   "skills validate",
   "skills plan-update",
   "runbook skills",
+  "squad show",
 ]);
 
 // Reads that normally share the writer connection. A quarantined copy opens
@@ -137,7 +138,7 @@ export async function projectCommand({
   const readOnly =
     queries.has(command) ||
     v.text !== undefined ||
-    (command.startsWith("lesson ") && !execute) ||
+    (/^(lesson|squad) /.test(command) && !execute) ||
     (command === "mission plan" && args.dry) ||
     (/^(intent (approve|reject)|delivery \w+)$/.test(command) && !execute) ||
     (/^(mission (acknowledge|decide|autonomy|advance)|agents review)$/.test(
@@ -215,6 +216,11 @@ export async function projectCommand({
       return await (
         await import("./delivery.js")
       ).deliveryCommand(db, homes(), command, v, owner);
+    if (command.startsWith("squad "))
+      return (await import("./squad.js")).squadCommand(db, command, {
+        execute: !!execute,
+        input,
+      });
     const agents = agentSupport(db, homes());
     const runMission = async (resume: boolean) => {
       enforce(db, resume ? "mission.resume" : "mission.run", mission, {

@@ -110,7 +110,7 @@ const code = (v: unknown) =>
 const count = (v: unknown) =>
   Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined;
 // Codes, times, counts and tasks of the same mission. What is absent or has
-// another form stays out, so a television never shows free text.
+// another form stays out, so no recorded text comes from here.
 function facts(
   { since, blocked, waits, checks, attempt }: Data,
   ids: string[],
@@ -142,12 +142,19 @@ function facts(
 // What the room shows of a mission, field by field, so a new field of the
 // snapshot does not reach a television by itself.
 export function televisionView(
-  { at, sequence, missions }: Snapshot,
+  { at, sequence, squad, missions }: Snapshot,
   { code, expiresAt }: Screen,
 ) {
   return {
     ...{ version: 1, code },
     ...{ at, sequence, expiresAt: new Date(expiresAt).toISOString() },
+    squad: {
+      name: squad.name,
+      operator: { title: squad.operator.title },
+      members: squad.members.map(({ id, name, area, title, at, former }) => ({
+        ...{ id, name, area, title, at, former },
+      })),
+    },
     missions: missions.map(({ id, state, maxAttempts, tasks }) => {
       const ids = tasks.map((t) => t.id);
       return {
@@ -155,7 +162,7 @@ export function televisionView(
         tasks: tasks.map((t) => ({
           ...{ id: t.id, state: t.state, action: t.action },
           ...{ role: t.role, owner: t.owner, depends: t.depends },
-          activeUntil: t.activeUntil,
+          ...{ activeUntil: t.activeUntil, person: t.person, area: t.area },
           ...facts(t, ids),
         })),
       };

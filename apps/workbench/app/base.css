@@ -993,6 +993,23 @@ td .opener {
     transform: translateY(100%);
   }
 }
+.squad-top,
+.squad-members li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 96px;
+  gap: 8px 14px;
+  align-items: end;
+  max-width: 860px;
+}
+.squad-top button {
+  justify-self: start;
+}
+.squad-members {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
 @media (max-width: 1100px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1061,6 +1078,14 @@ td .opener {
   }
 }
 @media (max-width: 680px) {
+  .squad-top,
+  .squad-members li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .squad-members li {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
   :root {
     --space: 15px;
   }

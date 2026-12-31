@@ -9,6 +9,11 @@ export interface Task {
   state: string;
   role: string;
   owner: string;
+  // Absent in a service without a squad.
+  person?: string | null;
+  area?: string | null;
+  program?: string;
+  model?: string;
   attempt: number;
   action: string;
   effort: string;
@@ -21,6 +26,20 @@ export interface Task {
   blocked?: string;
   waits?: { for: string; why?: string; by?: string[] };
   checks?: { of: string; passed: number; failed: number };
+}
+export interface SquadMember {
+  id: string;
+  name: string;
+  area: string;
+  title: string;
+  at: { mission: string; task: string } | null;
+  former: boolean;
+}
+export interface Squad {
+  version: number;
+  name: string;
+  operator: { title: string };
+  members: SquadMember[];
 }
 export interface Mission {
   id: string;
@@ -105,6 +124,7 @@ export interface View {
   acceptance: string;
   permissions: Record<string, boolean>;
   sharing: boolean;
+  squad?: Squad;
   televisions?: {
     id: string;
     code: boolean;
