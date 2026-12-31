@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { hideFromGit } from "./private-folder.js";
 import type { Entry } from "../domain/record.js";
 import { check, safe } from "../policies/files.js";
 import {
@@ -135,8 +136,11 @@ export function beginImport(
         held.marker.kind === kind &&
         held.marker.source.sequence === source.sequence &&
         permit.matches(events)
-      )
+      ) {
+        admitWriter(root, permit);
+        hideFromGit(root, true);
         return permit;
+      }
     }
     check(held.status !== "QUARANTINED", taken);
     admitWriter(root);
@@ -147,6 +151,9 @@ export function beginImport(
   absent();
   if (kind !== "runbook" || !existsSync(folder))
     mkdirSync(folder, { mode: 0o700 });
+  // Cover the custody marker itself, before publishing any import metadata.
+  admitWriter(root);
+  hideFromGit(root, true);
   persist(root);
   const marker: Marker = {
     version: 1,

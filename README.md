@@ -192,6 +192,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Approval tracking | ✅ Capability restrictions | ⬜ Device passkeys |
 | ⬜ Grant epochs | ✅ Native process sandboxing | ⬜ Architecture Guardian |
 | | | ✅ Shared credential formats |
+| | | 🟡 Private folder hidden from Git |
 
 </details>
 
@@ -430,7 +431,7 @@ workspace/
 └── my-project-harness-e2e/   Separate TypeScript and Axios observer
 ```
 
-Keep the Squadron checkout outside the product. Exclude private project state from version control and review the inventory before feature work. In a monorepo, select the intended product root explicitly. Register additional projects separately and declare cross-project contracts before coordinating work.
+Keep the Squadron checkout outside the product. Squadron adds an ignore rule for `.squadron/` if missing. With `git.read` allowed, check `squadron doctor` for tracked or exposed files. Review `runbook/` before you commit it, or add it to your `.gitignore`. Review the inventory before feature work. In a monorepo, select the intended product root explicitly. Register additional projects separately and declare cross-project contracts before coordinating work.
 
 [Adoption guide](docs/getting-started/README.md) · [Existing repositories](examples/foundry/brownfield.md) · [Workspace federation](docs/workspaces/README.md) · [Foundry blueprints](docs/foundry.md)
 

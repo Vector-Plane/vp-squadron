@@ -7,6 +7,7 @@ import { timingSafeEqual, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { check, safe, digest } from "../policies/files.js";
 import { decide, enforce, audit, policy } from "../governance/index.js";
+import { versionControl } from "../config/version-control.js";
 import { Journal, undoInterrupted } from "../storage/journal.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { acknowledge, AcknowledgeRefusal } from "../maestro/acknowledge.js";
@@ -758,7 +759,10 @@ export async function startCenter(
     // A repeated signal does not wait for a mission that is still running.
     if (forced && active.size) process.kill(process.pid, forced);
   });
+  // Use the service's live journal after the pairing key is in place.
+  const git = monitor.observe(db).reads ? versionControl(db) : undefined;
   return {
+    ...(git && "next" in git ? { versionControl: git } : {}),
     status: "LISTENING",
     url: origin,
     pairingFile: keyName,

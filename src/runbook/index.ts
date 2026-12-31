@@ -25,9 +25,11 @@ import {
   replayImported,
   type Change,
 } from "../storage/journal.js";
-import { beginImport } from "../storage/quarantine.js";
+import { hideFromGit } from "../storage/private-folder.js";
+import { admitWriter, beginImport } from "../storage/quarantine.js";
 import { trace } from "../specs/index.js";
 import { discover } from "../discovery/index.js";
+import { versionControl } from "../config/version-control.js";
 export const snapshot = "discovery/inventory.yaml";
 export function pin(root: string) {
   layout(root);
@@ -118,7 +120,11 @@ export function init(
     ),
     "Inventory too large. Narrow project first",
   );
+  let protection;
   if (!dry) {
+    admitWriter(root);
+    fs.mkdirSync(safe(root, ".squadron"), { mode: 0o700 });
+    hideFromGit(root, true);
     pin(root);
     installExtension(root);
     const db = new Journal(root, true);
@@ -126,6 +132,7 @@ export function init(
       check(!db.seq, "Already initialized");
       db.commit(changes);
       db.project();
+      protection = versionControl(db);
     } finally {
       db.close();
     }
@@ -140,6 +147,7 @@ export function init(
     coverage: observation.coverage,
     gate: observation.gate,
     paths: changes.map((c) => c.path),
+    ...(protection && { versionControl: protection }),
   };
 }
 export function reconcile(root: string, imported?: Entry) {
@@ -174,14 +182,15 @@ export function reconcile(root: string, imported?: Entry) {
   try {
     check(!db.seq, "Import already recorded. Review squadron recovery release");
     db.restore(events);
+    return {
+      sequence: events.length,
+      custody: "QUARANTINED",
+      versionControl: versionControl(db),
+      next: "Validate and check the workspace. Writes stay refused until squadron recovery release is reviewed and confirmed.",
+    };
   } finally {
     db.close();
   }
-  return {
-    sequence: events.length,
-    custody: "QUARANTINED",
-    next: "Validate and check the workspace. Writes stay refused until squadron recovery release is reviewed and confirmed.",
-  };
 }
 export function bundle(db: Journal, name: string) {
   authorizeHistoryExport(db, name);

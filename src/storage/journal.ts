@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { atomic, check, safe, digest } from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
 import { InterruptedWrite, isInterrupted } from "./interrupted.js";
+import { hideFromGit } from "./private-folder.js";
 import { sideFile } from "./side-file.js";
 import { ProjectionSeals, sealOf } from "./seals.js";
 import { settleInterrupted } from "./undo.js";
@@ -372,6 +373,8 @@ export class Journal implements MissionJournal {
         ? "Import incomplete. Review squadron recovery release"
         : "Missing local database. Use init or runbook restore",
     );
+    // Before the database and before any pairing key.
+    if (!readOnly) hideFromGit(root, create);
     this.hot = path + "-journal";
     this.settle();
     this.#db = new DatabaseSync(path, {

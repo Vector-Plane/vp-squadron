@@ -6,6 +6,7 @@ import { pluginInventory } from "../plugins/registry.js";
 import { safe } from "../policies/files.js";
 import { currentSettings, homes, version } from "./local.js";
 import { pending } from "./setup.js";
+import { versionControl } from "./version-control.js";
 import { InterruptedWrite } from "../storage/interrupted.js";
 import { leftUndoCopies } from "../storage/undo-copies.js";
 import { caughtUp } from "../storage/caught-up.js";
@@ -89,6 +90,7 @@ async function checkedStatus(root: string) {
         ? "PAIRING_FILE_PRESENT"
         : "UNKNOWN",
       port: "Checked only at explicit bind",
+      versionControl: versionControl(db),
     };
   } finally {
     db.close();
