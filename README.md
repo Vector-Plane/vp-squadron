@@ -134,7 +134,8 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
 | 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
 | ✅ Five-entry menu | ✅ Degraded and stopped states | |
-| | 🟡 Mission summary in the Workbench | 🟡 TV sessions |
+| | ✅ Mission summary in the Workbench | 🟡 TV sessions |
+| | 🟡 Mission task board | |
 
 ### Workbench, Kanban & Squad Room 3D
 

@@ -16,6 +16,11 @@ export interface Task {
   depends: string[];
   resources: number;
   documentation: string;
+  // Optional facts. A missing field is not known or does not apply.
+  since?: string;
+  blocked?: string;
+  waits?: { for: string; why?: string; by?: string[] };
+  checks?: { of: string; passed: number; failed: number };
 }
 export interface Mission {
   id: string;

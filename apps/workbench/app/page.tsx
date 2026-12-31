@@ -142,7 +142,7 @@ export default function Workbench() {
   useEffect(() => {
     if (!connected) return;
     const enterRoom = () => {
-      if (location.hash === "#squad-room") update();
+      if (["#squad-room", "#tasks"].includes(location.hash)) update();
     };
     // A hidden page asks nothing. On return its data is old until an answer.
     const turn = () => {
@@ -184,7 +184,7 @@ export default function Workbench() {
         }
       }
       // The service waits seven seconds for each page to read that it stops.
-      const watching = location.hash === "#squad-room";
+      const watching = ["#squad-room", "#tasks"].includes(location.hash);
       if (active)
         timer = window.setTimeout(
           poll,

@@ -1,0 +1,171 @@
+"use client";
+import { useLayoutEffect, useRef, useState } from "react";
+import css from "./board.module.css";
+import { Drawer } from "./drawer";
+import { human } from "./labels";
+import {
+  colors,
+  columns,
+  focus,
+  inColumn,
+  remember,
+  stationsOf,
+  type Memory,
+  type Station,
+} from "./tasks";
+import type { PageProps, View } from "./types";
+
+// Every task of one mission, in the column of its recorded state. It moves when
+// the service reports another state. Nothing here changes the mission.
+export default function Board({
+  state: view,
+  pt,
+  query,
+  online,
+  see,
+}: PageProps & { see: (mission: string) => void }) {
+  const t = (en: string, br: string) => (pt ? br : en);
+  const [chosen, choose] = useState(""),
+    [opened, open] = useState("");
+  const [seen, note] = useState<{ view: View; memory: Memory }>(() => ({
+    view,
+    memory: remember(new Map(), view),
+  }));
+  if (seen.view !== view) note({ view, memory: remember(seen.memory, view) });
+  const mission =
+    view.missions.find((m) => m.id === chosen) ?? focus(view.missions);
+  // It stays here until the reader chooses another, or it is no longer listed.
+  if (mission && mission.id !== chosen) turn(mission.id);
+  function turn(id: string) {
+    choose(id);
+    open("");
+  }
+  const root = useRef<HTMLDivElement>(null),
+    held = useRef<HTMLElement | null>(null);
+  // A card that changes its column is a new element. The keyboard stays on it,
+  // unless the reader left the card before.
+  useLayoutEffect(() => {
+    const el = held.current;
+    if (!el || el.isConnected || document.activeElement !== document.body)
+      return;
+    root.current
+      ?.querySelector<HTMLElement>(
+        `[data-task="${CSS.escape(el.dataset.task!)}"]`,
+      )
+      ?.focus({ preventScroll: true });
+  }, [view]);
+  if (!mission)
+    return (
+      <p>
+        {t(
+          "No missions yet. The tasks appear here when you plan one.",
+          "Nenhuma missão ainda. As tarefas aparecem aqui quando você planejar uma.",
+        )}
+      </p>
+    );
+  // The times come from the service, so its clock is the one to compare with.
+  const now = Date.parse(view.at);
+  const all = stationsOf(view, mission, online, now, pt, true, seen.memory);
+  const wanted = query.trim().toLowerCase();
+  const tasks = all.filter((s) =>
+    [s.name, s.headline, s.who, s.state]
+      .join(" ")
+      .toLowerCase()
+      .includes(wanted),
+  );
+  const lanes: typeof columns = inColumn(tasks, "off").length
+    ? [...columns, ["off", "Other", "Outras"]]
+    : columns;
+  const current = all.find((s) => s.id === opened);
+  return (
+    <div
+      ref={root}
+      onFocus={(e) => {
+        held.current = e.target.dataset.task ? e.target : null;
+      }}
+      onBlur={({ target }) => {
+        // A removed card is reported before it leaves the page.
+        setTimeout(() => {
+          if (target.isConnected && document.activeElement !== target)
+            if (held.current === target) held.current = null;
+        });
+      }}
+    >
+      <div className={css.head}>
+        <label>
+          {t("Mission", "Missão")}
+          <select value={mission.id} onChange={(e) => turn(e.target.value)}>
+            {view.missions.map((m) => (
+              <option key={m.id}>{m.id}</option>
+            ))}
+          </select>
+        </label>
+        <p>
+          {!online && t("Last state: ", "Último estado: ")}
+          <strong>{human(mission.state, pt)}</strong> · {all.length}{" "}
+          {all.length === 1 ? t("task", "tarefa") : t("tasks", "tarefas")}
+        </p>
+      </div>
+      <div className={css.board}>
+        {lanes.map(([column, en, br]) => {
+          const list = inColumn(tasks, column);
+          return (
+            <section key={column} data-column={column} className={css.lane}>
+              <h2>
+                {t(en, br)} <span>{list.length}</span>
+              </h2>
+              {list.length > 0 && (
+                <ul>
+                  {list.map((s) => (
+                    <li key={s.id}>
+                      <Card station={s} open={() => open(s.id)} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      {current && (
+        <Drawer pt={pt} title={current.name} close={() => open("")}>
+          <p>{current.headline}</p>
+          <dl className="facts">
+            {[
+              [t("State", "Estado"), current.state],
+              [t("In this state for", "Neste estado há"), current.spent],
+              [t("Worker", "Quem executa"), current.who],
+              [t("Action", "Ação"), current.action],
+              ...current.facts,
+            ]
+              .filter(([, value]) => value)
+              .map(([name, value]) => (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+          </dl>
+          <button onClick={() => see(mission.id)}>
+            {t("Open the mission", "Abrir a missão")}
+          </button>
+        </Drawer>
+      )}
+    </div>
+  );
+}
+function Card({ station: s, open }: { station: Station; open: () => void }) {
+  return (
+    <button
+      className={css.card}
+      style={{ background: colors[s.mood] }}
+      data-task={s.id}
+      data-state={s.code}
+      onClick={open}
+    >
+      <strong>{s.name}</strong>
+      <span>{s.headline}</span>
+      <span>{[s.state, s.spent].filter(Boolean).join(" · ")}</span>
+    </button>
+  );
+}

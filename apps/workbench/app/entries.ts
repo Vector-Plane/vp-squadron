@@ -26,6 +26,7 @@ export const entries: Entry[] = [
     uses: ["pipeline", "agile"],
     tabs: [
       ["pipeline", "Items", "Itens"],
+      ["tasks", "Tasks", "Tarefas"],
       ["agile", "Sprints", "Sprints"],
     ],
   },
@@ -75,6 +76,9 @@ const moved: Record<string, string> = {
 };
 export const pageOf = (route: string) =>
   Object.hasOwn(moved, route) ? moved[route] : route;
+// The board of tasks shows what the mission list shows.
+export const surfaceOf = (page: string) =>
+  page === "tasks" ? "overview" : page;
 export const entryOf = (page: string) =>
   entries.find((e) => e.page === page || e.tabs?.some(([id]) => id === page));
 
@@ -95,6 +99,13 @@ export const topics: [
     "Mark as seen Marcar como vista",
   ],
   ["agile", "agile", "Sprints", "Sprints"],
+  [
+    "tasks",
+    "overview",
+    "Mission tasks",
+    "Tarefas das missões",
+    "Board Quadro Kanban",
+  ],
   ["replay", "replay", "Replay", "Reprodução do histórico"],
   ["runtimes", "observatory", "Installed tools", "Ferramentas instaladas"],
   ["projects", "infrastructure", "Project", "Projeto"],

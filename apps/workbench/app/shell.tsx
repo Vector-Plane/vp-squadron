@@ -15,10 +15,11 @@ import { when } from "./types";
 import { Records } from "./views";
 import { Missions } from "./mission";
 import { human } from "./labels";
-import { entries, entryOf, pageOf, topics } from "./entries";
+import { entries, entryOf, surfaceOf, pageOf, topics } from "./entries";
 import { useActions } from "./actions";
 import { fresh, serviceName, ServiceNotice, type Service } from "./service";
 const Planning = dynamic(() => import("../planning"), { ssr: false });
+const Board = dynamic(() => import("./board"), { ssr: false });
 const Room = dynamic(() => import("./room"), { ssr: false });
 const Sharing = dynamic(() => import("./sharing"), { ssr: false });
 const Exchange = dynamic(() => import("./market"), { ssr: false });
@@ -101,7 +102,7 @@ export default function Shell({
     entry = menu.find((e) => e === entryOf(page));
   // A joined page follows its entry. Any other page is one surface.
   const active = entry
-    ? ["activity", "environment"].includes(page) || allowed(page)
+    ? ["activity", "environment"].includes(page) || allowed(surfaceOf(page))
     : !entryOf(page) && allowed(page);
   // A known surface that the service left out. Sharing needs --live instead.
   const refused =
@@ -241,6 +242,15 @@ export default function Shell({
   const pages: Record<string, () => ReactNode> = {
     overview: () => <Missions {...props} summary={mode === "operator"} />,
     pipeline: () => <Planning {...props} sequence={s.sequence} agile={false} />,
+    tasks: () => (
+      <Board
+        {...props}
+        see={(mission) => {
+          location.hash = "overview";
+          setTimeout(() => filter(mission), 50);
+        }}
+      />
+    ),
     agile: () => <Planning {...props} sequence={s.sequence} agile />,
     "squad-room": () => <Room {...props} key={theme} stale={stale} />,
     exchange: () => <Exchange {...props} />,
@@ -467,7 +477,7 @@ export default function Shell({
             {entry?.tabs && active && (
               <nav className="tabs" aria-label={name}>
                 {entry.tabs
-                  .filter(([id]) => id === "activity" || allowed(id))
+                  .filter(([id]) => id === "activity" || allowed(surfaceOf(id)))
                   .map(([id, en, br]) => (
                     <a
                       key={id}
