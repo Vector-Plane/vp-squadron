@@ -30,6 +30,7 @@ import { workbenchAsset, ensureWorkbench } from "./assets.js";
 import { gitSummary, workbenchView } from "./workbench.js";
 import { LiveManager, type LiveRequest } from "../live/index.js";
 import { planningCommand, planningView } from "../planning/index.js";
+import { summaryAddress, SummaryRoute, type SummaryReader } from "./summary.js";
 import { replay, snapshot, extensionSnapshot, mayInspect } from "./state.js";
 import type { Data } from "../domain/record.js";
 const headers = {
@@ -268,6 +269,7 @@ export async function startCenter(
   opened: Journal,
   port: number,
   enableLive = false,
+  summaryOf?: (db: Journal) => SummaryReader,
 ) {
   check(
     Number.isInteger(port) && port >= 1024 && port <= 65535,
@@ -297,6 +299,7 @@ export async function startCenter(
     db,
     () => monitor.recent(db).reads && mayInspect(db),
   );
+  const summaries = summaryOf && new SummaryRoute(db, summaryOf(db));
   const sessions = new Map<string, number>();
   let owner: string | undefined;
   let expires: ReturnType<typeof setTimeout> | undefined;
@@ -437,8 +440,10 @@ export async function startCenter(
           return;
         }
         const cursor = /^\/api\/replay(?:\?after=([0-9]{1,12}))?$/.exec(url);
+        const summary = summaries && summaryAddress(url);
         if (
           cursor ||
+          summary ||
           [
             "/api/git",
             "/api/workbench",
@@ -464,6 +469,10 @@ export async function startCenter(
                   sequence: db.seq,
                 });
               return json(res, 200, replay(db, after));
+            }
+            if (summary) {
+              const { status, body } = summaries.answer(summary);
+              return json(res, status, body);
             }
             if (url === "/api/planning")
               return json(res, 200, planningView(db));

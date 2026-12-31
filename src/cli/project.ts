@@ -268,7 +268,18 @@ export async function projectCommand({
       ).hostsCommand(db, command, args);
     if (command === "control-center start") {
       const { startCenter } = await import("../control-api/index.js");
-      const result = await startCenter(db, port, !!v.live && !v.offline);
+      const { limits, missionSummary } =
+        await import("../distillation/index.js");
+      const { sensitive } = await import("../adapters/ask.js");
+      const result = await startCenter(
+        db,
+        port,
+        !!v.live && !v.offline,
+        (db) => (mission, size) =>
+          missionSummary(db, mission, (text) => sensitive.test(text), {
+            limit: limits[size],
+          }),
+      );
       keep = true;
       return raw === "ui"
         ? result
