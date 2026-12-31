@@ -16,6 +16,7 @@ import {
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { storable } from "../../domain/record.js";
+import { readings } from "../../policies/disclosure.js";
 import { check, digest } from "../../policies/files.js";
 import { git, line, PrivateRepository } from "./repository.js";
 
@@ -196,8 +197,9 @@ export class Worktree {
   async review(allowed: string[], secrets: string[]): Promise<Review> {
     const violations = new Set<string>();
     const inspect = (data: Buffer | string) => {
-      if (secrets.some((secret) => data.includes(secret)))
-        violations.add("CREDENTIAL_IN_FILES");
+      for (const text of typeof data === "string" ? [data] : readings(data))
+        if (secrets.some((secret) => text.includes(secret)))
+          violations.add("CREDENTIAL_IN_FILES");
     };
     restoreAccess(this.path);
     const after = files(this.path, inspect);

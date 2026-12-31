@@ -22,6 +22,15 @@ export const knownFormat = new RegExp(
   `(?<![A-Za-z0-9])(?:${shapes.join("|")})|${signed}`,
 );
 
+// UTF-16 text has a zero byte beside each letter, so these rules would miss it.
+// The second start covers the other byte order.
+export function* readings(data: Buffer) {
+  yield data.toString("latin1");
+  if (!data.includes(0)) return;
+  yield data.toString("utf16le");
+  yield data.subarray(1).toString("utf16le");
+}
+
 // A name shown in a refusal can itself hold the refused value.
 export const shown = (name: string, refused: (text: string) => boolean) =>
   /^[\w./-]{1,160}$/.test(name) && !knownFormat.test(name) && !refused(name)

@@ -117,5 +117,10 @@ export function chatStanding(run: Data | undefined) {
     : run.change
       ? "INCOMPLETE"
       : "HANDED_OVER";
-  return { state, run: name, client, expiresAt };
+  // Without earlier tools no key was ever given, so no chat can have the work.
+  const never = run.change && !run.change.from;
+  return {
+    state: never ? "INCOMPLETE" : state,
+    ...{ run: name, client, expiresAt },
+  };
 }

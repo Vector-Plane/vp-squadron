@@ -575,14 +575,29 @@ export async function releaseRun(root: string, options: Data, home: Homes) {
     if (reason) return blocked(reason, { run });
     const view = {
       ...{ run, resultStatus: "INCONCLUSIVE", reason: "RELEASED" },
-      warning: "The chat can no longer return its work. The copy stays",
-      next: "agents clean --id " + run,
+      ...(Worktree.leftover(runDirectory(home.data, root, run))
+        ? {
+            warning: "The chat can no longer return its work. The copy stays",
+            next: "agents clean --id " + run,
+          }
+        : {
+            warning:
+              "The chat can no longer return its work. Its copy no longer exists",
+          }),
     };
     if (!execute) return { version: 1, status: "PREVIEW", ...view };
-    await ledger.update(run, "AGENT_RUN_RELEASED", () => {
-      check(!refusal(), "Agent run changed. Review again");
-      return { status: "INCONCLUSIVE", reason: "RELEASED", keyDigest: null };
-    });
+    // The chat can return its work while this waits for the journal.
+    let late: string | null = null;
+    try {
+      await ledger.update(run, "AGENT_RUN_RELEASED", () => {
+        late = refusal();
+        check(!late, "Agent run changed. Review again");
+        return { status: "INCONCLUSIVE", reason: "RELEASED", keyDigest: null };
+      });
+    } catch (error) {
+      if (late) return blocked(late, { run });
+      throw error;
+    }
     return { version: 1, status: "RECORDED", ...view };
   });
 }

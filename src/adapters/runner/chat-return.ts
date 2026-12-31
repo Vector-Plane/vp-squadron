@@ -14,6 +14,7 @@ import {
 import { dirname, join } from "node:path";
 import type { ChatTools } from "../../domain/chat.js";
 import { storable } from "../../domain/record.js";
+import { readings } from "../../policies/disclosure.js";
 import { check, digest } from "../../policies/files.js";
 import { isProtected, isProtectedFile } from "../../policies/protected.js";
 import { toolsState } from "./chat-copy.js";
@@ -235,8 +236,9 @@ export function readCopy(task: Task): Returned {
       // The journal has to accept every name.
       if (unreadableName(path) || !storable([path]))
         reading.add("UNSUPPORTED_FILE_NAME", path);
-      if (now && holdsSecret(readFileSync(join(kept, path)).toString("latin1")))
-        reading.add("SECRET_FOUND");
+      if (now)
+        for (const text of readings(readFileSync(join(kept, path))))
+          if (holdsSecret(text)) reading.add("SECRET_FOUND");
     }
     if (changes.length > maxChanges) reading.add("TOO_MANY_CHANGES");
     const { clientFiles, found } = reading;
