@@ -31,6 +31,8 @@ type Props = {
   controls: ReactNode;
   state: View;
   service: Service;
+  // The project data may no longer be shown.
+  withheld: boolean;
   request: RequestPort;
   logout: () => void;
   logoutAll: () => Promise<boolean>;
@@ -42,6 +44,7 @@ export default function Shell({
   controls,
   state: s,
   service,
+  withheld,
   request,
   logout,
   logoutAll,
@@ -87,6 +90,11 @@ export default function Shell({
     document.addEventListener("focusin", outside);
     return () => document.removeEventListener("focusin", outside);
   }, [panel]);
+  // The pages stay mounted while hidden, so nothing typed in them is lost.
+  useEffect(() => {
+    if (withheld && document.fullscreenElement)
+      document.exitFullscreen().catch(() => {});
+  }, [withheld]);
   const presentation = mode === "presentation",
     readOnly = mode !== "operator" || !online;
   const surfaces = s.modules.filter(
@@ -208,6 +216,7 @@ export default function Shell({
     pt,
     readOnly,
     lost: stale && service.status !== "CHECKING",
+    withheld,
     request,
     refresh,
   });
@@ -393,7 +402,7 @@ export default function Shell({
             </a>
           ))}
         </nav>
-        {!presentation && allowed("infrastructure") && (
+        {!presentation && !withheld && allowed("infrastructure") && (
           <a className="project" href="#projects">
             <small>{t("Project", "Projeto")}</small>
             <span>{s.project.id}</span>
@@ -415,6 +424,7 @@ export default function Shell({
           <span className="grow" />
           <button
             className="search"
+            disabled={withheld}
             aria-label={t("Search workspace", "Buscar no projeto")}
             onClick={() => open("find")}
           >
@@ -441,7 +451,7 @@ export default function Shell({
             <span className="pulse" />
             <span className="connection">{serviceName(service, pt)}</span>
           </button>
-          {allowed("replay") && (
+          {!withheld && allowed("replay") && (
             <a
               className="bell"
               href="#activity"
@@ -505,32 +515,34 @@ export default function Shell({
               </label>
             )}
           </div>
-          <ServiceNotice service={service} view={s} pt={pt} />
+          <ServiceNotice {...{ service, pt, withheld }} view={s} />
           {actions.view}
           {mode !== "operator" && (
             <p>
               {t("Read only", "Somente leitura")} · {mode}
             </p>
           )}
-          {!active ? (
-            <>
-              {refused && <p>{human("NOT_ALLOWED", pt)}</p>}
-              <a href="#overview">
-                {t("Return to missions", "Voltar às missões")}
-              </a>
-            </>
-          ) : pages[page] ? (
-            page === "squad-room" ? (
-              <div className="room-frame">{pages[page]()}</div>
+          <div className="project-data" hidden={withheld}>
+            {!active ? (
+              <>
+                {refused && <p>{human("NOT_ALLOWED", pt)}</p>}
+                <a href="#overview">
+                  {t("Return to missions", "Voltar às missões")}
+                </a>
+              </>
+            ) : pages[page] ? (
+              page === "squad-room" ? (
+                <div className="room-frame">{pages[page]()}</div>
+              ) : (
+                pages[page]()
+              )
             ) : (
-              pages[page]()
-            )
-          ) : (
-            <Records key={page} route={page} {...props} />
-          )}
+              <Records key={page} route={page} {...props} />
+            )}
+          </div>
         </main>
       </div>
-      {panel && (
+      {panel && !withheld && (
         <Drawer
           key={panel}
           pt={pt}

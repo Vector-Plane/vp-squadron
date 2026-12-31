@@ -13,6 +13,7 @@ import {
   type Service,
 } from "./service";
 const Shell = dynamic(() => import("./shell"), { ssr: false });
+const keepMs = 60000;
 const lost = (e: Error) =>
   new RequestError(
     "No response from the local service.",
@@ -23,6 +24,8 @@ const lost = (e: Error) =>
 export default function Workbench() {
   const preferences = usePreferences(),
     { pt } = preferences;
+  const [unsure, doubt] = useState(false),
+    [overdue, hide] = useState(false);
   const [service, serve] = useState<Service>({ status: "CHECKING" });
   const [view, set] = useState<View>(),
     [error, alert] = useState(""),
@@ -37,6 +40,7 @@ export default function Workbench() {
     connect(false);
     set(undefined);
     mark(false);
+    doubt(false);
     serve({ status: "CHECKING" });
   }, []);
   const request: RequestPort = useCallback(
@@ -83,6 +87,8 @@ export default function Workbench() {
           result.error ?? "Unavailable",
           response.status,
           response.status === 503 ? result.service : undefined,
+          undefined,
+          result.reason,
         );
       }
       return result;
@@ -170,16 +176,20 @@ export default function Workbench() {
         if (active) {
           set(data);
           mark(false);
+          doubt(false);
           serve((s) => answered(s, data.service));
         }
       } catch (error) {
         // The session already ended, and its reason is on the page.
         if (generation !== revision.current) return;
         const known = error instanceof RequestError ? error : null;
-        if ([403, 409].includes(known?.status ?? 0)) return void end(true);
+        // Only a policy refusal ends the session. A 409 says that the service
+        // could not read now, so the page keeps what it has and tries again.
+        if (known?.status === 403) return void end(true);
         leaving = known?.service?.status === "STOPPING";
         if (active) {
           mark(true);
+          if (known?.reason === "POLICY_UNREADABLE") doubt(true);
           serve((s) => explain(s, error));
         }
       }
@@ -197,6 +207,17 @@ export default function Workbench() {
       clearTimeout(timer);
     };
   }, [connected, request, end, tick]);
+  // While the policy cannot be read, nobody knows whether the last view is still
+  // allowed. Only an answer with a new view ends that doubt.
+  useEffect(() => {
+    if (!unsure || !view) return;
+    const left = Date.parse(view.at) + keepMs - Date.now();
+    const id = setTimeout(() => hide(true), Math.max(0, left));
+    return () => {
+      clearTimeout(id);
+      hide(false);
+    };
+  }, [unsure, view]);
   // Two missed reads, or a suspended machine, end the claim of current data.
   useEffect(() => {
     if (!view || !fresh(service)) return;
@@ -243,6 +264,7 @@ export default function Workbench() {
     <Shell
       {...preferences}
       state={view}
+      withheld={unsure && overdue}
       request={request}
       service={service}
       refresh={update}

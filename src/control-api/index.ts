@@ -6,7 +6,7 @@ import {
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { check, safe, digest } from "../policies/files.js";
-import { decide, enforce, audit } from "../governance/index.js";
+import { decide, enforce, audit, policy } from "../governance/index.js";
 import { Journal, undoInterrupted } from "../storage/journal.js";
 import { admitWriter } from "../storage/quarantine.js";
 import { acknowledge, AcknowledgeRefusal } from "../maestro/acknowledge.js";
@@ -271,6 +271,13 @@ async function perform(
     });
   } finally {
     if (worker && active.get(mission) === worker) active.delete(mission);
+  }
+}
+function policyReadable(db: Journal) {
+  try {
+    return !!policy(db);
+  } catch {
+    return false;
   }
 }
 export async function startCenter(
@@ -659,6 +666,12 @@ export async function startCenter(
         if (ownerView) stopSharing();
         const mode = trusted ? monitor.observe(db) : null;
         if (mode && !mode.reads && refuse(res, mode)) return;
+        // Then nobody knows what may still be read, and the page has to know.
+        if (trusted && !policyReadable(db))
+          return json(res, 409, {
+            error: "The project policy cannot be read. Check its file.",
+            reason: "POLICY_UNREADABLE",
+          });
         return json(res, 409, {
           error: "Refresh and inspect the journal, policy or active lease",
         });

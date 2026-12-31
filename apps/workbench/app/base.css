@@ -861,6 +861,13 @@ td .opener {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.project-data {
+  display: contents;
+}
+.project-data[hidden],
+.outcome[hidden] {
+  display: none;
+}
 .service p,
 .outcome {
   margin: 0 0 10px;

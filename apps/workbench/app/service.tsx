@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { refusal } from "./refusals";
 import type { View } from "./types";
 
 // What the page knows about the local service. READY and DEGRADED come from an
@@ -17,6 +18,7 @@ export type Service = {
   reads?: boolean;
   recovered?: boolean;
   detail?: string;
+  code?: number;
   at?: number;
 };
 export class RequestError extends Error {
@@ -25,6 +27,7 @@ export class RequestError extends Error {
     readonly status?: number,
     readonly service?: Service,
     readonly lost?: "time" | "connection",
+    readonly reason?: string,
   ) {
     super(message);
   }
@@ -78,7 +81,7 @@ export function explain(prior: Service, error: unknown): Service {
       : prior;
   return e.lost
     ? { status: "UNREACHABLE" }
-    : { status: "STALE", detail: e.message };
+    : { status: "STALE", detail: e.message, code: e.status };
 }
 function describe(s: Service, pt: boolean) {
   const t = (en: string, br: string) => (pt ? br : en);
@@ -124,7 +127,7 @@ function describe(s: Service, pt: boolean) {
         t(
           "The service answered but this view was not updated.",
           "O serviço respondeu, mas esta tela não foi atualizada.",
-        ) + (s.detail ? " " + s.detail : "")
+        ) + (s.detail ? " " + refusal(s.detail, pt, s.code) : "")
       );
   }
 }
@@ -156,15 +159,23 @@ export function ServiceNotice({
   service,
   view,
   pt,
+  withheld,
 }: {
   service: Service;
   view: View;
   pt: boolean;
+  withheld: boolean;
 }) {
   return (
     <div className="service" data-state={service.status}>
       <p role="status">{describe(service, pt)}</p>
-      {!fresh(service) && <Age at={view.at} pt={pt} />}
+      <p role="status" data-withheld="">
+        {withheld &&
+          (pt
+            ? "Os dados do projeto estão ocultos, porque não dá para saber se a leitura ainda é permitida. Eles voltam quando a política puder ser lida. O que você digitou continua guardado."
+            : "The project data is hidden, because nobody can tell whether it may still be read. It returns when the policy can be read. What you typed is kept.")}
+      </p>
+      {!withheld && !fresh(service) && <Age at={view.at} pt={pt} />}
     </div>
   );
 }
