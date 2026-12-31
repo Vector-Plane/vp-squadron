@@ -282,7 +282,7 @@ export default function Environment({
     ],
   ];
   const shown = sections.filter(([surface]) => allowed(surface));
-  return shown.map(([surface, routes, title, body]) => (
+  return shown.map(([, routes, title, body]) => (
     <Part
       key={title + route + visit}
       title={title}
