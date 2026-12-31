@@ -5,6 +5,7 @@ import { active, RunLedger, unresolved } from "../adapters/runner/ledger.js";
 import { hash, runtimePin, verify } from "../backup/bundle.js";
 import { backupFile, ownerOnly, restorable } from "../backup/index.js";
 import { homes } from "../config/local.js";
+import { isGuided } from "../domain/chat.js";
 import { commandPhase, openCommand } from "../domain/continuity.js";
 import { loadBundle, yaml } from "../domain/record.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
@@ -31,6 +32,8 @@ const advice = {
     "Wait for the agent run to end. If it was interrupted, use squadron agents settle.",
   AGENT_COST_UNRESOLVED:
     "Declare the cost read at the provider with squadron agents settle.",
+  CHAT_RUN_OPEN:
+    "The copy of the chat names this release. Return its work first, or end the hand-over. This keeps the copy and declares no cost:",
   RECEIPT_PENDING:
     "Check mission status. Use squadron mission resume to take over an interrupted run, or restart the supervisor or Workbench that issued it. Use squadron recovery settle for a receipt from an imported copy. A status unknown to this build needs the build that wrote it.",
   QUEUE_CLAIMED:
@@ -52,6 +55,9 @@ const blocker = (
   reason: Reason,
   records: string[] = [],
 ): Blocker => ({ project, reason, records, next: advice[reason] });
+// The project is written so that a shell reads it as one word.
+const release = (project: string, run: string) =>
+  `cd '${project.replaceAll("'", "'\\''")}' && squadron agents release --id ${run} --execute`;
 
 // Every supervisor holds an abstract address that the kernel drops on exit.
 function supervisors() {
@@ -126,6 +132,14 @@ function projectBlockers(name: string, root: string): Blocker[] {
         .map(([key, e]) => e.run ?? key);
     add("AGENT_RUN_OPEN", named(false));
     add("AGENT_COST_UNRESOLVED", named(true));
+    for (const { spec } of records)
+      if (isGuided(spec) && spec.status === "RESERVED") {
+        const open = blocker(name, "CHAT_RUN_OPEN", [spec.run]);
+        found.push({
+          ...open,
+          next: `${open.next} ${release(name, spec.run)}`,
+        });
+      }
     add(
       "RECEIPT_PENDING",
       [...db.records]

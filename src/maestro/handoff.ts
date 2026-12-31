@@ -1,9 +1,11 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { sensitive } from "../adapters/ask.js";
 import { budget } from "../assurance/planning.js";
+import { blocksWork } from "../domain/chat.js";
 import { openRuns } from "../domain/continuity.js";
 import type { MissionSummary, NoSummary } from "../domain/distillation.js";
 import { excerpt } from "../domain/excerpt.js";
+import { runPath } from "../domain/execution.js";
 import { formed, optionName } from "../domain/names.js";
 import type { Data } from "../domain/record.js";
 import { enforce } from "../governance/index.js";
@@ -12,7 +14,13 @@ import { atomic, check, digest, safe } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
 import type { autonomyPosition } from "./autonomy.js";
 import type { contextUse } from "./context-use.js";
-import { answerTo, pending, waiting } from "./decision.js";
+import {
+  answerTo,
+  chatNow,
+  pending,
+  type Pending,
+  waiting,
+} from "./decision.js";
 import { missionStatus } from "./mission-status.js";
 import { advanceSignal } from "./pause.js";
 import type { ReviewLoop } from "./review-loop.js";
@@ -111,6 +119,14 @@ function moment(
   };
 }
 
+// Who has the task, and until when. Whether that time is over depends on the
+// clock, so the reader compares it.
+function withChat(db: Journal, waits: Pending) {
+  const { chat } = chatNow(db.records, waits);
+  if (!chat || !("expiresAt" in chat)) return {};
+  const { run, client, expiresAt } = chat;
+  return { chat: { run, client, expiresAt } };
+}
 // The tasks that wait for the operator, by name.
 const questions = (db: Journal, mission: string, graph: Graph) =>
   waiting(db.records, mission, graph).map(({ task, hold, reason, answers }) => {
@@ -120,6 +136,7 @@ const questions = (db: Journal, mission: string, graph: Graph) =>
       graph.tasks.find(({ id }) => id === task)?.decide;
     return {
       ...{ task, hold, reason: clean(reason) },
+      ...withChat(db, waits),
       ...(asked
         ? {
             question: clean(asked.question),
@@ -145,7 +162,10 @@ const urgent = (db: Journal, mission: string, status: Data): Lists => ({
   blocked: (status.tasks as Data[])
     .filter(({ state }) => state === "BLOCKED")
     .map(({ task, reason }) => ({ task, reason: clean(reason) })),
-  openCosts: openRuns(db.records, mission),
+  // The cost of a chat is never known, so the operator cannot settle it.
+  openCosts: openRuns(db.records, mission).filter((run) =>
+    blocksWork(db.records.get(runPath(run))!.spec),
+  ),
 });
 
 // What stays when there is no summary.
@@ -232,9 +252,10 @@ function summarized(
   };
   // The full summary has the questions, so only the names stand before it. An
   // answer that no step has used yet leaves its task here.
-  const names = (lists.waiting as Data[]).map(({ task, hold, answered }) => ({
-    ...{ task, hold, answered },
-  }));
+  const names = (lists.waiting as Data[]).map((waits) => {
+    const { task, hold, answered, chat } = waits;
+    return { task, hold, answered, ...(chat ? { chat } : {}) };
+  });
   const found = fitted({ waiting: names });
   return found === "COMPACT" ? (fitted(lists) as Draw | NoSummary) : found;
 }

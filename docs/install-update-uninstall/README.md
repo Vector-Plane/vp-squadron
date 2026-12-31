@@ -70,7 +70,7 @@ node "$cli" update --file "$artifact" --sha256 "$approved" --project ~/work/one 
 node "$cli" rollback --project ~/work/one --dry-run
 ```
 
-A running supervisor of any project on the host blocks the change. In a named project, so does an active command, a mission in RUNNING or VERIFYING, an open agent run, an agent cost that was never declared, an open command receipt of a mission, a receipt with an unknown status, a claimed or stalled queue, a quarantined import or a journal that cannot be read. The result is BLOCKED, lists each reason with its next step and changes nothing. The installer only reads. Drain the supervisor with `squadron maestro drain --offline --execute` in its project, or pause the mission, and plan again.
+A running supervisor of any project on the host blocks the change. In a named project, so does an active command, a mission in RUNNING or VERIFYING, an open agent run, an agent cost that was never declared, a task that an editor chat still has, an open command receipt of a mission, a receipt with an unknown status, a claimed or stalled queue, a quarantined import or a journal that cannot be read. The result is BLOCKED, lists each reason with its next step and changes nothing. The installer only reads. Drain the supervisor with `squadron maestro drain --offline --execute` in its project, or pause the mission, and plan again.
 
 A supervisor in another network namespace, such as a container, is not visible to this check. Stop it yourself. `preflight.orphanedQueues` lists work left in the queue of a replaced journal. It does not block the change, because no supervisor runs it.
 

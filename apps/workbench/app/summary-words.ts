@@ -10,6 +10,11 @@ const codes: Record<string, [...Words, facts?: string]> = {
     "Uma chamada de agente está sem fim registrado",
     "reservedMicroUsd",
   ],
+  CHAT_RUN_OPEN: [
+    "A task is with an editor chat",
+    "Uma tarefa está com o chat de um editor",
+    "expiresAt",
+  ],
   COST_UNKNOWN: [
     "The cost of a call is not known",
     "O custo de uma chamada não é conhecido",

@@ -296,7 +296,86 @@ A policy that denies `mission.inspect` or `docs.read` is not an omission. It ref
 
 ### Tasks for an editor chat
 
-This option is under construction and off by default.
+The whole path was checked with a stand-in for the chat: plan, copy, return, decision, update and a return to the earlier version. Use of this version by a real editor chat is not verified yet.
+
+A mission can leave one task to the chat of your editor instead of an agent that Squadron starts. It is off until you name the chats in the [project opt-in](#project-opt-in) and record consent with `agents allow`:
+
+```yaml
+require: []
+agents:
+  chat: { clients: [claude-code, copilot, cursor], maxMinutes: 60 }
+```
+
+`clients` has no default, and only the chats that you list are allowed. `maxMinutes` is 60 unless you state 1 to 240. `agents allow` shows each chat and its company before you type the code. A change of the opt-in stops every open mission with agent tasks, so turn the chats on before you plan.
+
+```yaml
+agent:
+  providers: [chat]
+  prompt: task.md
+  paths: [src]
+```
+
+**Squadron enforces nothing while a chat works.** The chat runs with your own rights and can read or change anything that you can. Squadron cannot see its cost, its tokens or its model. The plan says so with `GUIDED`, `NOT_ENFORCED` and `NOT_METERED`, and lists the chats, the offered files and the lessons. It gives the size of the text that the chat reads. The preview of `agents chat` shows the whole text. The data must be `SYNTHETIC`, as for every agent.
+
+| Refusal of the plan         | Meaning                                                                           |
+| --------------------------- | --------------------------------------------------------------------------------- |
+| `CHAT_NOT_IN_OPT_IN`        | The opt-in names no chat.                                                         |
+| `CHAT_MUST_BE_ALONE`        | `providers` lists `chat` together with an agent program.                          |
+| `ONE_CHAT_TASK`             | A mission can have only one task for a chat.                                      |
+| `CHAT_NEEDS_SELECTED_FILES` | `reach: commit` would offer every committed file.                                 |
+| `CHAT_HAS_NO_LIMITS`        | The task states `budgetUsd`, `totalUsd` or `wallMs`, and nobody could apply them. |
+| `CHAT_TEXT_TOO_LONG`        | The text for the chat has more than 40,000 characters.                            |
+| `CONTAINMENT_UNENFORCEABLE` | The opt-in requires a boundary. A chat provides none, so there is no exception.   |
+
+`POLICY_DENY` also applies when the policy denies `mcp.read`, because the chat reads its task through a tool.
+
+After `mission run` the task waits with `hold: CHAT` and `CHAT_WORK`. Independent tasks continue. Dependents and later writers of the same files wait. When nothing else can run, the mission is `SUSPENDED` and its clock stops. A resume does not repeat or charge anything for this task. To give it up, answer `reject` with `mission decide`, then use `mission resume`. The mission ends as `BLOCKED`, and an open hand-over ends in the same record.
+
+```sh
+squadron agents chat --mission NAME --client claude-code
+squadron agents chat --mission NAME --client claude-code --execute
+squadron agents release --id RUN --execute
+```
+
+`agents chat` without `--execute` shows the chat, its company, the folder, the whole text for the chat, the exact tool file and how to undo it. It writes nothing and shows no key. `--client` is needed when the opt-in allows more than one chat. With `--execute` Squadron creates a separate copy under its private data directory. The copy holds the offered files, no Git repository and one tool file for that task: `.mcp.json` for Claude Code and Copilot, `.cursor/mcp.json` for Cursor. Then it prints one sentence with a key. Open the folder in a new window and paste the sentence in that chat. Squadron never writes in the settings of an editor, and the project stays as it is.
+
+The key is shown once, and the journal keeps only its digest. It prevents mistakes, not an attack: whoever reads the conversation reads the key. Repeat the command before the time is over to get another key or to move the task to another chat. The copy and the work in it stay, and the earlier key stops working. If a command stops halfway, repeat it.
+
+The time is `maxMinutes` from the first hand-over, and a repeat does not extend it. The end of the time deletes nothing and offers nothing by itself. Use `agents release` to end a hand-over at any moment. It works without the opt-in, the consent or an open mission. The copy stays until `agents clean`, and the task can be handed over again. `mission status`, `mission decide` and `agents copies` show how far it is.
+
+| Refusal of `agents chat`                   | Meaning                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------ |
+| `CHAT_CLIENT_REQUIRED`                     | The opt-in allows more than one chat. Name one with `--client`.                |
+| `CHAT_RUN_EXPIRED`                         | The time is over. Use `agents release` first.                                  |
+| `CHAT_COPY_MISSING`, `CHAT_TOOLS_OUTDATED` | The copy is gone, or it names another Node or Squadron. Use `agents release`.  |
+| `MCP_CONFIG_EXISTS`                        | Another file is where the tool file belongs, or the project commits one.       |
+| `MCP_CONFIG_CHANGED`                       | The tool file is not as Squadron wrote it. Restore it or use `agents release`. |
+| `COPIES_TO_CLEAN`                          | Three copies of this task are left. Review them, then `agents clean`.          |
+| `LOCK_CHANGED`, `BASE_REVISION_CHANGED`    | The mission could not be resumed with the current rules or commit.             |
+| `GIVEN_UP`                                 | You already answered `reject`. Use `mission resume`.                           |
+
+The copy names one local MCP server for this hand-over, `squadron mcp serve --chat RUN --target PROJECT`, with two tools. `task_take` gives the text of the task and changes nothing. `task_return` reads the copy once, judges those bytes and records the diff for you. Both ask for the key and check the opt-in, the consent, the policy and the mission again. The plain `mcp serve` does not have these tools. No tool can reserve, release, accept, resume or apply.
+
+| Answer to the chat       | Meaning                                                                                                                                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEEDS_FIX`              | The copy has something that cannot be returned. The chat gets the reasons and at most five names. Nothing is recorded, and it can correct and return again. A secret is reported without its place. |
+| `NOTHING_CHANGED`        | No file changed yet. Nothing is recorded.                                                                                                                                                           |
+| `REVIEW_REQUIRED`        | The diff is stored and waits for your answer.                                                                                                                                                       |
+| `ALREADY_RETURNED`       | The same result again. A later change of the copy has no effect.                                                                                                                                    |
+| `REJECTED`, `NO_CHANGES` | The time was over and the copy had a problem or no change. The task is offered again.                                                                                                               |
+| `REFUSED`                | The code says why, for example `KEY_NOT_ACCEPTED`, `GIVEN_UP`, `JOURNAL_BUSY` or `CHAT_TEXT_CHANGED`, when the prompt or a lesson is not what was handed over. Nothing is recorded.                 |
+
+A return checks the allowed and protected paths, files that the chat was not given, links and special files, names, sizes and known formats of secrets. New files in `.claude`, `.cursor` and `.vscode` stay out of the diff, and only their names are recorded. A changed tool file is refused. Work that comes after the time can still be returned, and the decision says so.
+
+Decide with `mission decide`, then use `mission resume`. The answers are `accept` and `reject`. More work needs a new mission. A `--reason` with `reject` stays with your answer and in the handoff. No chat receives it. The screen says how the diff was made. While the project differs from the plan, `accept` is refused with `PROJECT_CHANGED` and `reject` works. An accepted diff is not applied to the project.
+
+The work of a chat is in no total and no limit. `agents usage`, `agents limit` and `agents allow` say so each time, because they cannot tell whether another project used a chat.
+
+#### Updates, imports and the earlier version
+
+`update` and `rollback` stop with `CHAT_RUN_OPEN` while a chat still has a task, because its copy names the installed version. The refusal gives the command that ends the hand-over. No cost is declared. An imported copy of the project shows an open hand-over as `CHAT_COPY_AT_SOURCE`. End it there with `agents release` after you release the copy.
+
+A version without this option can open the project. It counts every hand-over there, also one that ended, as a run without a known cost. So it starts no new agent call in that project, and its own `update` asks you to declare a cost. Do not declare one. Update from the checkout of the newer version, as the [installation guide](../install-update-uninstall/README.md) does. Other projects continue.
 
 ### Lessons for agents
 

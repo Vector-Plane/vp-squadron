@@ -59,6 +59,10 @@ export const keysOf = <Name extends string>(names: Record<Name, true>) =>
   Object.keys(names);
 export const amount = (value: unknown): Fact =>
   Number.isSafeInteger(value) ? Number(value) : null;
+export const instant = (value: unknown) =>
+  typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]{8,12}Z$/.test(value)
+    ? value
+    : null;
 
 // The journal checks the path, so a name taken from it is always a plain one.
 export const nameIn = (event: Entry) =>

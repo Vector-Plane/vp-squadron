@@ -14,6 +14,7 @@ import {
   type Screen,
 } from "../domain/confirmation.js";
 import { commandPhase, continuityView } from "../domain/continuity.js";
+import { isGuided, mayStillSend } from "../domain/chat.js";
 import type { Data } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
 import { check, digest, safe } from "../policies/files.js";
@@ -90,7 +91,10 @@ function effects(db: Journal) {
       add(path, s.status, "WORKSPACE_FILE_REVIEW");
     else if (kind === "ToolResult" && path.startsWith(runRecords)) {
       if (!runStates.has(s.status)) add(path, s.status);
-      else if (!isSettled(entryOf(s, "", null)))
+      // A chat may still hold the copy that the source made. It has no cost.
+      else if (isGuided(s)) {
+        if (mayStillSend(s)) add(path, s.status, "CHAT_COPY_AT_SOURCE");
+      } else if (!isSettled(entryOf(s, "", null)))
         add(path, s.status, "AGENT_CALLS_BLOCKED_UNTIL_SETTLE");
     }
     // A reserved grant may already have produced its commit at the source.

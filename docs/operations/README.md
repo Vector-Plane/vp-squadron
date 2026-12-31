@@ -187,6 +187,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `POLICY_CHANGED`, `LOCK_CHANGED` | The mission keeps the policy, agent limits, prompts, skills and plugins of its plan. Consent to other limits does not change that. See [Rules that change during a run](#rules-that-change-during-a-run). |
 | `UNRESOLVED_COST`, `LOGIN_LEAKED`, `CONSENT_MISSING`, `POLICY_DENIED` | The whole mission stops. `refused` names each task and reason. Use `agents settle` or `agents allow`. No mode does it for you. |
 | `REVIEW_DIFF`, `DECIDE` | Nothing else can run. Answer with `mission decide`, then use `mission advance` again. |
+| `CHAT_WORK` | Only the task of an [editor chat](../adapters/README.md#tasks-for-an-editor-chat) is left. No mode does it for you, and `--wait` does not wait for it. |
 | `COST_CEILING`, `OUT_OF_SCOPE`, `AGENT_UNAVAILABLE` | Only the tasks in `refused` are stopped, and nothing else can run. |
 | `MESSAGE_NEEDED` | Repeat `mission advance` with `--file` and your commit message. |
 | `CONFIRM_COMMIT` | The checks passed. Read the change and type the new code of `delivery commit --id ID --execute`. |

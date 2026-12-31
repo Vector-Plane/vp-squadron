@@ -4,7 +4,8 @@ const forms = {
   // A project outside Git has that word.
   revision: /^(?:[0-9a-f]{40}|[0-9a-f]{64}|UNVERSIONED)$/,
   digest: /^[0-9a-f]{64}$/,
-  run: /^run-[0-9a-f]{24}$/,
+  // One that Squadron starts, or the hand-over of a task to an editor chat.
+  run: /^(?:run|chat)-[0-9a-f]{24}$/,
   // A mission, or a call that the operator named.
   name: /^[A-Za-z0-9][\w.-]{0,79}$/,
   // The plan allows longer names for its tasks and the other items it lists.

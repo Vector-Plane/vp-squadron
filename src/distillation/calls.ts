@@ -1,5 +1,11 @@
 import type { Failure } from "../adapters/runner/programs.js";
-import { decisionPath, leakedLogin, openRun } from "../domain/execution.js";
+import { isGuided } from "../domain/chat.js";
+import {
+  type CostBasis,
+  decisionPath,
+  leakedLogin,
+  openRun,
+} from "../domain/execution.js";
 import type { About, Fact } from "../domain/distillation.js";
 import { formed } from "../domain/names.js";
 import type { Data, Entry } from "../domain/record.js";
@@ -8,6 +14,7 @@ import {
   aboutTask,
   amount,
   began,
+  instant,
   keysOf,
   oneOf,
   specOf,
@@ -27,7 +34,13 @@ const providerFailures = keysOf<Failure>({
   WORK: true,
   UNKNOWN: true,
 });
-const costBases = ["MEASURED", "DECLARED", "NOT_STARTED", "UNKNOWN"];
+const costBases = keysOf<CostBasis>({
+  MEASURED: true,
+  DECLARED: true,
+  NOT_STARTED: true,
+  UNKNOWN: true,
+  NOT_METERED: true,
+});
 const taskPath = ({ mission }: Context, task: unknown) =>
   "missions/" + mission + "/tasks/" + String(task) + ".yaml";
 // The first version of the task that this call moved to another end.
@@ -68,6 +81,7 @@ export const run: Family = {
   path: "operations/agent-runs/{item}.yaml",
   lines: {
     RUN_OPEN: ["uncertain", true],
+    CHAT_RUN_OPEN: ["open", true],
     COST_UNKNOWN: ["uncertain", true],
     // The renewal of a login is not in the journal, so it never looks solved.
     LOGIN_EXPOSED: ["failures", true],
@@ -97,7 +111,17 @@ export const run: Family = {
     const reason = reasonOf(spec.reason, context.named);
     const drafts: Draft[] = [];
     const done = ended.includes(spec.status);
-    if (openRun(spec))
+    // Nobody will ever know the cost of a chat, so only its time is shown.
+    if (isGuided(spec)) {
+      if (!done)
+        drafts.push({
+          code: "CHAT_RUN_OPEN",
+          about,
+          facts: { expiresAt: instant(spec.expiresAt) },
+          source: last,
+          origin: versions[0],
+        });
+    } else if (openRun(spec))
       drafts.push({
         code: done ? "COST_UNKNOWN" : "RUN_OPEN",
         about,

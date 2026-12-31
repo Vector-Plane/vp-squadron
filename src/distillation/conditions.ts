@@ -6,6 +6,7 @@ import {
   amount,
   began,
   entering,
+  instant,
   keysOf,
   nameIn,
   oneOf,
@@ -149,10 +150,6 @@ export const denial: Family = {
   }),
 };
 
-const instant = (value: unknown) =>
-  typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]{8,12}Z$/.test(value)
-    ? value
-    : null;
 export const mode: Family = {
   id: "mode",
   kind: "HostRecord",
