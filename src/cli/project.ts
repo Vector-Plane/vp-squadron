@@ -148,6 +148,8 @@ export async function projectCommand({
   const opt = invocation.option;
   const args = invocation.options;
   const execute = args.execute && !args.dry;
+  // Read before the journal, so a release is either in the journal or seen here.
+  const held = importCustody(root) !== null;
   const readOnly =
     queries.has(command) ||
     v.text !== undefined ||
@@ -161,7 +163,7 @@ export async function projectCommand({
     (command.startsWith("schedule ") && !execute) ||
     (command === "mission drift" && !execute) ||
     (isExchange && !execute) ||
-    (diagnostics.has(command) && importCustody(root) !== null);
+    (diagnostics.has(command) && held);
   const revoking = command === "approval revoke";
   let db: Journal;
   try {
@@ -530,8 +532,14 @@ export async function projectCommand({
           await import("../distillation/index.js");
         const { sensitive } = await import("../adapters/ask.js");
         const withhold = (text: string) => sensitive.test(text);
+        const settled = () =>
+          check(
+            !held || importCustody(root) !== null,
+            "This import was released during the read. Repeat the command",
+          );
         if (v.file) {
           const result = checkSummary(db, mission, input(), withhold);
+          settled();
           if (result.status !== "CURRENT") process.exitCode = 2;
           return result;
         }
@@ -541,6 +549,7 @@ export async function projectCommand({
           limit: number("max-bytes"),
           at: number("at"),
         });
+        settled();
         const status = "summary" in result ? result.summary.status : "PARTIAL";
         if (status === "PARTIAL") process.exitCode = 2;
         return result;

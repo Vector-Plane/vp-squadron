@@ -44,7 +44,9 @@ const blocked = (mission: string, reason: keyof typeof next, details = {}) => ({
   next: next[reason],
 });
 
-// Reads under one policy and one state of the journal, or refuses.
+// Reads under one policy and one state of the journal, or refuses. The state is
+// the one that `db` holds in memory, and the summary names its sequence. Another
+// process may record events meanwhile, as a running mission does.
 function reading<T>(
   db: MissionJournal,
   mission: string,
@@ -55,10 +57,13 @@ function reading<T>(
   const policy = inspect();
   const boundary = importBoundary(db);
   if (!boundary.known) return blocked(mission, "IMPORT_CUSTODY_UNREADABLE");
-  const { records, events } = db;
+  const { records, events, seq } = db;
   const result = read({ records, events, boundary });
   check(inspect() === policy, "Stale mission policy");
-  db.current();
+  check(
+    db.seq === seq && db.records === records,
+    "The journal in memory moved during the read",
+  );
   return result;
 }
 
