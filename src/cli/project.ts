@@ -88,7 +88,7 @@ interface ProjectCommand {
   mission: string;
   port: number;
   sibling: string;
-  input: (base?: string) => ReturnType<typeof load>;
+  input: (base?: string, read?: typeof load) => ReturnType<typeof load>;
   invocation: Invocation;
   group: ReturnType<typeof routeGroup>;
 }
@@ -542,6 +542,7 @@ export async function projectCommand({
       case "mission summary": {
         const { checkSummary, missionSummary } =
           await import("../distillation/index.js");
+        const { savedSummary, summaryText } = await import("./summary.js");
         const { sensitive } = await import("../adapters/ask.js");
         const withhold = (text: string) => sensitive.test(text);
         const settled = () =>
@@ -550,7 +551,12 @@ export async function projectCommand({
             "This import was released during the read. Repeat the command",
           );
         if (v.file) {
-          const result = checkSummary(db, mission, input(), withhold);
+          const result = checkSummary(
+            db,
+            mission,
+            input(root, savedSummary),
+            withhold,
+          );
           settled();
           if (result.status !== "CURRENT") process.exitCode = 2;
           return result;
@@ -564,7 +570,15 @@ export async function projectCommand({
         settled();
         const status = "summary" in result ? result.summary.status : "PARTIAL";
         if (status === "PARTIAL") process.exitCode = 2;
-        return result;
+        if (v.json || !("summary" in result)) return result;
+        console.log(
+          summaryText(
+            result.summary,
+            result.next,
+            result.status === "HISTORICAL",
+          ),
+        );
+        return;
       }
       case "mission drift": {
         const { missionDrift } = await import("../maestro/drift.js");

@@ -25,6 +25,7 @@ const write = (line: string, about: string): Command => ({
 export const commands: readonly Command[] = [
   read("observe status", "Mission, wave and task totals"),
   read("mission status --mission ID", "State, budget and continuity"),
+  read("mission summary --mission ID", "What happened and what is open"),
   read("mission autonomy --mission ID", "Mode and next allowed step"),
   read("mission context --mission ID", "Context size of each agent task"),
   read("mission passport --mission ID", "Revision and checkpoint evidence"),

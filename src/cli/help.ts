@@ -109,11 +109,12 @@ cd into the approved workspace first. --target must be an existing descendant or
     next session. It starts nothing. The complete journal is handoff export.
   mission acknowledge --mission ID [--reason TEXT] [--execute --confirm DIGEST]
     Mark the current failure as seen. Stops its alert only. The mission stays blocked.
-  mission summary --mission ID [--max-bytes 4096..65536] [--at SEQUENCE]
+  mission summary --mission ID [--max-bytes 4096..65536] [--at SEQUENCE] [--json]
     What one mission did, what it waits for and what is uncertain, each with its
     source event. No AI and no change. Exit 2 when a record could not be read.
   mission summary --mission ID --file FILE.yaml
-    Whether a saved summary still matches this journal. Exit 2 when it does not.
+    Whether a copy saved with --json still matches this journal. Exit 2 when it
+    does not.
   mission drift --mission ID [--execute]
     Compare an open mission with its source, locks, policy, checkpoint and time
     budget. Changes no mission. Exit 2 on any alert. --execute records a new result.

@@ -227,14 +227,14 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 
 ## Read what happened in a mission
 
-`mission summary --mission ID` puts the recorded facts of one mission in order: what is uncertain, what is still open, the limits, the failures, the results and the decisions. Each line names the event that it comes from. No model is used and nothing is written.
+`mission summary --mission ID` puts the recorded facts of one mission in order: what is uncertain, what is still open, the limits, the failures, the results and the decisions. Each line names the event that it comes from, and items that wait for you come first in their part. No model is used and nothing is written. `--json` gives the complete answer, with the fields named below.
 
 - `OBSERVED` means that every record was described. `PARTIAL` exits with code 2 and `next` says why. `coverage.unknown` lists the records that this version only counts, so read those in the journal.
 - The answer is private. Text that looks like a secret is withheld, but read the summary before you share it.
 - `--max-bytes` sets the size, from 4096 to 65536. Items that wait for you are never left out, and `omitted` counts the others that did not fit. When there are too many, they appear in the short form `COMPACT`, with code, task and event. If even that does not fit, the answer is `BLOCKED` and `next` says what to do.
 - `--at SEQUENCE` shows the mission as it was at that event.
 - If the policy denies `git.read`, the commits read `NOT_ALLOWED`. The digests stay those of the whole summary, and a copy saved either way can still be checked.
-- To check a copy, save the answer in `.squadron/summary.yaml` and run `mission summary --mission ID --file .squadron/summary.yaml`. Outside `.squadron/` a new file counts as a change to the project, and a planned mission then refuses to run. `CURRENT` means that it still matches. `CHANGED` and `RULES_CHANGED` ask for a new one. Any other answer exits with code 2 as well, and that copy must not be used.
+- To check a copy, save the answer of `--json` in `.squadron/summary.yaml` and run `mission summary --mission ID --file .squadron/summary.yaml`. A copy saved as text cannot be checked, and the command then says so. Outside `.squadron/` a new file counts as a change to the project, and a planned mission then refuses to run. `CURRENT` means that it still matches. `CHANGED` and `RULES_CHANGED` ask for a new one. Any other answer exits with code 2 as well, and that copy must not be used.
 - It describes the past. Use `mission status` for the next action and `mission handoff` to pass the mission to another session.
 
 ## Check the size of the context

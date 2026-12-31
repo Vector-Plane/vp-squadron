@@ -22,6 +22,8 @@ export const reasons = {
     "MISSION_BUDGET_EXHAUSTED",
     "SETTLE_COST_FIRST",
     "RUN_MISSING",
+    // Not recorded. An imported task was started and names no attempt.
+    "ATTEMPT_MISSING",
     "REQUEST_NOT_READY",
   ],
   provider: ["QUOTA", "UNAVAILABLE", "AUTH", "LOGIN_LEAKED"],
