@@ -12,6 +12,7 @@ import {
   type Sources,
 } from "../../knowledge/context.js";
 import { InterruptedWrite } from "../../storage/interrupted.js";
+import { caughtUp } from "../../storage/caught-up.js";
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
@@ -21,6 +22,7 @@ import {
   type CostWarning,
 } from "./decision-screens.js";
 import { holder, keptCopies, listCopies, uncommitted } from "./copies.js";
+export { unknownCopies } from "./copies.js";
 import { escaped, execute, loginSecrets, prepare } from "./execution.js";
 import { findingsOf, inspection, inspectionCost } from "./inspection.js";
 import { active, labels, RunLedger } from "./ledger.js";
@@ -54,19 +56,17 @@ const cutShort = (error: unknown) =>
   (/^(?:Missing|Conflicting) projection /.test(error.message) ||
     (error instanceof InterruptedWrite && !error.unsafe));
 
-const projected = (db: Journal) => db.project();
-
 async function withJournal<T>(
   root: string,
   write: boolean,
-  prepare: (db: Journal) => void,
+  prepare: (db: Journal) => unknown,
   work: (db: Journal) => T | Promise<T>,
 ) {
   let db: Journal | undefined;
   try {
     try {
       db = new Journal(root, false, !write);
-      prepare(db);
+      await prepare(db);
     } catch (error) {
       if (error instanceof InterruptedWrite && write)
         return blocked(error.reason, { next: error.message });
@@ -135,7 +135,7 @@ export const inspectRun = (
 
 export async function runFindings(root: string, options: Data, home: Homes) {
   const run = id(String(options.id ?? ""));
-  return withJournal(root, false, projected, async (db) => {
+  return withJournal(root, false, caughtUp, async (db) => {
     const ledger = new RunLedger(db, root, new Consent(home.config, root));
     return ledger.find(run)
       ? {
@@ -170,7 +170,7 @@ async function callAgent(
   const consent = new Consent(home.config, root);
   const kind = inspects === undefined ? "run-" : "inspect-";
   const run = id(String(options.id ?? kind + randomUUID().slice(0, 8)));
-  return withJournal(root, options.execute === true, projected, async (db) => {
+  return withJournal(root, options.execute === true, caughtUp, async (db) => {
     const ledger = new RunLedger(db, root, consent);
     const work = labels(options);
     const admission = new Authorization(db, limits, consent, ledger);
@@ -308,7 +308,7 @@ export async function allowProject(root: string, options: Data, home: Homes) {
   if (typeof limits === "string") return blocked(limits);
   const execute = options.execute === true;
   const consent = new Consent(home.config, root);
-  return withJournal(root, execute, projected, async (db) => {
+  return withJournal(root, execute, caughtUp, async (db) => {
     const ledger = new RunLedger(db, root, consent);
     // Shown before consent. Consent never removes known spending.
     const spending = () => {
@@ -495,7 +495,7 @@ export async function agentUsage(root: string, options: Data, home: Homes) {
   const mission =
     options.mission === undefined ? null : id(String(options.mission));
   const consent = new Consent(home.config, root);
-  return withJournal(root, false, projected, async (db) =>
+  return withJournal(root, false, caughtUp, async (db) =>
     usageReport(db, root, consent, mission),
   );
 }

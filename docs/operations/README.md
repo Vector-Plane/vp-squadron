@@ -357,6 +357,8 @@ The report compares recorded results only. It never accepts, retries or stops a 
 
 ### Command receipts
 
+`mission status` and most other readings answer while another process records. An answer with a `sequence` is true at that event, and newer events may already exist. A changed or damaged journal is still refused. `keptCopies` has `null` values if the project recorded at each of five attempts to count the copies.
+
 `mission status` also shows `resumeRefusal`. It is `null` when the recorded mission can continue, or names the first obstacle: `MISSION_STATE`, `CHECKPOINT` or `TASK_BLOCKED`. An imported journal can hold an assigned or started task without its attempt. It also counts as `TASK_BLOCKED`, `waiting` shows it as `ATTEMPT_MISSING` without an answer, and the work needs a new mission. A first run of such a mission is refused too. A resume still checks the lease, open receipts, policy, workspace and budget.
 
 The supervisor and the Workbench record each request to run, resume or pause a mission as one receipt in the journal. An open receipt blocks other work on that mission. `mission status` counts open receipts as `unresolvedCommands`.
@@ -389,6 +391,7 @@ Use a single controlling writer. Exports are snapshots and edited YAML cannot ov
 | Missing node:sqlite | Select Node 24 with nvm before installing and invoking the CLI |
 | Missing local database | Inspect whether the directory is new or has existing event YAML |
 | Lease busy or stale sequence | Wait for an active operator or expiry, reopen and reconcile |
+| `PROJECT_RECORDING` in `mission context` | Another process recorded at each of five attempts, so the answer could mix two moments. Repeat in a moment |
 | Workspace drift | Inspect changed and excluded sources and review the baseline again |
 | Mission `BLOCKED` with reason `WORKSPACE_DRIFT` | The project changed while the mission ran. Restore it and resume before the mission deadline. After it, plan a new mission. You can also discover and plan a new mission to keep the change |
 | Large inventory or scan budget | Narrow the product root and review additional exclusions |

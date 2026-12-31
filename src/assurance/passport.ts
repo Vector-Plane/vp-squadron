@@ -190,7 +190,6 @@ export function missionPassport(db: MissionJournal, mission: string) {
     delivery: "NOT_AUTHORIZED",
     externalEffects: "UNKNOWN",
   };
-  db.current();
   return {
     status: "OBSERVED",
     readOnly: true,

@@ -491,6 +491,8 @@ export class Journal implements MissionJournal {
     const revalidate = () =>
       check(journalCustody(this.root) === custody, "Changed local journal");
     return this.transaction(() => {
+      // Only an inspection may follow what other processes recorded meanwhile.
+      if (!command.execute) this.follow();
       this.current();
       check(command.execute === !this.readOnly, "Wrong journal mode");
       const writer = this.writerStatus();

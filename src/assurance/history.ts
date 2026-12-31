@@ -17,7 +17,6 @@ interface Ledger extends ProjectView {
 }
 interface HistoryJournal extends Ledger {
   readonly seq: number;
-  current(): void;
 }
 
 const derived = new Set([
@@ -447,7 +446,6 @@ export function intentHistory(db: HistoryJournal, mission: string) {
   if (!entries.length)
     return { status: "BLOCKED" as const, reason: "INTENT_NOT_FOUND" };
   check(same(inspect(), policy), "Stale intent policy");
-  db.current();
   return {
     status: gaps.length ? ("INCONCLUSIVE" as const) : ("OBSERVED" as const),
     readOnly: true,

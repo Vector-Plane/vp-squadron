@@ -32,7 +32,6 @@ const plain = (a: unknown): unknown =>
         )
       : a;
 function inspect(db: Journal) {
-  db.current();
   for (const name of [
     "center.read",
     "mission.inspect",
@@ -81,6 +80,7 @@ function writers(db: Journal) {
 }
 
 export function planningCommand(db: Journal, body: Data) {
+  db.current();
   const board = inspect(db);
   requirePlan(
     command(body) && JSON.stringify(body).length <= 2048,

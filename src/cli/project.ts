@@ -1,4 +1,3 @@
-import { setTimeout as wait } from "node:timers/promises";
 import { installExtension } from "../intelligence/registry.js";
 import { replay } from "../control-api/state.js";
 import { enforce } from "../governance/index.js";
@@ -6,6 +5,7 @@ import { check, id, safe, pkg } from "../policies/files.js";
 import { load, valid } from "../domain/record.js";
 import type { Confirmation } from "../domain/confirmation.js";
 import { confirmed, interactive } from "./confirmation.js";
+import { caughtUp } from "../storage/caught-up.js";
 import { Journal } from "../storage/journal.js";
 import { removeUndoCopies } from "../storage/undo-copies.js";
 import { importCustody } from "../storage/quarantine.js";
@@ -15,9 +15,14 @@ import { acknowledgeCommand } from "../maestro/acknowledge.js";
 import { messageFile } from "../skills/git.js";
 import { Maestro } from "../maestro/index.js";
 import { missionStatus } from "../maestro/mission-status.js";
+import { recorded, recording, steady } from "../maestro/steady.js";
 import { decideTask, reviewRun } from "../maestro/decision.js";
 import { agentSupport } from "../adapters/runner/mission.js";
-import { missionCopies, runDirectory } from "../adapters/runner/index.js";
+import {
+  missionCopies,
+  runDirectory,
+  unknownCopies,
+} from "../adapters/runner/index.js";
 import { readProposal } from "../adapters/runner/proposals.js";
 import { homes } from "../config/local.js";
 import { settleCommands } from "../maestro/commands.js";
@@ -61,6 +66,11 @@ const queries = new Set([
   "spec validate",
   "mission simulate",
   "intent history",
+  "skills list",
+  "skills inspect",
+  "skills validate",
+  "skills plan-update",
+  "runbook skills",
 ]);
 
 // Reads that normally share the writer connection. A quarantined copy opens
@@ -91,32 +101,6 @@ interface ProjectCommand {
   input: (base?: string, read?: typeof load) => ReturnType<typeof load>;
   invocation: Invocation;
   group: ReturnType<typeof routeGroup>;
-}
-
-// The file check that comes before a command decides anything. Another process
-// can write while this one waits for the store, and its YAML files appear just
-// after its commit. New events mean another look. Without them, a file may be
-// late only if the last event was recent. Nothing of the command has run yet,
-// so nothing is repeated.
-const lateMs = 2000;
-async function caughtUp(db: Journal) {
-  const end = performance.now() + 10000;
-  const last = Date.parse(db.events.at(-1)?.metadata.createdAt ?? "");
-  const recent = Math.abs(Date.now() - last) < lateMs;
-  let until: number | undefined;
-  for (;;) {
-    try {
-      return db.project();
-    } catch (error) {
-      const { seq } = db;
-      db.follow();
-      const now = performance.now();
-      if (db.seq > seq) until = now + lateMs;
-      until ??= recent ? now + lateMs : now;
-      if (now >= Math.min(until, end)) throw error;
-      await wait(25);
-    }
-  }
 }
 
 // A failed revocation must not read like one that worked.
@@ -164,6 +148,11 @@ export async function projectCommand({
     (command === "mission drift" && !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && held);
+  const settled = () =>
+    check(
+      !held || importCustody(root) !== null,
+      "This import was released during the read. Repeat the command",
+    );
   const revoking = command === "approval revoke";
   let db: Journal;
   try {
@@ -209,7 +198,8 @@ export async function projectCommand({
     // Before the reference check, so a missing link shows as a gap.
     if (command === "intent history") {
       const { intentHistory } = await import("../assurance/history.js");
-      const view = intentHistory(db, mission);
+      const view = recorded(db, () => intentHistory(db, mission));
+      settled();
       if (v.json || view.status === "BLOCKED") return view;
       console.log((await import("./intent.js")).historyText(view));
       if (view.status !== "OBSERVED") process.exitCode = 2;
@@ -520,9 +510,9 @@ export async function projectCommand({
         const inspect = () =>
           enforce(db, "mission.inspect", mission, { mission }).policyHash;
         const policy = inspect();
-        const result = contextUse(db, mission, agents);
+        const result = steady(db, () => contextUse(db, mission, agents));
         check(inspect() === policy, "Stale mission policy");
-        db.current();
+        if (!result) return recording(db, mission);
         if (result.alerts.length) process.exitCode = 2;
         return result;
       }
@@ -536,12 +526,16 @@ export async function projectCommand({
         const inspect = () =>
           enforce(db, "mission.inspect", mission, { mission }).policyHash;
         const policy = inspect();
+        // A copy depends on a process that can end meanwhile. The rest comes
+        // from the records in memory and stays true at its sequence.
+        const copies =
+          steady(db, () => missionCopies(db, homes(), mission)) ??
+          unknownCopies;
         const result = {
-          ...missionStatus(db, mission),
-          ...missionCopies(db, homes(), mission),
+          ...recorded(db, () => missionStatus(db, mission)),
+          ...copies,
         };
         check(inspect() === policy, "Stale mission policy");
-        db.current();
         return result;
       }
       case "mission summary": {
@@ -550,11 +544,6 @@ export async function projectCommand({
         const { savedSummary, summaryText } = await import("./summary.js");
         const { sensitive } = await import("../adapters/ask.js");
         const withhold = (text: string) => sensitive.test(text);
-        const settled = () =>
-          check(
-            !held || importCustody(root) !== null,
-            "This import was released during the read. Repeat the command",
-          );
         if (v.file) {
           const result = checkSummary(
             db,

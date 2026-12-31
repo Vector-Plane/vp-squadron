@@ -28,6 +28,7 @@ import {
 import { installExtension } from "../intelligence/registry.js";
 import { check, digest, safe } from "../policies/files.js";
 import { pin } from "../runbook/index.js";
+import { caughtUp } from "../storage/caught-up.js";
 import { checksum, Journal } from "../storage/journal.js";
 import { beginImport } from "../storage/quarantine.js";
 import {
@@ -374,7 +375,8 @@ export async function lifecycle(
     const d = guard();
     // Compare the whole projection before holding the writer. Its duration grows
     // with history and must not consume the lease.
-    db.project();
+    if (isReport) await caughtUp(db);
+    else db.project();
     if (execute) lease = db.lease(randomUUID(), 30000);
     const cfg = retention(db);
     const recheck = () => {

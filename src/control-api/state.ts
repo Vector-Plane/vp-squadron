@@ -150,10 +150,10 @@ function missionProjection(db: Journal, records: Entry[]) {
     .reverse();
 }
 
+// True at the sequence it names, while other processes keep recording.
 function observation<T extends object>(
   db: Journal,
   project: (records: Entry[]) => T,
-  latest = true,
 ) {
   const policy = enforce(db, "mission.inspect", "journal").policyHash;
   check(mayInspect(db), "Aggregate access restricted by policy");
@@ -163,7 +163,6 @@ function observation<T extends object>(
       enforce(db, "mission.inspect", "journal").policyHash === policy,
     "Stale policy",
   );
-  if (latest) db.current();
   return {
     schema: "squadron/v3",
     status: "OBSERVED",
@@ -531,34 +530,30 @@ export function observeProgress(
   after: number | null,
   limit: number,
 ) {
-  return observation(
-    db,
-    (records) => {
-      const missions = missionProjection(db, records).map((mission) => {
-        const dag = db.records.get("missions/" + mission.id + "/dag.yaml");
-        if (dag?.kind !== "DAG") return { ...mission, waves: null };
-        // Positions in the task list. Raw task IDs never leave the projection.
-        const graph = dag.spec as Graph;
-        const at = new Map(graph.tasks.map((t, i) => [t.id, i]));
-        return {
-          ...mission,
-          waves: schedule(graph).waves.map((w) => w.map((id) => at.get(id)!)),
-        };
-      });
-      // A cursor from another history restarts at the newest events.
-      const known = after !== null && after <= db.seq ? after : 0;
-      const start = Math.max(known, db.seq - limit);
-      const events: ReturnType<typeof replay>["events"] = [];
-      while (start + events.length < db.seq)
-        events.push(...replay(db, start + events.length).events);
+  return observation(db, (records) => {
+    const missions = missionProjection(db, records).map((mission) => {
+      const dag = db.records.get("missions/" + mission.id + "/dag.yaml");
+      if (dag?.kind !== "DAG") return { ...mission, waves: null };
+      // Positions in the task list. Raw task IDs never leave the projection.
+      const graph = dag.spec as Graph;
+      const at = new Map(graph.tasks.map((t, i) => [t.id, i]));
       return {
-        observedAt: new Date().toISOString(),
-        // This read trusts the journal. It does not compare the runbook files.
-        runbook: "NOT_CHECKED",
-        missions,
-        events,
+        ...mission,
+        waves: schedule(graph).waves.map((w) => w.map((id) => at.get(id)!)),
       };
-    },
-    false,
-  );
+    });
+    // A cursor from another history restarts at the newest events.
+    const known = after !== null && after <= db.seq ? after : 0;
+    const start = Math.max(known, db.seq - limit);
+    const events: ReturnType<typeof replay>["events"] = [];
+    while (start + events.length < db.seq)
+      events.push(...replay(db, start + events.length).events);
+    return {
+      observedAt: new Date().toISOString(),
+      // This read trusts the journal. It does not compare the runbook files.
+      runbook: "NOT_CHECKED",
+      missions,
+      events,
+    };
+  });
 }

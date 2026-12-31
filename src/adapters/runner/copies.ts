@@ -101,6 +101,10 @@ function diskBytes(paths: string[]) {
   return status === 0 && total ? Number(total) : null;
 }
 
+export const unknownCopies = {
+  keptCopies: { count: null, bytes: null, next: "agents copies" },
+};
+
 // What the status views say about copies that nobody works in. Nothing removes
 // them and nothing limits how many there are.
 export function keptCopies(
@@ -121,7 +125,7 @@ export function keptCopies(
       keptCopies: { count: kept.length, bytes, next: "agents copies" },
     };
   } catch {
-    return { keptCopies: { count: null, bytes: null, next: "agents copies" } };
+    return unknownCopies;
   }
 }
 

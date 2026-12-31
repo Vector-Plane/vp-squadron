@@ -215,7 +215,9 @@ export async function skillsCommand(
     );
   };
   try {
-    db.current();
+    // Only a reading may follow what other processes recorded meanwhile.
+    if (db.readOnly) db.snapshot(() => undefined);
+    else db.current();
     if (early.decision !== "ALLOW")
       return finish({
         status: "BLOCKED",

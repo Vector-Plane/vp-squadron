@@ -8,6 +8,7 @@ import { currentSettings, homes, version } from "./local.js";
 import { pending } from "./setup.js";
 import { InterruptedWrite } from "../storage/interrupted.js";
 import { leftUndoCopies } from "../storage/undo-copies.js";
+import { caughtUp } from "../storage/caught-up.js";
 import { Journal } from "../storage/journal.js";
 import { heldCustody } from "../storage/quarantine.js";
 import { dataStatus } from "../backup/inventory.js";
@@ -31,35 +32,51 @@ export function storage(root: string) {
     writable,
   };
 }
-export function projectStatus(root: string, full = false) {
+const adopted = (root: string) =>
+  existsSync(safe(root, ".squadron/state.sqlite"));
+
+function summary(db: Journal) {
+  const data = dataStatus(db);
+  const p = policy(db);
+  const rows = [...db.records.values()];
+  const latest = rows.findLast((r) => r.kind === "Checkpoint");
+  return {
+    sequence: db.seq,
+    protocol: db.records.get("manifest.yaml")?.spec.protocol,
+    checkpoint: latest?.metadata.id ?? null,
+    missions: rows
+      .filter((r) => r.kind === "Mission")
+      .map((r) => ({ id: r.metadata.id, state: r.spec.state })),
+    maxParallel: p.maxParallel,
+    maxWallMs: p.maxWallMs,
+    ...data,
+  };
+}
+
+export function projectStatus(root: string) {
   const custody = heldCustody(root);
-  if (!existsSync(safe(root, ".squadron/state.sqlite")))
-    return { adopted: false as const, ...custody };
+  if (!adopted(root)) return { adopted: false as const, ...custody };
   const db = new Journal(root, false, true);
   try {
-    const data = dataStatus(db);
-    const p = policy(db);
-    const rows = [...db.records.values()];
-    const latest = rows.findLast((r) => r.kind === "Checkpoint");
-    const summary = {
-      adopted: true as const,
-      ...custody,
-      sequence: db.seq,
-      protocol: db.records.get("manifest.yaml")?.spec.protocol,
-      checkpoint: latest?.metadata.id ?? null,
-      missions: rows
-        .filter((r) => r.kind === "Mission")
-        .map((r) => ({ id: r.metadata.id, state: r.spec.state })),
-      maxParallel: p.maxParallel,
-      maxWallMs: p.maxWallMs,
-      ...data,
-    };
-    if (!full) return summary;
+    return { adopted: true as const, ...custody, ...summary(db) };
+  } finally {
+    db.close();
+  }
+}
+
+// Also compares the whole journal and every runbook file.
+async function checkedStatus(root: string) {
+  const custody = heldCustody(root);
+  if (!adopted(root)) return { adopted: false as const, ...custody };
+  const db = new Journal(root, false, true);
+  try {
     db.checkIntegrity();
-    db.project();
+    await caughtUp(db);
     const plugins = pluginInventory(db);
     return {
-      ...summary,
+      adopted: true as const,
+      ...custody,
+      ...summary(db),
       journal: "VALID",
       skills: inventory(db).length,
       plugins: plugins.plugins.length,
@@ -128,7 +145,7 @@ export async function diagnostics(root: string) {
       "Preserve user files. Inspect ownership, settings schema, setup journal and installed package. Restore a reviewed copy manually before setup.";
   }
   try {
-    const project = projectStatus(root, true);
+    const project = await checkedStatus(root);
     const runner = await import("../adapters/runner/index.js");
     report.project = {
       ...project,

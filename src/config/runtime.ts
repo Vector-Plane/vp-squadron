@@ -1,6 +1,7 @@
 import { availableParallelism, cpus, freemem, totalmem } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { enforce, policy } from "../governance/index.js";
+import { recorded } from "../maestro/steady.js";
 import type { Journal } from "../storage/journal.js";
 import { storage } from "./doctor.js";
 
@@ -65,8 +66,7 @@ export async function runtimeStatus(reader: Journal) {
     thermal: "UNKNOWN",
     gpu: "UNKNOWN",
   };
-  const { maxParallel } = policy(reader);
-  reader.current();
+  const { maxParallel } = recorded(reader, () => policy(reader));
   if (initial !== scope(reader)) throw Error("Runtime scope changed");
   return {
     schema: "squadron/v3",

@@ -1,10 +1,12 @@
 import { hostsCommand } from "../hosts/index.js";
 import { serveMcp } from "../interoperability/mcp.js";
 import { enforce } from "../governance/index.js";
+import { recorded } from "../maestro/steady.js";
 import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { id, outsideProjects, safe } from "../policies/files.js";
 import { InterruptedWrite } from "../storage/interrupted.js";
+import { caughtUp } from "../storage/caught-up.js";
 import { Journal } from "../storage/journal.js";
 import { assuranceReader, type Invocation } from "./arguments.js";
 
@@ -14,8 +16,9 @@ export async function readStatus(root: string) {
   const { observeStatus } = await import("../control-api/state.js");
   const reader = new Journal(root, false, true);
   try {
-    reader.project();
-    return observeStatus(reader);
+    await caughtUp(reader);
+    // The records and the writer lease belong to one moment.
+    return reader.snapshot(() => observeStatus(reader));
   } finally {
     reader.close();
   }
@@ -51,13 +54,12 @@ export async function readCommand(root: string, invocation: Invocation) {
     }
     const reader = new Journal(root, false, true);
     try {
-      reader.project();
+      await caughtUp(reader);
       if (command === "agents recommend") {
         const { policyHash } = enforce(reader, "host.read", "agents recommend");
         enforce(reader, "harness.read", "catalog");
         const { recommend } = await import("../agents/index.js");
-        const plan = recommend(v);
-        reader.current();
+        const plan = recorded(reader, () => recommend(v));
         if (
           enforce(reader, "host.read", "agents recommend").policyHash !==
             policyHash ||
@@ -66,13 +68,14 @@ export async function readCommand(root: string, invocation: Invocation) {
           return { status: "BLOCKED", reason: "POLICY_CHANGED" };
         return { ...plan, policyHash };
       }
-      if (command === "observe review")
-        return (await import("../control-api/state.js")).observeReview(reader);
+      if (command === "observe review") {
+        const { observeReview } = await import("../control-api/state.js");
+        return recorded(reader, () => observeReview(reader));
+      }
       if (assuranceReader(command)) {
-        const view = (await import("../assurance/passport.js")).missionPassport(
-          reader,
-          id(String(v.mission)),
-        );
+        const { missionPassport } = await import("../assurance/passport.js");
+        const mission = id(String(v.mission));
+        const view = recorded(reader, () => missionPassport(reader, mission));
         if (command === "mission validation-plan")
           return (await import("../assurance/validation.js")).validationPlan(
             view,
@@ -119,7 +122,7 @@ export async function readCommand(root: string, invocation: Invocation) {
       if (command === "kernel status") {
         const { policyHash } = enforce(reader, "mission.inspect", "journal");
         const { sequence, head, records } = reader.index().spec;
-        return {
+        return recorded(reader, () => ({
           status: "OBSERVED",
           schema: "squadron/v3",
           scope: "local",
@@ -133,7 +136,7 @@ export async function readCommand(root: string, invocation: Invocation) {
             (r) => r.kind === "Checkpoint",
           ).length,
           externalEffects: "UNKNOWN",
-        };
+        }));
       }
       const gateway = await import("../adapters/ask.js");
       return asking
