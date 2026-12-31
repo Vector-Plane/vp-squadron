@@ -203,9 +203,9 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 
 - `OBSERVED` means that every record was described. `PARTIAL` exits with code 2 and `next` says why. `coverage.unknown` lists the records that this version only counts, so read those in the journal.
 - The answer is private. Text that looks like a secret is withheld, but read the summary before you share it.
-- `--max-bytes` sets the size, from 4096 to 65536. Items that wait for you come first, and `omitted` counts what did not fit.
+- `--max-bytes` sets the size, from 4096 to 65536. Items that wait for you are never left out, and `omitted` counts the others that did not fit. When there are too many, they appear in the short form `COMPACT`, with code, task and event. If even that does not fit, the answer is `BLOCKED` and `next` says what to do.
 - `--at SEQUENCE` shows the mission as it was at that event.
-- To check a copy, save the answer in a `.yaml` file of the project and run `mission summary --mission ID --file FILE.yaml`. `CURRENT` means that it still matches. `CHANGED` and `RULES_CHANGED` ask for a new one. Any other answer exits with code 2 as well, and that copy must not be used.
+- To check a copy, save the answer in `.squadron/summary.yaml` and run `mission summary --mission ID --file .squadron/summary.yaml`. Outside `.squadron/` a new file counts as a change to the project, and a planned mission then refuses to run. `CURRENT` means that it still matches. `CHANGED` and `RULES_CHANGED` ask for a new one. Any other answer exits with code 2 as well, and that copy must not be used.
 - It describes the past. Use `mission status` for the next action and `mission handoff` to pass the mission to another session.
 
 ## Check the size of the context
