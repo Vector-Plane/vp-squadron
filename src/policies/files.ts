@@ -75,3 +75,52 @@ export function outsideProjects(start: string) {
     }
   }
 }
+
+// Compare the named file and the open descriptor on the same filesystem.
+export function unchangedFile(
+  expected: fs.BigIntStats,
+  observed: fs.BigIntStats | undefined,
+) {
+  return (
+    observed?.isFile() &&
+    observed.nlink === 1n &&
+    expected.dev === observed.dev &&
+    expected.ino === observed.ino &&
+    expected.mode === observed.mode &&
+    expected.uid === observed.uid &&
+    expected.size === observed.size &&
+    expected.mtimeNs === observed.mtimeNs &&
+    expected.ctimeNs === observed.ctimeNs
+  );
+}
+export function readBounded(
+  file: string,
+  bytes: number,
+  expected?: fs.BigIntStats,
+) {
+  const fd = fs.openSync(
+    file,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+  );
+  try {
+    const s = fs.fstatSync(fd, { bigint: true });
+    check(
+      s.isFile() &&
+        s.nlink === 1n &&
+        s.size <= bytes &&
+        (!expected || unchangedFile(expected, s)),
+      "Unsafe or oversized distribution input",
+    );
+    const b = Buffer.alloc(Number(s.size));
+    check(
+      fs.readSync(fd, b) === b.length &&
+        (expected
+          ? unchangedFile(expected, fs.fstatSync(fd, { bigint: true }))
+          : fs.fstatSync(fd).size === b.length),
+      "Input changed while reading",
+    );
+    return b;
+  } finally {
+    fs.closeSync(fd);
+  }
+}

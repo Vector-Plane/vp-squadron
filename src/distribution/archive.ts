@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { gunzipSync } from "node:zlib";
 import semver from "semver";
-import { check, digest, safe, pkg } from "../policies/files.js";
+import { check, digest, safe, pkg, readBounded } from "../policies/files.js";
 import type { Data } from "../domain/record.js";
 
 export interface Release {
@@ -13,27 +13,7 @@ export interface Release {
   bytes: number;
 }
 export const limit = 48 * 1024 * 1024;
-export function readBounded(file: string, bytes: number) {
-  const fd = fs.openSync(
-    file,
-    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-  );
-  try {
-    const s = fs.fstatSync(fd);
-    check(
-      s.isFile() && s.nlink === 1 && s.size <= bytes,
-      "Unsafe or oversized distribution input",
-    );
-    const b = Buffer.alloc(s.size);
-    check(
-      fs.readSync(fd, b) === s.size && fs.fstatSync(fd).size === s.size,
-      "Input changed while reading",
-    );
-    return b;
-  } finally {
-    fs.closeSync(fd);
-  }
-}
+export { readBounded };
 
 // A narrow allowlist for the regular-file USTAR records produced by npm pack.
 // Never delegate arbitrary names, ownership or permissions to an extraction utility.
