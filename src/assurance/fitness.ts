@@ -4,7 +4,7 @@ import { discover, read } from "../discovery/index.js";
 import { safeLabel } from "../discovery/analyze.js";
 import { digest, target } from "../policies/files.js";
 
-const version = "architecture-fitness/2";
+const version = "architecture-fitness/3";
 const referenceLimit = 50000;
 const core =
   /^src\/(?:core|kernel|domain|graph|maestro|policies|assurance|governance|control-api|planning|recovery)\//;
@@ -14,12 +14,22 @@ const providers =
 const database =
   /^(?:node:sqlite|sqlite3?|better-sqlite3|pg|mysql2?|mongodb|@prisma\/client)(?:\/|$)/;
 
-// Approved advice, and the step that selects it for one call.
-const lessons = ["src/knowledge/lessons.ts", "src/adapters/runner/lessons.ts"];
 const adapter = /^src\/adapters\//;
-// Advice never decides what a run may do. Of the adapters, only the ones that
-// put it in a prompt can read it.
-const adviser = /^src\/adapters\/runner\/(?:index|lessons|mission)\.ts$/;
+// Approved lessons and the facts of a mission, each with the step that selects
+// them for one call. They never decide what a run may do. Of the adapters, only
+// the ones that put them in a prompt can read them.
+const advice = [
+  {
+    rule: "LESSON_AUTHORITY",
+    source: /^src\/(?:knowledge|adapters\/runner)\/lessons\.ts$/,
+    adviser: /^src\/adapters\/runner\/(?:index|lessons|mission)\.ts$/,
+  },
+  {
+    rule: "SUMMARY_AUTHORITY",
+    source: /^src\/(?:distillation\/.+|adapters\/runner\/summary)\.ts$/,
+    adviser: /^src\/adapters\/runner\/(?:summary|mission)\.ts$/,
+  },
+];
 
 type Finding = { rule: string; paths: string[]; dependency?: string };
 type ImportGap =
@@ -163,10 +173,12 @@ function inspect(root: string) {
         report({ rule: "PLUGIN_DATABASE", paths: [path], dependency: name });
       if (name.startsWith(".")) {
         const targets = localTargets(path, name).filter((t) => graph.has(t));
-        const guarded =
-          core.test(path) || (adapter.test(path) && !adviser.test(path));
-        if (guarded && lessons.includes(targets[0]))
-          report({ rule: "LESSON_AUTHORITY", paths: [path, targets[0]] });
+        for (const { rule, source, adviser } of advice) {
+          const guarded =
+            core.test(path) || (adapter.test(path) && !adviser.test(path));
+          if (guarded && targets.length && source.test(targets[0]))
+            report({ rule, paths: [path, targets[0]] });
+        }
         if (targets.length === 1) graph.get(path)!.add(targets[0]);
         else importGap("UNRESOLVED_LOCAL_IMPORT", site);
       } else if (name.startsWith("/") || name.startsWith("file:"))

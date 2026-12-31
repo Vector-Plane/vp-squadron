@@ -61,6 +61,7 @@ export const reasons = {
   start: [
     "POLICY_DENY",
     "LESSONS_DENIED",
+    "SUMMARY_DENIED",
     "PROFILE_CI_CD",
     "SANDBOX_UNAVAILABLE",
     "PROGRAM_NOT_FOUND",

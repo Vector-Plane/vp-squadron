@@ -14,8 +14,11 @@ export const assemblePrompt = (
   text: string,
   selection: Selection | null,
   lessons: readonly Data[] = [],
+  // What was recorded about the mission, already in its final form.
+  summary = "",
 ) =>
   text +
   (selection ? renderContext(selection) : "") +
   renderLessons(lessons) +
+  summary +
   (allowed.proposals ? proposalRequest : "");

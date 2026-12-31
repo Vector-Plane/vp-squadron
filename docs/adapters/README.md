@@ -77,7 +77,7 @@ agents:
   claude: { model: claude-haiku-5-5 }
 ```
 
-The optional key `context: { decisions: true, lessons: true }` states which journal text may go to the provider. Both are off by default. `lessons` is explained in [lessons for agents](#lessons-for-agents). `proposals: true`, also off by default, lets an agent [suggest a lesson](../resolver.md#consider-a-suggestion-from-an-agent). This build only validates `decisions` and sends no decision text.
+The optional key `context: { decisions: true, lessons: true }` states which journal text may go to the provider. Both are off by default. `lessons` is explained in [lessons for agents](#lessons-for-agents). `proposals: true`, also off by default, lets an agent [suggest a lesson](../resolver.md#consider-a-suggestion-from-an-agent). `decisions` is explained in [what an agent is told about its mission](#what-an-agent-is-told-about-its-mission).
 
 `data` accepts only `SYNTHETIC`. Squadron cannot check that statement. `require` lists boundaries that must hold outside the agent program. A run is refused when its adapter cannot provide one.
 
@@ -255,6 +255,36 @@ Any task can also ask before it starts, with `decide: {question: TEXT, options: 
 If Squadron stops during a call, the cost is `UNKNOWN` and the task waits for `agents settle`. The call is not repeated without an explicit `retry`. If the journal proves that no call started, the resume tries again. `mission pause` waits for the call. `mission pause --cancel-agents` ends it, and its cost can stay unknown.
 
 With more than one provider in the list, the next one is tried only after a known cost, no changed file and a reported quota, outage or login failure. Every other result waits for you. A missing program or login before the call also leads to the next one. Claude Code reports those reasons. Codex gives no price, so its result waits for `agents settle`.
+
+### What an agent is told about its mission
+
+With `context: { decisions: true }` in the opt-in, the agent of a mission task also receives the recorded facts that concern it: how its earlier attempts ended, your answers to them, the results of the tasks before it, and the constraints and non-goals of the request. Codex and Claude Code receive the same text. It is off by default, and only a project that states `data: SYNTHETIC` sends it. `agents run` never does.
+
+```sh
+squadron mission summary --mission ID --task TASK
+```
+
+This shows the exact `text`, also while the switch is off. `sent` says whether the next call would carry it, and `notSent` why not. `mission plan` shows it in `agentTasks` for each task. What ends later enters by itself, but only in these forms: a code from a fixed list, a task name, an attempt number, or text that is already in your plan or request.
+
+The text is one line of JSON after the prompt and the lessons, marked as data. It holds no diff, file name, output, cost, command or run ID, and nothing that an agent wrote. It changes no path, cost, time or review. The attempt that is starting is not in it, because it has not ended.
+
+It takes at most 4,096 bytes. A constraint or a non-goal is never cut and never left out. When there is no room, older results of the tasks before go first, then older facts of the task itself. The agent and the run record are told how many in `leftOut`.
+
+A constraint with a personal folder, something like a credential or an invisible character is not sent. The agent then reads `WITHHELD` in its place, so it knows that a constraint exists. `mission plan` and `mission summary --task` show you which one in `withheld`, by its position in the request, and `rewrite` says what to do. Look there before you run the mission.
+
+When nothing can be sent, the call goes on without it, and `context.summary.omitted` in the run record, in `mission status` and in `mission decide` says why:
+
+| `omitted` | Reason |
+| --- | --- |
+| `NOTHING_RECORDED` | There is nothing to tell yet. `imported` counts facts that came with an import, if there are any. |
+| `TOO_LARGE` | The constraints and non-goals alone take more than 4,096 bytes. `mission context` shows the size before the call. |
+| `INCOMPLETE` | The mission has records that this version cannot describe, or a restricted one. |
+| `CHANGED` | A fact changed between the preparation and the start of the call. |
+| `NOT_SYNTHETIC` | The project does not state `data: SYNTHETIC`. |
+| `NOT_STARTED` | The program never started. |
+| `RESTRICTED_CORE_RECORD`, `SUMMARY_INCONSISTENT`, `IMPORT_CUSTODY_UNREADABLE` | No summary of the mission can be made. |
+
+A policy that denies `mission.inspect` or `docs.read` is not an omission. It refuses the call with `SUMMARY_DENIED`. The records of the plan and of the call keep the line IDs, the size and the digest of the text, not the text. Facts that came with an import are left out, and `imported` counts them.
 
 ### Lessons for agents
 

@@ -8,6 +8,7 @@ import {
   attemptsLeft,
   decisionPath,
   lessonsReceived,
+  summaryReceived,
   openRun,
   runPath,
   subjectDigest,
@@ -194,6 +195,7 @@ export function decideTask(
         )
       : null;
   const lessons = spec && lessonsReceived(spec);
+  const summary = spec && summaryReceived(spec);
   const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
@@ -222,6 +224,7 @@ export function decideTask(
       : {}),
     // What the run received, by digest. lesson list has the text.
     ...(lessons ? { lessons } : {}),
+    ...(summary ? { summary } : {}),
     // Refused for good. The operator can still read what the agent wrote.
     ...(kind === "RETRY" && spec?.protectedPaths
       ? {

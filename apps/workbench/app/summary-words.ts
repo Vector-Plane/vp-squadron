@@ -417,6 +417,10 @@ const values: Record<string, Words> = {
     "the policy denies the lessons",
     "a política nega as lições",
   ],
+  SUMMARY_DENIED: [
+    "the policy denies the facts about the mission",
+    "a política nega os fatos da missão",
+  ],
   PROFILE_CI_CD: [
     "not allowed in a CI profile",
     "não permitido em perfil de CI",

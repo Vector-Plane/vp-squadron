@@ -210,10 +210,13 @@ function lineOf(
   { family, draft }: Fold["drafts"][number],
   { mission, history }: Context,
   sensitive: Sensitive,
+  limit: number,
 ): Line {
   const { code, about, facts, source, origin = source } = draft;
   const [section, attention] = family.lines[code];
-  const text = draft.text && excerpt(draft.text.value, sensitive);
+  // Without a limit nothing is cut.
+  const most = limit === Infinity ? limit : undefined;
+  const text = draft.text && excerpt(draft.text.value, sensitive, most);
   const words = (value: unknown) => excerpt(value, sensitive);
   const { question, options } = draft.asks ?? {};
   const { sequence, digest: event, path, record } = source.spec;
@@ -369,7 +372,7 @@ export function summarize(
   );
 
   const lines = drafts
-    .map((draft) => lineOf(draft, context, sensitive))
+    .map((draft) => lineOf(draft, context, sensitive, limit))
     .toSorted(
       (a, b) =>
         sections.indexOf(a.section) - sections.indexOf(b.section) ||

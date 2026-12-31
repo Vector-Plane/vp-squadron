@@ -90,6 +90,8 @@ const optInSchema = lazySchema({
   },
 });
 export interface OptIn {
+  // What the operator states about the content of the project.
+  data: string;
   totalMicroUsd: number;
   perCallMicroUsd: number;
   maxWallMs: number;
@@ -157,7 +159,7 @@ export function optIn(root: string): OptIn | string {
   return {
     ...(v as Pick<
       OptIn,
-      "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
+      "data" | "maxWallMs" | "maxOutputBytes" | "paths" | "require" | "agents"
     >),
     context: {
       ...noJournalText,

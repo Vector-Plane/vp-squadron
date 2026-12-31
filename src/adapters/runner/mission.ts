@@ -4,6 +4,7 @@ import { readiness, requestPath } from "../../assurance/history.js";
 import type { homes } from "../../config/local.js";
 import {
   reachOf,
+  withoutText,
   type AgentSupport,
   type AgentTask,
   type AgentTasks,
@@ -14,7 +15,8 @@ import {
   type RunResult,
 } from "../../domain/execution.js";
 import type { Change, Lease } from "../../domain/journal.js";
-import { storable } from "../../domain/record.js";
+import type { AgentView } from "../../distillation/agent.js";
+import { storable, type Data } from "../../domain/record.js";
 import {
   contextRecord,
   lessonsRecord,
@@ -36,6 +38,12 @@ import { optIn, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { assemblePrompt } from "./prompt.js";
 import { started } from "./sandbox.js";
+import {
+  settled,
+  summaryDenied,
+  summaryOffer,
+  wholeSummary,
+} from "./summary.js";
 import { composed, sourcesOf } from "./sources.js";
 import { committedBy, exceeded } from "./usage.js";
 import { Worktree } from "./workspace.js";
@@ -80,7 +88,11 @@ class ProjectRuns {
   head() {
     return this.#once("head", () => Worktree.inspect(this.db.root));
   }
-  resolve({ agent }: AgentTask, provider: string, run: string) {
+  resolve(
+    { agent }: AgentTask,
+    provider: string,
+    { run, mission }: Pick<RunRequest, "run" | "mission">,
+  ) {
     const { db, consent, ledger } = this;
     const program = Object.hasOwn(programs, provider)
       ? programs[provider as AgentProgram["id"]]
@@ -100,6 +112,7 @@ class ProjectRuns {
         budget: String(agent.budgetUsd),
       },
     });
+    if (summaryDenied(db, limits, mission)) blockers.push("SUMMARY_DENIED");
     const wallMs = Math.min(plan.wallMs, agent.wallMs);
     return {
       ...{ program, limits, choice, authorization, blockers, launch, text },
@@ -181,6 +194,19 @@ class ProjectRuns {
       reviewed,
     });
   }
+  summary(
+    limits: OptIn,
+    {
+      task,
+      mission,
+      follows,
+    }: Pick<RunRequest, "task" | "mission" | "follows">,
+  ) {
+    const audience = { mission, task: task.id, follows };
+    return summaryOffer(this.db, limits, audience, () =>
+      this.#once("summary " + mission, () => wholeSummary(this.db, mission)),
+    );
+  }
   // Every attempt and leg counts, with its reservation until its cost is known.
   exceeded({ mission, task, ceilings }: RunRequest, asked: number) {
     const entries = [...this.ledger.spending().entries.values()];
@@ -207,6 +233,9 @@ class ProjectRuns {
 type Resolved = Exclude<ReturnType<ProjectRuns["resolve"]>, string>;
 type Ready = Extract<Awaited<ReturnType<typeof prepare>>, { refusal: null }>;
 
+const textOf = (summary: AgentView | null) =>
+  summary && "text" in summary ? summary.text : "";
+
 // Holds the prompt and the login. Neither ever reaches the journal.
 class ReadyRun implements PreparedRun {
   readonly refusal = null;
@@ -216,6 +245,7 @@ class ReadyRun implements PreparedRun {
     readonly login: Ready["login"],
     readonly context: Selection | null,
     readonly lessons: LessonOffer | null,
+    readonly summary: AgentView | null,
     readonly accepted: Buffer[],
   ) {}
 }
@@ -228,11 +258,13 @@ class RunnerTasks implements AgentTasks {
   plan(
     task: AgentTask,
     provider: string,
-    start?: Pick<RunRequest, "baseRevision" | "inputs" | "lessons">,
+    start: Parameters<AgentTasks["plan"]>[2],
   ) {
     const { runs } = this;
     const { root } = runs.db;
-    const resolved = runs.resolve(task, provider, "planned-" + task.id);
+    const resolved = runs.resolve(task, provider, {
+      ...{ run: "planned-" + task.id, mission: start.mission },
+    });
     if (typeof resolved === "string")
       return {
         ...{ blockers: [resolved], unmeasured: resolved },
@@ -250,20 +282,23 @@ class RunnerTasks implements AgentTasks {
     });
     try {
       const head = runs.head();
-      const base = start?.baseRevision ?? head;
+      const base = start.baseRevision ?? head;
       if (base !== head) plan.blockers.push("BASE_REVISION_CHANGED");
-      const accepted = runs.accepted({ inputs: start?.inputs ?? [] });
+      const accepted = runs.accepted({ inputs: start.inputs ?? [] });
       if (typeof accepted === "string") return without(accepted);
       const diffs = accepted.map(({ bytes }) => bytes);
       const context = runs.context(task, base, diffs);
-      const reviewed = start?.lessons;
+      const reviewed = start.lessons;
       const lessons = runs.lessons(limits, context, base, diffs, reviewed);
+      const summary = runs.summary(limits, { ...start, task });
       const input =
-        text && assemblePrompt(limits, text, context, lessons?.sent);
+        text &&
+        assemblePrompt(limits, text, context, lessons?.sent, textOf(summary));
       const shown = {
         ...plan,
         ...(input ? { inputBytes: Buffer.byteLength(input) } : {}),
         ...(lessons ? { lessons } : {}),
+        ...(summary ? { summary } : {}),
       };
       if (!context) return shown;
       const { files, omitted } = context;
@@ -286,8 +321,8 @@ class RunnerTasks implements AgentTasks {
   }
   #admitted(request: RunRequest) {
     const { runs } = this;
-    const { task, provider, run } = request;
-    const resolved = runs.resolve(task, provider, run);
+    const { task, provider } = request;
+    const resolved = runs.resolve(task, provider, request);
     if (typeof resolved === "string") return resolved;
     const { launch, blockers, plan } = resolved;
     if (blockers.length || !launch) return String(blockers[0]);
@@ -314,10 +349,12 @@ class RunnerTasks implements AgentTasks {
     const { baseRevision: base } = request;
     let context: Selection | null;
     let lessons: LessonOffer | null;
+    let summary: AgentView | null;
     try {
       context = runs.context(task, base, start.diffs);
       const reviewed = request.lessons;
       lessons = runs.lessons(limits, context, base, start.diffs, reviewed);
+      summary = runs.summary(limits, request);
     } catch {
       return { refusal: "CONTEXT_UNAVAILABLE" };
     }
@@ -334,6 +371,7 @@ class RunnerTasks implements AgentTasks {
           ? contextRecord(context, base)
           : { version: 1, base, reach: "commit" }),
         ...(lessons ? { lessons: lessonsRecord(lessons) } : {}),
+        ...(summary ? { summary: withoutText(summary) } : {}),
       },
       ...(start.tree ? { inputs: request.inputs, startTree: start.tree } : {}),
     };
@@ -344,15 +382,19 @@ class RunnerTasks implements AgentTasks {
       ready.login,
       context,
       lessons,
+      summary,
       start.diffs,
     );
   }
   async execute(prepared: PreparedRun, signal: AbortSignal) {
     check(prepared instanceof ReadyRun, "Run was not prepared here");
     const { resolved, login, intent, context, lessons, accepted } = prepared;
+    const { summary } = prepared;
     const { program, launch, text, plan, limits, choice } = resolved;
     const { run, baseRevision: base } = intent.request;
     const { root } = this.runs.db;
+    // The reservation has the last word about what is told.
+    const told = this.runs.ledger.find(run)?.context?.summary;
     const { result } = await execute(program, launch!, login, {
       ...{ run, root, base, accepted, signal, model: choice.model },
       ceiling: plan.ceilingMicroUsd,
@@ -360,7 +402,10 @@ class RunnerTasks implements AgentTasks {
       maxOutputBytes: limits.maxOutputBytes,
       paths: plan.paths,
       protect: limits.protect,
-      prompt: assemblePrompt(limits, text!, context, lessons?.sent),
+      prompt: assemblePrompt(
+        ...([limits, text!, context, lessons?.sent] as const),
+        told?.digest ? textOf(summary) : "",
+      ),
       proposals: limits.context.proposals,
       ...(context ? { selected: context.files.map((f) => f.path) } : {}),
       directory: this.runs.directory(run),
@@ -399,11 +444,17 @@ class JournalBook implements RunBook {
     return runs.ledger.reserve(
       run,
       () => {
-        const again = runs.resolve(task, provider, run);
+        const again = runs.resolve(task, provider, request);
         check(
-          typeof again !== "string" && again.limits.digest === pins.optInDigest,
+          typeof again !== "string" &&
+            again.limits.digest === pins.optInDigest &&
+            !again.blockers.includes("SUMMARY_DENIED"),
           "Agent authorization changed. Review again",
         );
+        const { context } = pins;
+        const summary: Data | undefined =
+          context.summary &&
+          settled(context.summary, runs.summary(again.limits, request));
         check(
           !runs.exceeded(request, ceilingMicroUsd),
           "Another agent run used the task or mission ceiling",
@@ -418,6 +469,7 @@ class JournalBook implements RunBook {
           with: [before, ...others()],
           spec: {
             ...pins,
+            context: { ...context, ...(summary ? { summary } : {}) },
             ...{ mission, task: task.id, attemptId, leg, causedBy },
             baseRevision,
             reservedMicroUsd: ceilingMicroUsd,

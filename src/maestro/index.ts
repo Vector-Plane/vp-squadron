@@ -3,6 +3,8 @@ import { budget, refusedPlan, simulate } from "../assurance/planning.js";
 import {
   isAgentTask,
   lessonsReceived,
+  summaryReceived,
+  withoutText,
   runPath,
   type AgentSupport,
 } from "../domain/execution.js";
@@ -126,10 +128,22 @@ export class Maestro implements MissionRecords {
       this.name,
       this.agents?.tasks,
     );
+    const shown = simulation.agentTasks;
+    const recorded = {
+      ...simulation,
+      ...(shown
+        ? {
+            agentTasks: shown.map(({ summary, ...rest }) => ({
+              ...rest,
+              ...(summary ? { summary: withoutText(summary) } : {}),
+            })),
+          }
+        : {}),
+    };
     if (simulation.status === "BLOCKED") {
       commit(this.db, [
         audit(this.db, decision),
-        this.change("simulation", "Simulation", simulation),
+        this.change("simulation", "Simulation", recorded),
       ]);
       return refusedPlan(simulation);
     }
@@ -137,7 +151,7 @@ export class Maestro implements MissionRecords {
     const partition = schedule(graph);
     const changes: Change[] = [
       audit(this.db, decision),
-      this.change("simulation", "Simulation", simulation),
+      this.change("simulation", "Simulation", recorded),
       this.change("locks", "MissionLock", simulation.locks),
       this.change("mission", "Mission", {
         state: "PLANNING",
@@ -170,8 +184,7 @@ export class Maestro implements MissionRecords {
       ...projections(this.db.root, this.db.records, registry),
       ...changes,
     ]);
-    const { agentTasks } = simulation;
-    return { ...partition, ...(agentTasks ? { agentTasks } : {}) };
+    return { ...partition, ...(shown ? { agentTasks: shown } : {}) };
   }
   // A retry copies the wait of its task, so count one start per session.
   private waits() {
@@ -187,13 +200,18 @@ export class Maestro implements MissionRecords {
     }
     return [...found.values()];
   }
-  // Once a task has a recorded call, that record says which lessons were sent.
-  // The plan only said which ones could be.
-  private called({ lessons, ...planned }: Data): Data {
+  // Once a task has a recorded call, that record says which lessons and facts
+  // were sent. The plan only said which ones could be.
+  private called({ lessons, summary, ...planned }: Data): Data {
     const { run } = this.get("tasks/" + planned.task);
     const spec = run && this.db.records.get(runPath(run))?.spec;
     const shown = spec ? lessonsReceived(spec) : lessons;
-    return { ...planned, ...(shown ? { lessons: shown } : {}) };
+    const told = spec ? summaryReceived(spec) : summary;
+    return {
+      ...planned,
+      ...(shown ? { lessons: shown } : {}),
+      ...(told ? { summary: told } : {}),
+    };
   }
   status() {
     const mission = this.get("mission"),

@@ -43,10 +43,9 @@ export type AgentTask = Task & { action: "handoff"; agent: AgentSpec };
 // A handoff without an agent stays manual.
 export const isAgentTask = (task: Task): task is AgentTask =>
   task.action === "handoff" && !!(task as Partial<AgentTask>).agent;
-// The agent tasks before this one, direct or not, dependencies first. Their
-// accepted diffs are the starting point of its agent.
-export function agentSources(graph: Graph, task: Task): string[] {
-  const found = new Set<string>();
+// The tasks before this one, direct or not, dependencies first.
+export function tasksBefore(graph: Graph, task: Task): Task[] {
+  const found: Task[] = [];
   const seen = new Set<string>();
   const visit = ({ depends }: Task) => {
     for (const id of depends) {
@@ -54,12 +53,17 @@ export function agentSources(graph: Graph, task: Task): string[] {
       if (!before || seen.has(id)) continue;
       seen.add(id);
       visit(before);
-      if (isAgentTask(before)) found.add(id);
+      found.push(before);
     }
   };
   visit(task);
-  return [...found];
+  return found;
 }
+// Their accepted diffs are the starting point of the agent of this task.
+export const agentSources = (graph: Graph, task: Task): string[] =>
+  tasksBefore(graph, task)
+    .filter(isAgentTask)
+    .map(({ id }) => id);
 // The default offers the chosen files only.
 export const reachOf = ({ agent }: AgentTask) => agent.reach ?? "selected";
 // The operator's own limits for this project, read by the plan and the runner.
@@ -106,6 +110,8 @@ export interface RunRequest {
   run: string;
   mission: string;
   task: AgentTask;
+  // Every task before it, direct or not. Their results can be told to it.
+  follows: string[];
   attemptId: string;
   leg: number;
   provider: string;
@@ -147,6 +153,12 @@ export interface RunResult {
   observed: Data;
 }
 
+export interface SummaryOmitted {
+  omitted: string;
+  // Of the text that did not fit.
+  bytes?: number;
+  leftOut?: undefined;
+}
 export interface AgentTasks {
   // One synchronous reading of many tasks. They share the settings, the policy
   // and the revision that it finds first. It must not start or record anything.
@@ -154,9 +166,10 @@ export interface AgentTasks {
   plan(
     task: AgentTask,
     provider: string,
-    // What the next call starts from. Absent: the current revision, without
-    // accepted diffs, and every active lesson.
-    start?: Pick<RunRequest, "baseRevision" | "inputs" | "lessons">,
+    // What the next call starts from. Without the optional part: the current
+    // revision, without accepted diffs, and every active lesson.
+    start: Pick<RunRequest, "mission" | "follows"> &
+      Partial<Pick<RunRequest, "baseRevision" | "inputs" | "lessons">>,
   ): {
     blockers: string[];
     ceilingMicroUsd: number;
@@ -171,6 +184,10 @@ export interface AgentTasks {
     offered?: { files: number; bytes: number; omitted: Record<string, number> };
     // Only if the opt-in sends lessons: their text, and why others are not sent.
     lessons?: { sent: Data[]; omitted: Record<string, number>; digest: string };
+    // Only if the opt-in tells agents about the mission: the exact text, or why
+    // there is none.
+    summary?:
+      { text: string; bytes: number; leftOut?: number } | SummaryOmitted;
   };
   // The part of prepare that starts no agent program and writes nothing.
   refusal(run: RunRequest): string | null;
@@ -222,6 +239,19 @@ export interface AgentSupport {
 
 export const runPath = (run: string) =>
   "operations/agent-runs/" + run + ".yaml";
+// What a record keeps of it. The facts stay in their own records, where a later
+// restriction still reaches them.
+export const withoutText = ({ text: _, ...kept }: Data): Data => kept;
+// What one recorded call was told about its mission. A call that never started
+// was told nothing. Null when the opt-in sent nothing.
+export function summaryReceived({ run, context, costBasis }: Data) {
+  if (!context?.summary) return null;
+  const none = costBasis === "NOT_STARTED";
+  return {
+    run: String(run),
+    ...(none ? { omitted: "NOT_STARTED" } : context.summary),
+  } as Data;
+}
 // The lessons that one recorded call received, and why it did not get others. A
 // call that never started received none. Null when the opt-in sent none.
 export function lessonsReceived({ run, context, costBasis }: Data) {

@@ -13,6 +13,8 @@ export const contextLimits = {
   // Approved lessons have their own limits. No file is left out for them.
   lessons: 6,
   lessonBytes: 8192,
+  // The recorded facts of the mission. The constraints enter first.
+  summaryBytes: 4096,
 };
 
 export interface Sources {
@@ -149,10 +151,12 @@ export interface Measured {
   offered?: { files: number; bytes: number; omitted: Record<string, number> };
   // Only those that will be sent count.
   lessons?: { sent: readonly Data[]; omitted: Record<string, number> };
+  summary?: { bytes?: number; leftOut?: number };
 }
 export interface ContextAlert {
   size: keyof typeof contextLimits;
-  // REACHED: the prompt is refused, or files or lessons were left out.
+  // REACHED: the prompt is refused, or files, lessons or the facts of the
+  // mission were left out.
   state: "NEAR" | "REACHED";
   used: number;
   limit: number;
@@ -165,7 +169,8 @@ export const lessonSize = (sent: readonly Data[]) => ({
   lessonBytes: Buffer.byteLength(JSON.stringify(sent)),
 });
 
-export function contextAlerts({ promptBytes, offered, lessons }: Measured) {
+export function contextAlerts(measured: Measured) {
+  const { promptBytes, offered, lessons, summary } = measured;
   const alerts: ContextAlert[] = [];
   const compare = (
     size: ContextAlert["size"],
@@ -190,5 +195,10 @@ export function contextAlerts({ promptBytes, offered, lessons }: Measured) {
     compare("lessons", size.lessons, left && full);
     compare("lessonBytes", size.lessonBytes, left && !full);
   }
+  if (summary?.bytes !== undefined)
+    compare(
+      ...(["summaryBytes", summary.bytes] as const),
+      !!summary.leftOut || summary.bytes > contextLimits.summaryBytes,
+    );
   return alerts;
 }

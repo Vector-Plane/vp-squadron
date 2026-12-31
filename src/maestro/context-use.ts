@@ -26,7 +26,8 @@ const known = (value: unknown) =>
 function nextCall(task: AgentTask, start: AgentStart) {
   try {
     const plan = start.measured(task);
-    const { promptBytes, inputBytes, offered, lessons, blockers } = plan;
+    const { promptBytes, inputBytes, offered, lessons, summary, blockers } =
+      plan;
     const { startsFrom, notCounted } = plan;
     const reason =
       promptBytes === null ? "PROMPT_UNREADABLE" : (plan.unmeasured ?? null);
@@ -43,6 +44,11 @@ function nextCall(task: AgentTask, start: AgentStart) {
             }),
         ...(lessons
           ? { ...lessonSize(lessons.sent), lessonsOmitted: lessons.omitted }
+          : {}),
+        ...(summary ? { summaryBytes: known(summary.bytes) } : {}),
+        ...(summary?.leftOut ? { summaryLeftOut: summary.leftOut } : {}),
+        ...(summary && "omitted" in summary
+          ? { summaryOmitted: summary.omitted }
           : {}),
         ...(startsFrom.length ? { startsFrom } : {}),
         ...(notCounted.length ? { notCounted } : {}),

@@ -124,7 +124,7 @@ export const missionSummary = (
   });
 
 // The summary, or the reason why there is none.
-function summaryOrReason(
+export function summaryOrReason(
   db: MissionJournal,
   mission: string,
   sensitive: Sensitive,

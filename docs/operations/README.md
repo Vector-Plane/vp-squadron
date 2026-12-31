@@ -235,6 +235,7 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 - `--at SEQUENCE` shows the mission as it was at that event.
 - If the policy denies `git.read`, the commits read `NOT_ALLOWED`. The digests stay those of the whole summary, and a copy saved either way can still be checked.
 - To check a copy, save the answer of `--json` in `.squadron/summary.yaml` and run `mission summary --mission ID --file .squadron/summary.yaml`. A copy saved as text cannot be checked, and the command then says so. Outside `.squadron/` a new file counts as a change to the project, and a planned mission then refuses to run. `CURRENT` means that it still matches. `CHANGED` and `RULES_CHANGED` ask for a new one. Any other answer exits with code 2 as well, and that copy must not be used.
+- `--task TASK` shows only what [the agent of that task](../adapters/README.md#what-an-agent-is-told-about-its-mission) would be told.
 - It describes the past. Use `mission status` for the next action and `mission handoff` to pass the mission to another session.
 
 ## Check the size of the context
@@ -248,8 +249,9 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 | `bytes` of the list of those files | 16,384 bytes | The rest is left out and counted in `omitted` |
 | `lessons` that will be sent | 6 | The rest is left out and counted in `lessonsOmitted` |
 | `lessonBytes` of those lessons | 8,192 bytes | The rest is left out and counted in `lessonsOmitted` |
+| `summaryBytes` of the [facts about the mission](../adapters/README.md#what-an-agent-is-told-about-its-mission) | 4,096 bytes | Older facts are left out and counted in `summaryLeftOut`. Constraints never are. If they alone do not fit, none is sent, and `summaryOmitted` says `TOO_LARGE` |
 
-`NEAR` starts at 80% of a limit. `REACHED` means that a prompt is too large or that files or lessons were left out. `inputBytes` is the whole text that the agent receives: the prompt, the list of files, the lessons and, with `proposals` on, the request to suggest one. It has no limit of its own. Lessons appear only when the opt-in sends them, and only those that the plan showed count.
+`NEAR` starts at 80% of a limit. `REACHED` means that a prompt is too large or that files, lessons or facts were left out. `inputBytes` is the whole text that the agent receives: the prompt, the list of files, the lessons, the facts about the mission and, with `proposals` on, the request to suggest one. It has no limit of its own. Lessons appear only when the opt-in sends them, and only those that the plan showed count.
 
 | `status` | Meaning |
 | --- | --- |
@@ -391,7 +393,7 @@ Use a single controlling writer. Exports are snapshots and edited YAML cannot ov
 | Missing node:sqlite | Select Node 24 with nvm before installing and invoking the CLI |
 | Missing local database | Inspect whether the directory is new or has existing event YAML |
 | Lease busy or stale sequence | Wait for an active operator or expiry, reopen and reconcile |
-| `PROJECT_RECORDING` in `mission context` | Another process recorded at each of five attempts, so the answer could mix two moments. Repeat in a moment |
+| `PROJECT_RECORDING` in `mission context` or `mission summary --task` | Another process recorded at each of five attempts, so the answer could mix two moments. Repeat in a moment |
 | Workspace drift | Inspect changed and excluded sources and review the baseline again |
 | Mission `BLOCKED` with reason `WORKSPACE_DRIFT` | The project changed while the mission ran. Restore it and resume before the mission deadline. After it, plan a new mission. You can also discover and plan a new mission to keep the change |
 | Large inventory or scan budget | Narrow the product root and review additional exclusions |

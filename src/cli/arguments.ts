@@ -13,7 +13,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission advance", ["file", "wait", "execute"]],
   ["mission acknowledge", ["execute", "confirm", "reason"]],
   ["mission status", []],
-  ["mission summary", ["max-bytes", "at", "file"]],
+  ["mission summary", ["max-bytes", "at", "file", "task"]],
   ["mission context", []],
   ["mission handoff", ["execute"]],
   ["mission drift", ["execute"]],
@@ -38,14 +38,17 @@ const summaryLimit = (value: string | boolean) =>
   Number(value) >= 4096 &&
   Number(value) <= 65536;
 
-// A saved copy is checked with its own limit, at its own sequence.
+// A saved copy is checked with its own limit, at its own sequence. The text for
+// an agent has its own limit and is the one of now.
 const validSummaryArgs = (
   flags: Record<string, string | boolean | undefined>,
 ) =>
   (flags["max-bytes"] === undefined || summaryLimit(flags["max-bytes"])) &&
   (flags.at === undefined || /^[1-9]\d{0,8}$/.test(String(flags.at))) &&
-  (flags.file === undefined ||
-    (flags["max-bytes"] === undefined && flags.at === undefined));
+  ((flags.file ?? flags.task) === undefined ||
+    (flags["max-bytes"] === undefined &&
+      flags.at === undefined &&
+      (flags.file === undefined || flags.task === undefined)));
 
 function validMissionArgs(
   raw: string,

@@ -115,6 +115,9 @@ cd into the approved workspace first. --target must be an existing descendant or
   mission summary --mission ID --file FILE.yaml
     Whether a copy saved with --json still matches this journal. Exit 2 when it
     does not.
+  mission summary --mission ID --task TASK
+    The text about the mission that the agent of this task would receive now, and
+    whether the project sends it. Nothing is sent.
   mission drift --mission ID [--execute]
     Compare an open mission with its source, locks, policy, checkpoint and time
     budget. Changes no mission. Exit 2 on any alert. --execute records a new result.

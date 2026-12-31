@@ -542,6 +542,15 @@ export async function projectCommand({
         const { checkSummary, missionSummary } =
           await import("../distillation/index.js");
         const { savedSummary, summaryText } = await import("./summary.js");
+        if (v.task) {
+          const { taskSummary } = await import("../adapters/runner/summary.js");
+          // It also reads the settings and the policy.
+          const told = steady(db, () =>
+            taskSummary(db, mission, String(v.task)),
+          );
+          settled();
+          return told ?? recording(db, mission);
+        }
         const { sensitive } = await import("../adapters/ask.js");
         const withhold = (text: string) => sensitive.test(text);
         if (v.file) {

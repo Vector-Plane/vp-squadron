@@ -6,6 +6,7 @@ import {
   isAgentTask,
   maxAgentWallMs,
   reachOf,
+  tasksBefore,
   type AgentTask,
   type AgentTasks,
 } from "../domain/execution.js";
@@ -96,6 +97,7 @@ function pinned(root: string, t: Task) {
 
 function inspectAgents(
   g: Graph,
+  mission: string,
   maxWallMs: number,
   agents?: Pick<AgentTasks, "plan">,
 ) {
@@ -118,7 +120,10 @@ function inspectAgents(
     if (t.agent.wallMs + agentMarginMs >= maxWallMs)
       add("Minimum workload exceeds budget");
     // A mission starts with the first provider. The others are alternatives.
-    const planned = agents?.plan(t, t.agent.providers[0]);
+    const planned = agents?.plan(t, t.agent.providers[0], {
+      mission,
+      follows: tasksBefore(g, t).map(({ id }) => id),
+    });
     for (const reason of planned?.blockers ?? []) add(reason);
     // Their accepted code goes to the provider of this task as well. The counts
     // are of the committed revision, because that code does not exist yet.
@@ -127,6 +132,8 @@ function inspectAgents(
     agentTasks.push({
       ...{ task: t.id, reach: reachOf(t), ...planned?.offered },
       ...(planned?.lessons ? { lessons: planned.lessons } : {}),
+      // As it is now. Results and answers recorded later enter by themselves.
+      ...(planned?.summary ? { summary: planned.summary } : {}),
       // Each of them can receive the files, and the code of `startsFrom`.
       providers: t.agent.providers,
       ...(startsFrom.length ? { startsFrom } : {}),
@@ -248,6 +255,7 @@ export function simulate(
     blockers.push("Missing capability or denied task");
   const { agentTasks, ...found } = inspectAgents(
     g,
+    name,
     p.maxWallMs - p.reserveMs,
     agents,
   );

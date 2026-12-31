@@ -4,6 +4,7 @@ import {
   agentSources,
   attemptMissing,
   isAgentTask,
+  tasksBefore,
   type AgentSupport,
   type AgentTask,
   type RunRequest,
@@ -89,6 +90,9 @@ export class AgentStart {
         return false;
     }
   }
+  private follows(t: Task) {
+    return tasksBefore(this.run.graph, t).map(({ id }) => id);
+  }
   private runs(): Data[] {
     const { db, records } = this.run;
     return [...db.records]
@@ -129,7 +133,7 @@ export class AgentStart {
     const request: Unchained = {
       run: runId(attemptId, leg),
       mission: run.records.name,
-      task: t,
+      ...{ task: t, follows: this.follows(t) },
       ...{ attemptId, leg, provider, causedBy },
       baseRevision: run.mission.revision,
       lessons: this.lessons(t),
@@ -230,11 +234,12 @@ export class AgentStart {
   // The sizes of the next call, with the accepted diffs that exist now and only
   // the lessons that the plan showed.
   measured(t: AgentTask) {
-    const { provider, baseRevision, lessons } = this.next(t, null).request;
+    const { request } = this.next(t, null);
+    const { provider, mission, follows, baseRevision, lessons } = request;
     const { inputs, sources, missing } = this.foreseen(t);
     const refused = typeof inputs === "string" ? inputs : null;
     const plan = this.agents.tasks.plan(t, provider, {
-      ...{ baseRevision, lessons },
+      ...{ mission, follows, baseRevision, lessons },
       inputs: typeof inputs === "string" ? [] : inputs,
     });
     const { lessons: sent } = plan;
@@ -255,8 +260,8 @@ export class AgentStart {
   // Every blocker of the next call, also while the task needs none. `held` names
   // the first one only, and that can hide one that concerns the whole mission.
   blockers(t: AgentTask): readonly string[] {
-    const { provider } = this.next(t, null).request;
-    return this.agents.tasks.plan(t, provider).blockers;
+    const { provider, mission, follows } = this.next(t, null).request;
+    return this.agents.tasks.plan(t, provider, { mission, follows }).blockers;
   }
   private waits(t: AgentTask, live: boolean): string | null {
     const { state, run } = this.task(t);
