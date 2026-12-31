@@ -9,6 +9,7 @@ import type { Sensitive } from "../domain/excerpt.js";
 import type { MissionJournal } from "../domain/journal.js";
 import { decide, enforce, readsGit } from "../governance/index.js";
 import { check } from "../policies/files.js";
+import { candidates } from "./candidates.js";
 import { pastOf, validity, type Validity } from "./check.js";
 import { withoutCommits } from "./commits.js";
 import type { History } from "./family.js";
@@ -122,24 +123,32 @@ export const missionSummary = (
     };
   });
 
-// The summary for another file, or the reason why it goes without one. What
-// refuses a reading of the mission still refuses the whole file.
-export function summaryFor(
+// The summary, or the reason why there is none.
+function summaryOrReason(
   db: MissionJournal,
   mission: string,
   sensitive: Sensitive,
   limit: number,
-): MissionSummary | NoSummary {
+) {
   try {
     const found = missionSummary(db, mission, sensitive, { limit });
-    if ("summary" in found) return found.summary;
-    check(found.reason !== "IMPORT_CUSTODY_UNREADABLE", found.next);
-    return found;
+    return "summary" in found ? found.summary : found;
   } catch (error) {
     if (error instanceof InconsistentSummary)
-      return { reason: "SUMMARY_INCONSISTENT" };
+      return { reason: "SUMMARY_INCONSISTENT" as const };
     throw error;
   }
+}
+
+// For another file, which can go without a summary. What refuses a reading of
+// the mission still refuses the whole file.
+export function summaryFor(
+  ...asked: Parameters<typeof summaryOrReason>
+): MissionSummary | NoSummary {
+  const found = summaryOrReason(...asked);
+  if ("reason" in found && found.reason === "IMPORT_CUSTODY_UNREADABLE")
+    throw Error(found.next);
+  return found;
 }
 
 // Whether a saved copy still says what this journal says.
@@ -153,3 +162,20 @@ export const checkSummary = (
     const { status, ...details } = validity(copy, now, mission, sensitive);
     return { version: 1, status, mission, ...details, next: advice[status] };
   });
+
+// The failures of a mission that may deserve a lesson. No limit applies to the
+// lines behind them, so none is missing because of its size.
+export function lessonCandidates(
+  db: MissionJournal,
+  mission: string,
+  sensitive: Sensitive,
+) {
+  const summary = summaryOrReason(db, mission, sensitive, Infinity);
+  if ("reason" in summary)
+    return { candidates: null, unavailable: summary.reason };
+  return {
+    candidates: candidates(summary, db),
+    // Records that no candidate can come from.
+    ...(summary.partial.length ? { incomplete: summary.partial } : {}),
+  };
+}

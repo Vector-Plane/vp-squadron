@@ -111,6 +111,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Version matching | ✅ Documentation portal | ✅ Reviewed learning promotion |
 | ✅ Source registry | ✅ Public documentation export | ⬜ Outcome-based routing |
 | ✅ Operator lessons | ✅ Documentation query feedback | ✅ Lessons for agents |
+| | | ✅ Lesson candidates from failures |
 
 </details>
 

@@ -73,6 +73,18 @@ appliesTo: [src/contract.ts]
 days: 90
 ```
 
+With `--mission`, `candidates` lists recorded failures that may deserve a lesson:
+
+| Rule | What the history shows |
+| --- | --- |
+| `REPEATED_FAILURE` | The same reason stopped two or more attempts. |
+| `FIXED_AFTER_RETRY` | An attempt failed, or you refused it, and a later attempt of the same task was accepted. |
+| `CHECK_FIXED` | A check failed in one delivery and passed later in another that failed no check. |
+
+A candidate is not a lesson and not a proposal. It names the reason, task or check in `subject`, and each event in `lines`. It does not say what to learn, and two failures with the same reason can have different causes. Its `form` has only the origin filled. `lesson propose` refuses it until you write the rest. Reading candidates records nothing.
+
+An empty list means that no rule applies. `incomplete` says that some records could not be read, as in [mission summary](operations/README.md#read-what-happened-in-a-mission). `candidates: null` comes with the reason in `unavailable`.
+
 `origin` names one recorded `run`, `mission` or `decision`. `appliesTo` lists 1 to 10 files. A lesson lasts 90 days unless `days` says otherwise, 180 at most, counted from approval. Approval shows the whole text and asks for [a new code that you type](governance/README.md#decisions-with-a-typed-code). A terminal does not prove that a person is there: a program can open one. New text under the same ID needs a new approval and withdraws the earlier one. `lesson propose` then shows the digest of the earlier text in `withdraws` and the runs that received it in `sentTo`. A revoked ID cannot be used again.
 
 While a mission runs, `lesson revoke` answers `Maestro lease busy`: the mission keeps the journal until it stops. Wait or use `mission pause`, then revoke. A lesson revoked in that pause is not sent after the resume. Full-width and other compatibility forms in a lesson are checked as the plain characters.

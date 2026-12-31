@@ -255,7 +255,7 @@ export async function projectCommand({
       }
     if (command.startsWith("lesson ")) {
       const { lessonCommand } = await import("../knowledge/lessons.js");
-      return await owner((confirmation) =>
+      const result = await owner((confirmation) =>
         lessonCommand(
           db,
           command,
@@ -265,6 +265,11 @@ export async function projectCommand({
             readProposal(runDirectory(homes().data, db.root, run), expected),
         ),
       );
+      if (command !== "lesson evidence" || v["run-id"]) return result;
+      const { lessonCandidates } = await import("../distillation/index.js");
+      const { sensitive } = await import("../adapters/ask.js");
+      const withhold = (text: string) => sensitive.test(text);
+      return { ...result, ...lessonCandidates(db, mission, withhold) };
     }
     if (command.startsWith("schedule ")) {
       const { scheduleCommand } = await import("../maestro/schedules.js");
