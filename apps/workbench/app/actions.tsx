@@ -1,8 +1,15 @@
 "use client";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Drawer } from "./drawer";
 import { human } from "./labels";
-import type { Mission, RequestPort, View } from "./types";
+import { when, type Mission, type RequestPort, type View } from "./types";
 
 export type Action =
   "refresh" | "plan" | "run" | "resume" | "pause" | "acknowledge" | "handoff";
@@ -53,9 +60,22 @@ const texts: Record<Action, [string, string, string, string]> = {
 export interface Actions {
   offer: (action: Action, mission?: Mission) => ReactNode;
   forMission: (mission: Mission) => ReactNode;
-  close: () => void;
+  // Shows a result that no longer has a panel of its own.
+  tell: (text: string) => void;
+  leave: () => void;
   view: ReactNode;
 }
+// Every other answer is uncertain, so it is shown as one to check.
+const done = [
+  "RECORDED",
+  "UNCHANGED",
+  "FINISHED",
+  "PAUSE_REQUESTED",
+  "SUSPENDED",
+];
+const refused = ["BLOCKED", "FAILED", "REJECTED", "REVIEW_REQUIRED"];
+type Outcome = { text: string; failed: boolean; at?: string; old?: boolean };
+const none: Outcome = { text: "", failed: false };
 // The title of an action, as its button shows it.
 export const title = (name: string, pt: boolean) =>
   Object.hasOwn(texts, name) ? texts[name as Action][pt ? 1 : 0] : name;
@@ -71,12 +91,14 @@ export function useActions({
   state,
   pt,
   readOnly,
+  lost,
   request,
   refresh,
 }: {
   state: View;
   pt: boolean;
   readOnly: boolean;
+  lost: boolean;
   request: RequestPort;
   refresh: () => void;
 }): Actions {
@@ -88,8 +110,18 @@ export function useActions({
     id: string;
   }>();
   const [acting, wait] = useState(false),
-    [outcome, report] = useState({ text: "", failed: false });
+    [outcome, report] = useState(none);
   const sent = useRef(false);
+  const finish = useCallback(
+    (text: string, failed: boolean) =>
+      report({ text, failed, at: new Date().toISOString() }),
+    [],
+  );
+  const tell = useCallback((text: string) => finish(text, true), [finish]);
+  // A result from before the service was lost stays, marked as earlier.
+  useEffect(() => {
+    if (lost) report((o) => (o.at ? { ...o, old: true } : o));
+  }, [lost]);
   const t = (en: string, br: string) => (pt ? br : en);
   const name = (action: Action) => texts[action][pt ? 1 : 0];
   // A running mission holds the other actions, but it can still be paused.
@@ -119,7 +151,7 @@ export function useActions({
         aria-label={mission && name(action) + " " + mission.id}
         onClick={() => {
           sent.current = false;
-          report({ text: "", failed: false });
+          report(none);
           review({
             action,
             sequence: state.sequence,
@@ -145,6 +177,10 @@ export function useActions({
       command.mission = String(form.get("mission"));
     const reason = String(form.get("reason") ?? "").trim();
     const owns = command.action !== "pause";
+    const check = t(
+      "Check the journal before repeating an action.",
+      "Consulte o histórico antes de repetir uma ação.",
+    );
     close();
     if (owns) wait(true);
     report({
@@ -159,29 +195,28 @@ export function useActions({
         ...command,
         ...(reason ? { reason } : {}),
       });
-      report({
-        text: [
+      const status = String(result?.status ?? "");
+      const known = done.includes(status) || refused.includes(status);
+      finish(
+        [
           name(command.action),
-          human(result.status, pt),
-          result.file,
-          "#" + result.sequence,
+          known
+            ? human(status, pt)
+            : t(
+                "The service gave no clear result.",
+                "O serviço não deu um resultado claro.",
+              ) +
+              " " +
+              check,
+          result?.file,
+          Number.isSafeInteger(result?.sequence) && "#" + result.sequence,
         ]
           .filter(Boolean)
           .join(" · "),
-        failed: ["BLOCKED", "FAILED", "REJECTED", "REVIEW_REQUIRED"].includes(
-          result.status,
-        ),
-      });
+        !done.includes(status),
+      );
     } catch (error) {
-      report({
-        text:
-          (error instanceof Error ? error.message + " " : "") +
-          t(
-            "Check the journal before repeating an action.",
-            "Consulte o histórico antes de repetir uma ação.",
-          ),
-        failed: true,
-      });
+      finish((error instanceof Error ? error.message + " " : "") + check, true);
     } finally {
       if (owns) wait(false);
       refresh();
@@ -189,13 +224,19 @@ export function useActions({
   }
   const view = (
     <>
-      <p
-        role="status"
+      <div
         className="outcome"
         data-tone={outcome.failed ? "failed" : undefined}
       >
-        {outcome.text}
-      </p>
+        <span role="status">{outcome.text}</span>
+        {outcome.at && (
+          <small>
+            {" · "}
+            {outcome.old && t("Earlier result", "Resultado anterior") + " · "}
+            {when(outcome.at, pt)}
+          </small>
+        )}
+      </div>
       {pending && (
         <Drawer pt={pt} title={name(pending.action)} close={close}>
           <form className="review" onSubmit={apply}>
@@ -265,7 +306,12 @@ export function useActions({
         </div>
       );
     },
-    close,
+    tell,
+    // Another page starts clean. A command that still runs keeps its line.
+    leave: () => {
+      close();
+      if (!acting) report(none);
+    },
     view,
   };
 }

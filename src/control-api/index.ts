@@ -607,6 +607,10 @@ export async function startCenter(
   } catch (error) {
     server.close();
     service.close();
+    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE")
+      throw Error(
+        `Port ${port} is in use, perhaps by the Workbench of another project. Close that program or choose a free port with --port.`,
+      );
     throw error;
   }
   // Close receipts left by a crashed service, once its lease has expired.

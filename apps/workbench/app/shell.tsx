@@ -49,6 +49,7 @@ export default function Shell({
   const stale = !fresh(service),
     online = service.status === "READY";
   const [route, go] = useState(""),
+    [visit, revisit] = useState(0),
     [query, filter] = useState(""),
     [drawer, toggle] = useState(false),
     [compact, shrink] = useState(false);
@@ -115,14 +116,14 @@ export default function Shell({
         !m.failure?.seen,
     )
     .map((m) => ({ name: m.id, status: m.state }));
-  const closeReview = useRef(() => {});
+  const leavePage = useRef(() => {});
   useEffect(() => {
     function change() {
       go(location.hash.slice(1));
       filter("");
       toggle(false);
       open("");
-      closeReview.current();
+      leavePage.current();
       window.scrollTo(0, 0);
     }
     function key(e: KeyboardEvent) {
@@ -157,7 +158,7 @@ export default function Shell({
   }, []);
   useEffect(() => {
     title.current?.focus({ preventScroll: true });
-  }, [route]);
+  }, [route, visit]);
   // A new snapshot can remove or disable the control in use. Keep the keyboard
   // in the page then, and leave it alone after a click elsewhere.
   const held = useRef<Element | null>(null);
@@ -201,8 +202,15 @@ export default function Shell({
         checkpoints: [],
       }
     : s;
-  const actions = useActions({ state: shown, pt, readOnly, request, refresh });
-  closeReview.current = actions.close;
+  const actions = useActions({
+    state: shown,
+    pt,
+    readOnly,
+    lost: stale && service.status !== "CHECKING",
+    request,
+    refresh,
+  });
+  leavePage.current = actions.leave;
   const props = {
     state: shown,
     pt,
@@ -248,7 +256,10 @@ export default function Shell({
       <Activity {...props} {...{ stale, alerts }} replay gates={false} />
     ),
     environment: () => (
-      <Environment {...props} {...{ route, allowed, display, logoutAll }} />
+      <Environment
+        {...props}
+        {...{ route, visit, allowed, display, logoutAll }}
+      />
     ),
   };
   const results = [
@@ -531,6 +542,11 @@ export default function Shell({
                 href={r.url}
                 onClick={() => {
                   open("");
+                  // The browser reports no change for the address in use.
+                  if (r.url === location.hash) {
+                    filter("");
+                    revisit((n) => n + 1);
+                  }
                   if (r.filter) setTimeout(() => filter(r.filter), 50);
                 }}
               >

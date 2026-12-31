@@ -56,7 +56,21 @@ function Catalog({
     };
   }, [request, s.sequence]);
   if (!list)
-    return <p role="status">{pt ? "Lendo o catálogo…" : "Reading…"}</p>;
+    return (
+      <p role="status">{pt ? "Lendo o catálogo…" : "Reading the catalog…"}</p>
+    );
+  const catalog: [string, Row[] | null, string[]][] = [
+    [
+      "Plugins",
+      list.plugins,
+      ["id", "version", "status", "trust", "claims", "digest"],
+    ],
+    [
+      "Skills",
+      list.skills,
+      ["id", "version", "grade", "mode", "status", "digest"],
+    ],
+  ];
   return (
     <>
       {!(list.skills && list.plugins) && (
@@ -66,17 +80,15 @@ function Catalog({
             : "Part of the local catalog could not be read. Check the local policy."}
         </p>
       )}
-      {tables(
-        [
-          "Plugins",
-          list.plugins ?? [],
-          ["id", "version", "status", "trust", "claims", "digest"],
-        ],
-        [
-          "Skills",
-          list.skills ?? [],
-          ["id", "version", "grade", "mode", "status", "digest"],
-        ],
+      {catalog.map(([name, rows, cols]) =>
+        rows ? (
+          tables([name, rows, cols])
+        ) : (
+          <div key={name}>
+            <h3>{name}</h3>
+            <p>{pt ? "Não foi possível ler." : "Could not be read."}</p>
+          </div>
+        ),
       )}
     </>
   );
@@ -91,11 +103,14 @@ export default function Environment({
   request,
   actions,
   route,
+  visit,
   allowed,
   display,
   logoutAll,
 }: PageProps & {
   route: string;
+  // Grows when search leads to the address that is already open.
+  visit: number;
   allowed: (surface: string) => boolean;
   display: ReactNode;
   logoutAll: () => Promise<boolean>;
@@ -208,7 +223,7 @@ export default function Environment({
       () => (
         <>
           <div className="row tools">
-            <SignOutAll pt={pt} end={logoutAll} />
+            <SignOutAll pt={pt} end={logoutAll} tell={actions.tell} />
           </div>
           {tables(
             [
@@ -246,7 +261,7 @@ export default function Environment({
   const shown = sections.filter(([surface]) => allowed(surface));
   return shown.map(([surface, routes, title, body]) => (
     <Part
-      key={title + route}
+      key={title + route + visit}
       title={title}
       start={routes.includes(route) || shown.length === 1}
       filtered={!!query.trim()}

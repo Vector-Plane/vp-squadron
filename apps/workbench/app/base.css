@@ -806,7 +806,7 @@ td .opener {
   margin: 0 0 10px;
 }
 .service p:empty,
-.outcome:empty {
+.outcome:has(> :empty) {
   margin: 0;
 }
 .service:not([data-state="READY"]) p {

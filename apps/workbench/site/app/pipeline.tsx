@@ -95,7 +95,7 @@ const ecosystem = [
     "foundry.md",
   ],
   [
-    "Control Center",
+    "Workbench",
     "See detected tools and local permissions. Native IDE extensions and cross-editor handoff still need qualification.",
     "Consulte as ferramentas detectadas e permissões locais. Extensões nativas e retomada entre IDEs ainda precisam de validação.",
     "interoperability",

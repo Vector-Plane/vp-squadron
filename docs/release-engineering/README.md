@@ -16,13 +16,13 @@ npm run build
 npm run build:ui
 node node_modules/typescript/bin/tsc -p release
 node node_modules/eslint/bin/eslint.js release/*.ts
-node release/build.ts --candidate local-core
+node release/build.ts --candidate local-ui
 ```
 
 Read the plan. To assemble that candidate in a new private directory, use the following command.
 
 ```sh
-node release/build.ts --candidate local-core --execute
+node release/build.ts --candidate local-ui --execute
 ```
 
 The release tools write only a fresh directory under `release/output` and temporary staging directories. They use `npm pack --offline --ignore-scripts` with a private temporary cache. Review package inputs, lockfiles and build outputs first. Building runs the compiled distribution validator from this checkout and system packaging tools. It assumes a trusted build host and does not sandbox arbitrary source. A project npmrc blocks packaging. No package is installed on the OS.
@@ -34,7 +34,7 @@ A package contains the Workbench by default. Install its locked dependencies thr
 The assembly report includes the SHA-256 of SHA256SUMS. Require a separately authenticated and independently reviewed checksum for any file received from another person. Calculating a checksum from that same download cannot identify the publisher. On the same trusted build host a self-comparison detects byte changes only.
 
 ```sh
-node release/verify.ts --candidate local-core --sha256 "$reviewed_digest"
+node release/verify.ts --candidate local-ui --sha256 "$reviewed_digest"
 ```
 
 Exit 0 returns PLAN, CANDIDATE or MATCH according to operation. Exit 2 means BLOCKED. The verifier requires a private owner-only directory, compares every expected artifact with the anchored checksum list, checks policy and version and rereads the bounded npm archive. It does not establish runtime health, provenance or package-manager compatibility. Adding `--release` always blocks. No switch enables publication. The existing managed launcher accepts the npm tarball only. Follow the [local release workflow](../install-update-uninstall/README.md) for dry-run, local authorization, previous version recovery and removal.
