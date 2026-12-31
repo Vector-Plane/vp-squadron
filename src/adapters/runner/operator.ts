@@ -1,8 +1,14 @@
+import {
+  typedInTerminal,
+  unconfirmed,
+  type Confirmation,
+  type Unconfirmed,
+} from "../../domain/confirmation.js";
 import type { Data } from "../../domain/record.js";
-import { check } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import { amount } from "./authorization.js";
 import type { Consent } from "./consent.js";
+import { costScreen, limitScreen } from "./decision-screens.js";
 import { active, alive, RunLedger, unresolved } from "./ledger.js";
 import { programs } from "./programs.js";
 import {
@@ -32,8 +38,7 @@ export const nextStep: Record<string, string> = {
     "Something other than the copy is there, or it cannot be deleted. Review the directory yourself",
   COPY_CHANGED: "It changed during this command. Review agents clean again",
   AMBIGUOUS_RUN: "Repeat with --id KEY",
-  CONFIRM_UNRECORDED_COST: "Repeat with --confirm and the same --id",
-  CONFIRM_CORRECTION: "Repeat with --confirm and the same --id",
+  CONFIRM_DIFFERS: "Leave --confirm out, or repeat the same value",
 };
 export const blocked = (reason: string, details: Data = {}) => ({
   version: 1,
@@ -66,37 +71,44 @@ export async function declareOutside(
   consent: Consent,
   name: string,
   costMicroUsd: number,
-  { agent, confirm, execute }: Data,
+  { agent, confirm, execute, confirmation }: Data,
 ) {
   if (!Object.hasOwn(programs, agent)) return blocked("UNKNOWN_AGENT");
+  if (confirm !== undefined && confirm !== name)
+    return blocked("CONFIRM_DIFFERS", { run: name });
   const key = "outside:" + name;
   const examine = () => {
     const { limit } = consent.book();
     const held = Object.hasOwn(limit.runs, key) ? limit.runs[key] : undefined;
-    return {
-      runs: limit.runs,
-      held,
-      reason:
-        held &&
-        (held.agent !== agent || held.microUsd !== costMicroUsd) &&
-        confirm !== name
-          ? "CONFIRM_CORRECTION"
-          : null,
+    const differs =
+      held && (held.agent !== agent || held.microUsd !== costMicroUsd);
+    const warning = differs ? "REPLACES_EARLIER_COST" : null;
+    const view = {
+      run: name,
+      agent,
+      costMicroUsd,
+      previousMicroUsd: held?.microUsd ?? null,
+      recordedIn: "OPERATOR_RECORD",
+      ...(warning ? { warning } : {}),
     };
+    const about = {
+      agent: String(agent),
+      ...(held ? { "agent now": String(held.agent) } : {}),
+      work: "A cost that no project here holds. It counts in the operator limit only",
+    };
+    return { runs: limit.runs, held, view, about, warning } as const;
   };
-  const { held, reason } = examine();
-  const view = {
-    run: name,
-    agent,
-    costMicroUsd,
-    previousMicroUsd: held?.microUsd ?? null,
-    recordedIn: "OPERATOR_RECORD",
+  const open = () => {
+    const { view, about, warning } = examine();
+    return unconfirmed(costScreen(view, about, warning), confirmation);
   };
-  if (reason) return blocked(reason, view);
+  const { view } = examine();
   if (execute !== true) return { version: 1, status: "PREVIEW", ...view };
-  await consent.exclusive(() => {
+  if (!confirmation) return open();
+  const refused = await consent.exclusive(() => {
+    const unseen = open();
+    if (unseen) return unseen;
     const now = examine();
-    check(!now.reason, "Declared cost changed. Review again");
     const entry: Entry = {
       ...entryOf(
         { run: name, agent, reservedMicroUsd: costMicroUsd },
@@ -108,12 +120,17 @@ export async function declareOutside(
       basis: "DECLARED",
     };
     consent.setLimit({ runs: { ...now.runs, [key]: entry } });
+    return null;
   });
-  return { version: 1, status: "RECORDED", costBasis: "DECLARED", ...view };
+  if (refused) return refused;
+  return {
+    ...{ version: 1, status: "RECORDED", costBasis: "DECLARED", ...view },
+    ...typedInTerminal,
+  };
 }
 
 // The operator limit covers every project. Without --budget or --calls it only
-// shows the current state.
+// shows the current state. Only a higher limit needs the typed code.
 export async function limitSpending(consent: Consent, options: Data) {
   const state = () => {
     const book = consent.book();
@@ -131,14 +148,27 @@ export async function limitSpending(consent: Consent, options: Data) {
     };
   };
   const { agent, window, calls, budget, confirm } = options;
+  const confirmation: Confirmation | undefined = options.confirmation;
   const save = async (
     change: () => Parameters<Consent["setLimit"]>[0],
     proposed: Data,
+    open: () => Unconfirmed | null = () => null,
   ) => {
     if (options.execute !== true)
       return { version: 1, status: "PREVIEW", proposed, ...state() };
-    await consent.exclusive(() => consent.setLimit(change()));
-    return { version: 1, status: "RECORDED", ...state() };
+    const refused =
+      (confirmation ? null : open()) ??
+      (await consent.exclusive(() => {
+        const unseen = open();
+        if (!unseen) consent.setLimit(change());
+        return unseen;
+      }));
+    return (
+      refused ?? {
+        ...{ version: 1, status: "RECORDED", ...state() },
+        ...(confirmation ? typedInTerminal : {}),
+      }
+    );
   };
   if (calls !== undefined) {
     if (!Object.hasOwn(programs, agent)) return blocked("UNKNOWN_AGENT");
@@ -163,20 +193,16 @@ export async function limitSpending(consent: Consent, options: Data) {
     return { version: 1, status: "REPORTED", ...state() };
   const limitMicroUsd = amount(String(budget));
   if (limitMicroUsd === null) return blocked("STATE_LIMIT_IN_USD");
-  const raises = () => limitMicroUsd > consent.book().limitMicroUsd;
-  if (raises() && confirm !== budget)
-    return blocked("CONFIRM_HIGHER_LIMIT", {
-      next: "Repeat with --confirm " + budget,
-      proposed: { limitMicroUsd },
-      ...state(),
-    });
-  return save(
-    () => {
-      check(!raises() || confirm === budget, "Limit changed. Review again");
-      return { limitMicroUsd };
-    },
-    { limitMicroUsd },
-  );
+  if (confirm !== undefined && confirm !== budget)
+    return blocked("CONFIRM_DIFFERS", { proposed: { limitMicroUsd } });
+  // A code typed for one screen is compared with it, whatever the limit is now.
+  const open = () => {
+    const now = consent.book().limitMicroUsd;
+    return confirmation || limitMicroUsd > now
+      ? unconfirmed(limitScreen(now, limitMicroUsd), confirmation)
+      : null;
+  };
+  return save(() => ({ limitMicroUsd }), { limitMicroUsd }, open);
 }
 
 // Reads the ledger. The totals are calculated here and stored nowhere.

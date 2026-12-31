@@ -40,6 +40,8 @@ export interface Schedule {
   // What the operator consented to. Any other value holds the schedule.
   policyHash: string | null;
   custody: string | null;
+  // How the latest consent arrived. Absent on those of earlier builds.
+  confirmation?: "TYPED_IN_TERMINAL";
 }
 
 export const schedulePath = (name: string) =>

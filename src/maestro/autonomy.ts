@@ -1,6 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { readiness, requestOf } from "../assurance/history.js";
 import { budget, lock } from "../assurance/planning.js";
+import {
+  typedInTerminal,
+  unconfirmed,
+  type Confirmation,
+  type Screen,
+} from "../domain/confirmation.js";
 import { importedThrough, openRuns, suspension } from "../domain/continuity.js";
 import {
   isAgentTask,
@@ -477,8 +483,37 @@ export class MissionAutonomy {
       return (error as Error).message;
     }
   }
+  private screen(subject: string, now: Effective): Screen {
+    return {
+      command: "mission autonomy",
+      subject,
+      answer: "CONTINUOUS",
+      facts: {
+        mission: this.mission,
+        "mode now": now.mode + (now.reason ? ", " + now.reason : ""),
+        "new mode": "CONTINUOUS",
+        lasts: `${lifetimeMs / 3600000} hours at most. It ends earlier if the plan, the policy or the limits of the agents change`,
+        effect:
+          "One mission advance then takes every next step of this plan without asking you, with its agent calls and their cost",
+        "still yours": "Every diff, every open cost and every commit",
+      },
+      texts: [
+        {
+          title: "The whole plan",
+          text: JSON.stringify(this.spec("dag"), null, 2),
+        },
+      ],
+    };
+  }
   // Without execute, only shows what a change needs.
-  change(mode: Mode, options: { execute: boolean; confirm?: string }) {
+  change(
+    mode: Mode,
+    options: {
+      execute: boolean;
+      confirm?: string;
+      confirmation?: Confirmation;
+    },
+  ) {
     if (mode === "ASSISTED") return this.lower(options);
     const { db, mission } = this;
     const before = this.effective();
@@ -503,12 +538,17 @@ export class MissionAutonomy {
         status: "PREVIEW",
         ...{ mission, current: before, requested: mode, confirm },
         validForHours: lifetimeMs / 3600000,
-        next: "Repeat with --execute --confirm. You still review every diff, settle every cost and confirm every commit.",
+        next: "Repeat with --execute in a terminal. You still review every diff, settle every cost and confirm every commit.",
       };
     check(
-      options.confirm === confirm,
+      options.confirm === undefined || options.confirm === confirm,
       "Confirmation does not match this change. Review a fresh preview",
     );
+    const open = unconfirmed(
+      this.screen(confirm, before),
+      options.confirmation,
+    );
+    if (open) return open;
     const now = Date.now();
     this.record(
       this.entry(decision, mode, {
@@ -516,6 +556,7 @@ export class MissionAutonomy {
         grantedAt: new Date(now).toISOString(),
         expiresAt: new Date(now + lifetimeMs).toISOString(),
         confirm,
+        ...typedInTerminal,
       }),
     );
     return {
@@ -848,15 +889,20 @@ export const autonomyPosition = (autonomy: MissionAutonomy) => ({
 // Read-only without a requested mode.
 export function autonomyCommand(
   autonomy: MissionAutonomy,
-  options: { mode?: string; execute: boolean; confirm?: string },
+  options: {
+    mode?: string;
+    execute: boolean;
+    confirm?: string;
+    confirmation?: Confirmation;
+  },
 ) {
-  const { mode, execute, confirm } = options;
+  const { mode, ...change } = options;
   if (mode !== undefined) {
     check(
       (modes as readonly string[]).includes(mode),
       "Use --mode ASSISTED or --mode CONTINUOUS",
     );
-    return autonomy.change(mode as Mode, { execute, confirm });
+    return autonomy.change(mode as Mode, change);
   }
   return autonomyPosition(autonomy);
 }

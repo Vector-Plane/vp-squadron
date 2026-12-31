@@ -99,8 +99,10 @@ A schedule runs the same local mission again at a fixed UTC interval. It starts 
 ```sh
 squadron schedule plan --id nightly --file graph.yaml --start 2027-01-10T03:00:00.000Z --every 1440 --window 30 --until 2027-01-20T00:00:00.000Z --runs 9 --execute
 squadron schedule activate --id nightly
-squadron schedule activate --id nightly --execute --confirm DIGEST
+squadron schedule activate --id nightly --execute
 ```
+
+The activation shows the tasks, the interval and the limits, and then needs [a code that you type](../governance/README.md#decisions-with-a-typed-code). `--confirm DIGEST` from the preview is optional and has to match. Hold and end need no code.
 
 - The interval is 15 minutes or more. `--until` is at most 30 days away. `--runs` limits how many occurrences are started. All of them are required.
 - It works only while `maestro serve` runs in this project. It installs no timer or background service.
@@ -149,7 +151,7 @@ A finished mission has a delivery step when it has agent tasks and the opt-in na
 
 An unanswered diff or question holds its own task, the tasks that depend on it and later writers of the same resources. The others continue. An answered one counts as ready, and the next step applies your answer.
 
-Preview the change with `--mode CONTINUOUS`. Then repeat with `--execute --confirm DIGEST`. The code is valid for that change only, and the mode lasts 24 hours at most. `--mode ASSISTED --execute` returns to the default without a code. `CONTINUOUS` needs a stopped mission, so use `mission pause` first. `ASSISTED` is accepted at any time, also while this or another mission runs or when the agent limits cannot be read. It applies before the next step. `REQUESTED` means that the journal could not record it yet. The request stays valid.
+Preview the change with `--mode CONTINUOUS`. Then repeat with `--execute` in a terminal. It shows the whole plan and needs [a code that you type](../governance/README.md#decisions-with-a-typed-code). `--confirm DIGEST` from the preview is optional and has to match. The mode lasts 24 hours at most. `--mode ASSISTED --execute` returns to the default without a code. `CONTINUOUS` needs a stopped mission, so use `mission pause` first. `ASSISTED` is accepted at any time, also while this or another mission runs or when the agent limits cannot be read. It applies before the next step. `REQUESTED` means that the journal could not record it yet. The request stays valid.
 
 Both modes stop for the same reasons. The mode, the state and the limits are read again before each step.
 

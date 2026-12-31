@@ -1,5 +1,10 @@
 import { simulate } from "../assurance/planning.js";
 import { unresolvedCommands } from "../domain/continuity.js";
+import {
+  typedInTerminal,
+  unconfirmed,
+  type Screen,
+} from "../domain/confirmation.js";
 import type { Data } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
 import type { Graph } from "../graph/index.js";
@@ -45,6 +50,40 @@ const describe = (s: Schedule, now: number) => ({
           latestStart: iso(latestStart(s, due)),
         })),
 });
+
+// Everything that one activation covers. Instants that move with the clock are
+// left out, so the screen stays the same while the operator reads it.
+function activationScreen(
+  s: Schedule,
+  subject: string,
+  last: string | null,
+): Screen {
+  return {
+    command: "schedule activate",
+    subject,
+    answer: "activate",
+    facts: {
+      schedule: s.name,
+      "state now": s.state + (s.reason ? ", " + s.reason : ""),
+      "starts a mission": `Every ${s.everyMinutes} minutes, counted from ${s.anchor}, until ${s.until}`,
+      "start window": s.windowMinutes + " minutes",
+      "missions left": `${s.maxRuns - s.runs} of ${s.maxRuns}`,
+      ...(last ? { "last mission": last } : {}),
+      effect:
+        "While maestro serve runs, each mission starts without asking you again",
+    },
+    texts: [
+      {
+        title: "What each mission does",
+        text: JSON.stringify(s.graph, null, 2),
+      },
+      {
+        title: "Limits of each mission",
+        text: JSON.stringify(s.loop, null, 2),
+      },
+    ],
+  };
+}
 
 // Another writer can commit between the read and the write of this command.
 export function overtaken(error: unknown) {
@@ -170,11 +209,28 @@ export function scheduleCommand(
     ]),
   );
   if (!execute) return { ...record(next), tasks: current.graph.tasks, confirm };
-  check(o.confirm === confirm, "Review the preview and repeat its digest");
+  check(
+    o.confirm === undefined || o.confirm === confirm,
+    "Review the preview and repeat its digest",
+  );
   const failed =
     last &&
     (state === "BLOCKED" || unresolvedCommands(db.records, last.mission) > 0);
-  return record(
-    failed ? { ...next, last: { ...next.last!, reviewed: true } } : next,
+  const outcome = failed
+    ? ", failed or uncertain. This marks it as reviewed"
+    : waiting
+      ? ", not started yet. This cancels it"
+      : "";
+  const screen = activationScreen(
+    current,
+    confirm,
+    outcome && last!.mission + outcome,
   );
+  const open = unconfirmed(screen, o.confirmation);
+  if (open) return open;
+  return record({
+    ...next,
+    ...(failed ? { last: { ...next.last!, reviewed: true } } : {}),
+    ...typedInTerminal,
+  });
 }

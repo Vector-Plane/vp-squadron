@@ -86,7 +86,7 @@ Only the two generic gateway operations above are callable through tools invoke.
 
 ## Decisions with a typed code
 
-Some decisions belong to the project owner. With `--execute`, `mission decide` and `agents review` show everything that the decision covers, including the whole diff, and then a new code of six digits. Type it to record the answer. Enter, a wrong code or 30 minutes end the request without a record, and the next request has another code.
+Some decisions belong to the project owner. With `--execute`, `mission decide` and `agents review` show everything that the decision covers, including the whole diff, and then a new code of six digits. So do `agents allow`, `agents settle`, `agents limit` with a higher limit, `mission autonomy --mode CONTINUOUS` and `schedule activate`. Lowering a limit, `agents limit --calls`, `--mode ASSISTED`, holding and ending need no code. Type it to record the answer. Enter, a wrong code or 30 minutes end the request without a record, and the next request has another code.
 
 This prevents carelessness, not intent. **It does not stop an agent that can run commands in your account and decides to go around it.** Such a program can open a terminal of its own, read the code and type it. It can also change files directly. `confirmation: TYPED_IN_TERMINAL` in the record therefore says how the answer arrived, not who gave it. A stronger barrier is to run the agent under another system account.
 
@@ -96,7 +96,7 @@ Text from an agent is escaped and stays behind a `|` margin in every row, so it 
 
 Type the code. A paste that the terminal marks is refused, and what arrived before the question is dropped. Both protections have limits. Without marks, as with `TERM=dumb` or a terminal that does not support them, Squadron cannot tell a paste from typing. A program that controls the terminal can type the code.
 
-Other commands can write while you read. The code counts only for what the screen showed. If the diff, the task or anything else on it changes meanwhile, nothing is recorded. Answers recorded by earlier builds stay valid and have no `confirmation`.
+Other commands can write while you read. The code counts only for what the screen showed. If the diff, the task or anything else on it changes meanwhile, nothing is recorded. Answers recorded by earlier builds stay valid and have no `confirmation`. Some records are kept outside the journal, where earlier builds also read them: the consent, the limit, a cost that no project holds and the cost of a run that the journal lost. They have no `confirmation` either. For these, only the result of the command shows it.
 
 ## Scheduling and operations
 

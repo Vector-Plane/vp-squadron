@@ -255,13 +255,12 @@ export async function projectCommand({
         (run, expected) =>
           readProposal(runDirectory(homes().data, db.root, run), expected),
       );
-    if (command.startsWith("schedule "))
-      return (await import("../maestro/schedules.js")).scheduleCommand(
-        db,
-        positionals[1],
-        args,
-        input,
+    if (command.startsWith("schedule ")) {
+      const { scheduleCommand } = await import("../maestro/schedules.js");
+      return await owner((confirmation) =>
+        scheduleCommand(db, positionals[1], { ...args, confirmation }, input),
       );
+    }
     if (skillRoute)
       return await (
         await import("../skills/index.js")
@@ -446,11 +445,12 @@ export async function projectCommand({
           return missionHandoff(db, mission, read, !!execute);
         }
         const notice = () => contextNotice(db, mission, agents);
-        const answer = () =>
+        const answer = (confirmation?: Confirmation) =>
           autonomyCommand(autonomy, {
             mode: v.mode as string | undefined,
             execute: !!execute,
             confirm: v.confirm as string | undefined,
+            confirmation,
           });
         const minutes = waitMinutes(v.wait);
         if (!execute) {
@@ -485,7 +485,9 @@ export async function projectCommand({
                 },
                 patience,
               )
-            : answer();
+            : await owner(answer);
+        // Refused, so there is no mode to describe.
+        if (!("current" in result)) return result;
         // The sizes cannot be read without the policy either.
         const { current } = result;
         const unread =

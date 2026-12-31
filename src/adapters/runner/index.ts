@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { privateDirectory, type homes } from "../../config/local.js";
+import { typedInTerminal, unconfirmed } from "../../domain/confirmation.js";
 import type { Data } from "../../domain/record.js";
 import { check, digest, id } from "../../policies/files.js";
 import {
@@ -13,6 +14,11 @@ import {
 import { Journal } from "../../storage/journal.js";
 import { amount, Authorization } from "./authorization.js";
 import { Consent, runName } from "./consent.js";
+import {
+  consentScreen,
+  costScreen,
+  type CostWarning,
+} from "./decision-screens.js";
 import { holder, keptCopies, listCopies, uncommitted } from "./copies.js";
 import { escaped, execute, loginSecrets, prepare } from "./execution.js";
 import { findingsOf, inspection, inspectionCost } from "./inspection.js";
@@ -32,7 +38,7 @@ import { assemblePrompt } from "./prompt.js";
 import { started } from "./sandbox.js";
 import { countFiles, notInCommit } from "./repository.js";
 import { namedFiles, sourcesOf } from "./sources.js";
-import { isSettled } from "./usage.js";
+import { isSettled, usd } from "./usage.js";
 import { Worktree, type Change } from "./workspace.js";
 
 type Homes = Pick<ReturnType<typeof homes>, "config" | "data">;
@@ -338,10 +344,29 @@ export async function allowProject(root: string, options: Data, home: Homes) {
         ...plan,
         ...spending(),
       };
-    if (options.digest !== limits.digest)
+    if (options.digest !== undefined && options.digest !== limits.digest)
       return blocked("CONFIRM_REVIEWED_DIGEST", plan);
-    await ledger.approve(limits.digest);
-    return { version: 1, status: "RECORDED", ...plan, ...spending() };
+    const open = () => {
+      const { committedMicroUsd, openCosts } = spending();
+      const now = consent.problem(db, limits.digest);
+      const { protectNotInCommit } = plan;
+      const state = { committedMicroUsd, openCosts, protectNotInCommit };
+      const screen = consentScreen(root, limits, {
+        ...state,
+        consent: now ?? "CURRENT",
+        ...(now && nextStep[now] ? { next: nextStep[now] } : {}),
+      });
+      return unconfirmed(screen, options.confirmation);
+    };
+    const refused = options.confirmation
+      ? await ledger.approve(limits.digest, open)
+      : open();
+    return (
+      refused ?? {
+        ...{ version: 1, status: "RECORDED", ...plan, ...spending() },
+        ...typedInTerminal,
+      }
+    );
   });
 }
 
@@ -351,6 +376,8 @@ export async function settleRun(root: string, options: Data, home: Homes) {
   const run = runName(String(options.id ?? ""));
   const cost = amount(String(options.budget ?? ""));
   if (cost === null) return blocked("DECLARE_COST_IN_USD");
+  if (options.confirm !== undefined && options.confirm !== run)
+    return blocked("CONFIRM_DIFFERS", { run });
   const execute = options.execute === true;
   const consent = new Consent(home.config, root);
   if (options.agent !== undefined)
@@ -368,16 +395,9 @@ export async function settleRun(root: string, options: Data, home: Homes) {
           if (!consent.historyKept(db)) return "JOURNAL_HISTORY_CHANGED";
           if (!first) return "UNKNOWN_RUN";
           if (found.length > 1) return "AMBIGUOUS_RUN";
-          const { basis, reservedMicroUsd } = first.entry;
-          if (["MEASURED", "NOT_STARTED"].includes(basis))
+          if (["MEASURED", "NOT_STARTED"].includes(first.entry.basis))
             return "COST_ALREADY_SETTLED";
-          if (active(first.entry)) return "RUN_STILL_ACTIVE";
-          // An earlier build did not keep whether this cost was measured.
-          if (basis === "UNRECORDED" && options.confirm !== run)
-            return "CONFIRM_UNRECORDED_COST";
-          return cost > reservedMicroUsd && options.confirm !== run
-            ? "CONFIRM_COST_ABOVE_RESERVATION"
-            : null;
+          return active(first.entry) ? "RUN_STILL_ACTIVE" : null;
         };
         return { found, first, reason: reason() };
       };
@@ -405,9 +425,18 @@ export async function settleRun(root: string, options: Data, home: Homes) {
       const interrupted =
         !spec || ["RESERVED", "DISPATCHED"].includes(spec.status);
       const correction = entry.basis === "DECLARED";
+      const warning: CostWarning | null =
+        entry.basis === "UNRECORDED"
+          ? "UNRECORDED_COST"
+          : cost > entry.reservedMicroUsd
+            ? "COST_ABOVE_RESERVATION"
+            : correction && cost !== entry.microUsd
+              ? "REPLACES_EARLIER_COST"
+              : null;
       const view = {
         run,
         costMicroUsd: cost,
+        ...(warning ? { warning } : {}),
         previousMicroUsd: isSettled(entry) ? entry.microUsd : null,
         correction,
         // PRIVATE_RECORD: the journal has lost this run.
@@ -419,6 +448,18 @@ export async function settleRun(root: string, options: Data, home: Homes) {
           : {}),
       };
       if (!execute) return { version: 1, status: "PREVIEW", ...view };
+      const { agent, mission, task, reservedMicroUsd } = entry;
+      const about = {
+        ...(key === run ? {} : { key }),
+        agent: agent ?? "unknown",
+        work: mission ? `mission ${mission}, task ${task}` : "No mission",
+        "reserved for the call": "US$ " + usd(reservedMicroUsd),
+        "result of the call": view.resultStatus,
+      };
+      // The recheck under the lease covers everything that this screen shows.
+      const screen = costScreen(view, about, warning);
+      const open = unconfirmed(screen, options.confirmation);
+      if (open) return open;
       if (lost) await ledger.declareLost(key, cost, recheck);
       else
         await ledger.update(
@@ -432,10 +473,14 @@ export async function settleRun(root: string, options: Data, home: Homes) {
                 : {}),
               costBasis: "DECLARED",
               costMicroUsd: cost,
+              ...typedInTerminal,
             };
           },
         );
-      return { version: 1, status: "RECORDED", costBasis: "DECLARED", ...view };
+      return {
+        ...{ version: 1, status: "RECORDED", costBasis: "DECLARED", ...view },
+        ...typedInTerminal,
+      };
     },
   );
 }

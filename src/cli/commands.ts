@@ -18,6 +18,7 @@ import { check, id, pkg, safe, target } from "../policies/files.js";
 import { load, loadBundle, valid } from "../domain/record.js";
 import { importCustody, refusal } from "../storage/quarantine.js";
 import { parseInvocation } from "./arguments.js";
+import { confirmed, interactive } from "./confirmation.js";
 
 export async function main() {
   const invocation = parseInvocation(process.argv.slice(2));
@@ -222,7 +223,13 @@ export async function main() {
       limit: runner.limitAgents,
       usage: runner.agentUsage,
     };
-    return actions[agentAction](root, o, homes());
+    // Each call opens the project again, so there is nothing to renew.
+    return confirmed(
+      (confirmation) =>
+        actions[agentAction](root, { ...o, confirmation }, homes()),
+      interactive(v),
+      () => {},
+    );
   }
   const args = { ...o, retentionDays: selected?.retentionDays ?? 30 };
   if (

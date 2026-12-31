@@ -209,7 +209,8 @@ function validScheduleArgs(raw: string, flags: Record<string, unknown>) {
     required.every((k) => String(flags[k] ?? "").trim()) &&
     Object.keys(flags).every((k) => allowed.includes(k)) &&
     (raw !== "schedule activate" ||
-      !!flags.execute === (flags.confirm !== undefined))
+      !!flags.execute ||
+      flags.confirm === undefined)
   );
 }
 
@@ -396,7 +397,7 @@ export function parseInvocation(argv: string[]) {
       run: ["agent", "file"],
       inspect: ["id", "agent"],
       findings: ["id"],
-      allow: v.execute ? ["digest"] : [],
+      allow: [],
       settle: ["id", "budget"],
       clean: ["id"],
       copies: [],

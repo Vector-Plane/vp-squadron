@@ -226,11 +226,15 @@ export class RunLedger {
       patience,
     );
   }
-  // The lease keeps a run from reserving while the known runs are merged.
-  approve(optInDigest: string) {
-    return this.#leased(() =>
-      this.consent.grant(this.db, optInDigest, this.spending().entries),
-    );
+  // The lease keeps a run from reserving while the known runs are merged. Any
+  // refusal is returned, and then nothing was recorded.
+  approve<T>(optInDigest: string, refusal: () => T | null) {
+    return this.#leased(() => {
+      const refused = refusal();
+      if (refused === null)
+        this.consent.grant(this.db, optInDigest, this.spending().entries);
+      return refused;
+    });
   }
   // Declares the cost of a run that only the operator record still holds.
   declareLost(key: string, microUsd: number, recheck: () => void) {
@@ -290,11 +294,11 @@ export class RunLedger {
       patience,
     );
   }
-  async #leased(
-    work: (lease: Lease) => void,
+  async #leased<T>(
+    work: (lease: Lease) => T,
     held?: Lease,
     patience = briefly,
-  ) {
+  ): Promise<T> {
     if (held)
       return this.consent.exclusive(
         () => work(held),

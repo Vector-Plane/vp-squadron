@@ -64,14 +64,15 @@ cd into the approved workspace first. --target must be an existing descendant or
     Another call reads the finished diff of RUN and records findings. Advice only.
     Its cost counts in the project total, never in the budget of a mission.
   agents findings --id RUN             recorded findings about the diff of RUN
-  agents allow [--digest SHA256 --execute]
-    Record operator consent for the reviewed opt-in, outside the project.
+  agents allow [--digest SHA256] [--execute]
+    Record operator consent for the reviewed opt-in, outside the project. This, agents
+    settle and a higher agents limit ask you for a new code in a terminal.
   agents settle --id NAME --budget USD [--confirm NAME] [--execute]
     Declare or correct the cost of an interrupted or unmeasured run. Never
-    repeats the call. --confirm is needed above the reserved amount.
+    repeats the call. --confirm is optional and has to match --id.
     With --agent claude|codex: a cost that no project here holds.
-  agents limit [--budget USD [--confirm USD] --execute]
-    Spending limit over all projects, US$ 5 at first. --confirm raises it.
+  agents limit [--budget USD [--confirm USD]] [--execute]
+    Spending limit over all projects, US$ 5 at first. Lowering it needs no code.
   agents limit --agent claude|codex --window 5h|7d --calls N [--execute]
     State the calls that the provider allows. Used only to show a percentage.
   agents usage [--mission ID]          cost, tokens and local call counts
@@ -91,6 +92,7 @@ cd into the approved workspace first. --target must be an existing descendant or
     unless a mission advance with --wait is open.
   mission autonomy --mission ID [--mode ASSISTED|CONTINUOUS] [--execute] [--confirm DIGEST]
     Show or change who takes the next approved step. No mode accepts a diff or confirms a commit.
+    CONTINUOUS asks you for a new code in a terminal. ASSISTED does not.
   mission advance --mission ID [--execute [--file message.txt] [--wait MINUTES]]
     Take the next approved step. CONTINUOUS repeats until something needs you.
     With your commit message it also prepares and checks the delivery. You commit.
@@ -181,7 +183,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   schedule plan --id NAME --file graph.yaml --start UTC --every MINUTES
     --window MINUTES --until UTC --runs N [--execute]
     Draft a recurring local mission. Every 15 minutes or more, for up to 30 days.
-  schedule activate --id NAME [--execute --confirm DIGEST]
+  schedule activate --id NAME [--execute [--confirm DIGEST]]   asks for a new code in a terminal
     Preview the next dates, then consent to them. Also resumes a held schedule.
   schedule hold|end --id NAME [--execute]   pause it, or retire it for good
   schedule list                         state, next dates and skipped starts

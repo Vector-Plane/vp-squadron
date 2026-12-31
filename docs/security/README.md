@@ -46,7 +46,7 @@ The private configuration directory holds one record for each project, with its 
 Compare the total with the provider account. These limits remain:
 
 - Deleting the private directory, or using another one, leaves only the costs in the journal, and the operator limit starts again at US$ 5. Deleting the record of one project removes its costs from the total of the others until you run `agents allow` there again.
-- Records of the first builds hold only a number. A run that the journal had already lost by then is listed as `UNRECORDED`. It counts but does not block, and settling it needs `--confirm`. This applies to every open run in such a record until you open its project with this build, including a Codex run, so it does not hold back other projects.
+- Records of the first builds hold only a number. A run that the journal had already lost by then is listed as `UNRECORDED`. It counts but does not block, and settling it shows a warning. This applies to every open run in such a record until you open its project with this build, including a Codex run, so it does not hold back other projects.
 - An earlier build refuses to start once this build has written a project record. It says `Unreadable agent consent record`. Do not delete that file, because it holds the known spending. Use the newer build. It ignores a limit that was set before that.
 - Projects reserve one at a time through a kernel address. Containers with separate network namespaces that share one private directory are not serialized.
 - A program can charge more than its reservation. The full cost counts, and only the next reservation is refused.

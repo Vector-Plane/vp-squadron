@@ -149,7 +149,7 @@ export const committedBy = (
     ),
   );
 
-const usd = (value: number) => (value / 1e6).toFixed(6);
+export const usd = (value: number) => (value / 1e6).toFixed(6);
 // Never a closed figure while one cost is open.
 export function totals(entries: Iterable<Entry>, alive: Alive) {
   const all = [...entries];
