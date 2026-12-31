@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { SignOutAll } from "./access";
+import { SignOutAll, Televisions } from "./access";
 import { title as actionTitle } from "./actions";
 import type { PageProps, Row } from "./types";
 import { Table, values } from "./views";
@@ -101,6 +101,7 @@ export default function Environment({
   state: s,
   query,
   request,
+  refresh,
   actions,
   route,
   visit,
@@ -225,6 +226,9 @@ export default function Environment({
           <div className="row tools">
             <SignOutAll pt={pt} end={logoutAll} tell={actions.tell} />
           </div>
+          <Televisions
+            {...{ pt, request, refresh, list: s.televisions ?? [] }}
+          />
           {tables(
             [
               t("Local actions", "Ações locais"),

@@ -28,6 +28,13 @@ import { bundle } from "../runbook/index.js";
 import { refreshPlan } from "../hosts/index.js";
 import { workbenchAsset, ensureWorkbench } from "./assets.js";
 import { gitSummary, workbenchView } from "./workbench.js";
+import {
+  forTelevision,
+  showsRoom,
+  televisionRequest,
+  Televisions,
+  televisionView,
+} from "./television.js";
 import { LiveManager, type LiveRequest } from "../live/index.js";
 import { planningCommand, planningView } from "../planning/index.js";
 import { summaryAddress, SummaryRoute, type SummaryReader } from "./summary.js";
@@ -301,6 +308,7 @@ export async function startCenter(
   );
   const summaries = summaryOf && new SummaryRoute(db, summaryOf(db));
   const sessions = new Map<string, number>();
+  const televisions = new Televisions();
   let owner: string | undefined;
   let expires: ReturnType<typeof setTimeout> | undefined;
   const stopSharing = () => {
@@ -393,7 +401,10 @@ export async function startCenter(
         const auth = req.headers.authorization?.match(
           /^Bearer ([a-f0-9]{64})$/,
         );
-        if (!auth || !sessions.has(digest(auth[1])))
+        const screen = auth && televisions.find(digest(auth[1]));
+        if (screen && !forTelevision(req.method, url))
+          return json(res, 403, { error: "This session only shows the room" });
+        if (!auth || !(screen || sessions.has(digest(auth[1]))))
           return json(res, 401, { error: "Pairing required" });
         trusted = true;
         ownerView =
@@ -403,12 +414,13 @@ export async function startCenter(
         if (post && url === "/api/logout") {
           if (owner === digest(auth[1])) stopSharing();
           sessions.delete(digest(auth[1]));
+          televisions.close(digest(auth[1]));
           res.once("finish", () => farewell.told(digest(auth[1])));
           return json(res, 200, { status: "ENDED" });
         }
         // Every open page has to pair again, also one that was left elsewhere.
         if (post && url === "/api/logout-all") {
-          const ended = [...sessions.keys()];
+          const ended = [...sessions.keys(), ...televisions.end()];
           if (owner) stopSharing();
           sessions.clear();
           res.once("finish", () => ended.forEach((k) => farewell.told(k)));
@@ -428,6 +440,21 @@ export async function startCenter(
             return json(res, 200, { status: "STOPPED", participants: [] });
           }
         }
+        // Ending a television only removes access, so it needs no permission.
+        let opening: { hours: number; code: boolean } | null = null;
+        if (post && url === "/api/tv") {
+          const order = televisionRequest(await body(req));
+          if ((sessions.get(digest(auth[1])) ?? 0) <= Date.now())
+            return json(res, 401, { error: "Pair again" });
+          if (!order)
+            return json(res, 400, { error: "Invalid television request" });
+          if (order.action === "end") {
+            const ended = televisions.end(order.id);
+            res.once("finish", () => ended.forEach((k) => farewell.told(k)));
+            return json(res, 200, { status: "ENDED", ended: ended.length });
+          }
+          opening = order;
+        }
         if (decide(db, "center.read", "snapshot").decision !== "ALLOW") {
           if (ownerView) stopSharing();
           return json(res, 403, { error: "Access restricted by policy" });
@@ -438,6 +465,24 @@ export async function startCenter(
         if ((post || !mode.reads) && refuse(res, mode)) {
           if (ownerView) stopSharing();
           return;
+        }
+        if (screen || opening) {
+          db.refreshIfStale();
+          const view = mayInspect(db) ? workbenchView(db) : null;
+          if (!view || !showsRoom(view))
+            return json(res, 403, { error: "Restricted by policy" });
+          if (!opening)
+            return json(res, 200, {
+              ...televisionView(view, screen!),
+              service: mode,
+            });
+          const opened = televisions.open(opening);
+          if (!opened)
+            return json(res, 429, { error: "Too many televisions. End one." });
+          // The television gets this session in place of the one that asked.
+          if (owner === digest(auth[1])) stopSharing();
+          sessions.delete(digest(auth[1]));
+          return json(res, 200, opened);
         }
         const cursor = /^\/api\/replay(?:\?after=([0-9]{1,12}))?$/.exec(url);
         const summary = summaries && summaryAddress(url);
@@ -480,6 +525,7 @@ export async function startCenter(
             if (url === "/api/workbench")
               return json(res, 200, {
                 ...workbenchView(db, enableLive),
+                televisions: televisions.list(),
                 service: mode,
               });
             if (url === "/api/exchange") {
@@ -645,6 +691,7 @@ export async function startCenter(
   const settling = setInterval(settle, 5000).unref();
   const farewell = new Farewell(() => {
     sessions.clear();
+    televisions.end();
     server.close();
     server.closeAllConnections();
   });
@@ -657,9 +704,10 @@ export async function startCenter(
     monitor.stopping = true;
     stopSharing();
     const now = Date.now();
-    farewell.begin(
-      [...sessions].filter(([, until]) => until > now).map(([k]) => k),
-    );
+    farewell.begin([
+      ...[...sessions].filter(([, until]) => until > now).map(([k]) => k),
+      ...televisions.keys(),
+    ]);
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

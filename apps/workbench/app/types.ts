@@ -100,6 +100,12 @@ export interface View {
   acceptance: string;
   permissions: Record<string, boolean>;
   sharing: boolean;
+  televisions?: {
+    id: string;
+    code: boolean;
+    startedAt: string;
+    expiresAt: string;
+  }[];
 }
 export type PageProps = {
   pt: boolean;
