@@ -180,6 +180,16 @@ export function decide(
     scope,
   );
 }
+// Whether a commit of this mission may be shown. An unreadable policy withholds
+// it too, so a run that has ended still gives its result.
+export function readsGit(db: Parameters<typeof decide>[0], mission: string) {
+  try {
+    const { decision } = decide(db, "git.read", "repository", { mission });
+    return decision === "ALLOW";
+  } catch {
+    return false;
+  }
+}
 export function decideFromPolicy(
   p: ReturnType<typeof policy>,
   project: string,

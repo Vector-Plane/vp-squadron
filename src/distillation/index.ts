@@ -2,9 +2,10 @@ import { importBoundary } from "../assurance/history.js";
 import { measured } from "../domain/distillation.js";
 import type { Sensitive } from "../domain/excerpt.js";
 import type { MissionJournal } from "../domain/journal.js";
-import { decide, enforce } from "../governance/index.js";
+import { decide, enforce, readsGit } from "../governance/index.js";
 import { check } from "../policies/files.js";
 import { pastOf, validity, type Validity } from "./check.js";
+import { withoutCommits } from "./commits.js";
 import type { History } from "./family.js";
 import { summarize } from "./summary.js";
 
@@ -101,11 +102,12 @@ export const missionSummary = (
         ? answer
         : { ...answer, next: `Repeat with --max-bytes ${enough}.` };
     }
+    const shown = readsGit(db, mission) ? summary : withoutCommits(summary);
     const complete = summary.status === "COMPLETE" ? "OBSERVED" : "PARTIAL";
     return {
       version: 1,
       status: at === undefined ? complete : "HISTORICAL",
-      ...{ mission, bytes: measured(summary), summary },
+      ...{ mission, bytes: measured(shown), summary: shown },
       next:
         [
           ...summary.partial.map((gap) => next[gap]),

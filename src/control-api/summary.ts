@@ -22,30 +22,6 @@ export const summaryAddress = (url: string) => {
 };
 type Address = NonNullable<ReturnType<typeof summaryAddress>>;
 
-// The commit comes from Git. The digests stay those of the whole summary, so
-// that the page still sees a change.
-function withoutGit(result: ReturnType<SummaryReader>) {
-  const { summary } = result;
-  if (!summary) return result;
-  const hidden = ["commit", "base"];
-  return {
-    ...result,
-    summary: {
-      ...summary,
-      mission: { ...summary.mission, revision: null },
-      lines: summary.lines.map((line) => ({
-        ...line,
-        facts: Object.fromEntries(
-          Object.entries(line.facts).map(([name, value]) => [
-            name,
-            hidden.includes(name) ? null : value,
-          ]),
-        ),
-      })),
-    },
-  };
-}
-
 // Answers for one page at a time. Only the last extraction is kept, in memory,
 // and every answer needs the permission again.
 export class SummaryRoute {
@@ -67,12 +43,10 @@ export class SummaryRoute {
     )
       return { status: 404, body: { error: "Unknown mission" } };
     const head = db.events.at(-1)?.spec.digest;
-    // The policy also decides which linked missions are named.
+    // The policy also decides which linked missions and commits are shown.
     const key = [mission, size, head, policyHash].join(" ");
     if (this.last?.key !== key)
       this.last = { key, result: this.read(mission, size) };
-    const { result } = this.last;
-    const git = decide(db, "git.read", "repository").decision === "ALLOW";
-    return { status: 200, body: git ? result : withoutGit(result) };
+    return { status: 200, body: this.last.result };
   }
 }
