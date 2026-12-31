@@ -16,6 +16,7 @@ import { answerTo, pending, waiting } from "./decision.js";
 import { missionStatus } from "./mission-status.js";
 import { advanceSignal } from "./pause.js";
 import type { ReviewLoop } from "./review-loop.js";
+import { recording, steady } from "./steady.js";
 
 const maxBytes = 16384;
 // A summary of a mission is of no use in less.
@@ -305,9 +306,9 @@ export function missionHandoff(
       .map((action) => enforce(db, action, mission, { mission }).policyHash)
       .join();
   const policy = allowed();
-  const draw = content(db, mission, read());
+  const draw = steady(db, () => content(db, mission, read()));
   check(allowed() === policy, "Stale mission policy");
-  db.current();
+  if (!draw) return recording(db, mission);
   const { shown, text } = draw(new Date().toISOString());
   if (!execute)
     return {

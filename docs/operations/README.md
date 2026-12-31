@@ -283,6 +283,7 @@ The tasks that wait for you come first, in `waiting`. `answered` has your answer
 - When the lists next to the summary are too large, refusals are left out first, then context alerts, `loops`, tasks that wait for you, blocked tasks and open costs. `omitted` counts each kind.
 - Compare its `sequence` with `sequence` in `mission status`. If the number is higher there, prepare a new file.
 - The same state gives the same file, reported as `UNCHANGED`. If that file was edited or is no longer private, the answer is `BLOCKED` with `HANDOFF_FILE_CHANGED` or `HANDOFF_FILE_MODE`, and the file is left as it is.
+- Every fact belongs to one sequence. If another process records during the reading, it starts again, up to five times. Then the answer is `BLOCKED` with `PROJECT_RECORDING`, and no file is written.
 
 It needs the policy actions `mission.inspect` and `handoff.export`. If the policy denies `git.read`, `revision` reads `NOT_ALLOWED` here and in the answers of `mission status`, `mission run` and `mission resume`. It is not a backup and cannot be imported. `handoff export` writes the complete journal.
 
@@ -393,7 +394,7 @@ Use a single controlling writer. Exports are snapshots and edited YAML cannot ov
 | Missing node:sqlite | Select Node 24 with nvm before installing and invoking the CLI |
 | Missing local database | Inspect whether the directory is new or has existing event YAML |
 | Lease busy or stale sequence | Wait for an active operator or expiry, reopen and reconcile |
-| `PROJECT_RECORDING` in `mission context` or `mission summary --task` | Another process recorded at each of five attempts, so the answer could mix two moments. Repeat in a moment |
+| `PROJECT_RECORDING` in `mission context`, `mission summary --task` or `mission handoff` | Another process recorded at each of five attempts, so the answer could mix two moments. Repeat in a moment |
 | Workspace drift | Inspect changed and excluded sources and review the baseline again |
 | Mission `BLOCKED` with reason `WORKSPACE_DRIFT` | The project changed while the mission ran. Restore it and resume before the mission deadline. After it, plan a new mission. You can also discover and plan a new mission to keep the change |
 | Large inventory or scan budget | Narrow the product root and review additional exclusions |
