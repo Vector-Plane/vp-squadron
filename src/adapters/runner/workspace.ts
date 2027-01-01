@@ -48,19 +48,25 @@ export type Item = { kind: "file" | "link" | "other"; mark: string };
 export function files(
   root: string,
   inspect?: (data: Buffer) => void,
-  { prefix = "", whole = false } = {},
+  { prefix = "", whole = false, inspectName }: {
+    prefix?: string;
+    whole?: boolean;
+    inspectName?: (text: string) => void;
+  } = {},
 ) {
   const found = new Map<string, Item>();
   let bytes = 0;
   const walk = (dir: string) => {
     for (const name of readdirSync(join(root, dir), "buffer")) {
       const entry = name.toString();
+      const path = dir + entry;
+      // Inspect metadata as soon as it is available. A later read can fail.
+      if (path !== ".git") inspectName?.(path);
       // The decoded form of an invalid name can open a different file.
       check(
         Buffer.from(entry).equals(name),
         "Worktree has a name that is not valid UTF-8",
       );
-      const path = dir + entry;
       if (path === ".git") continue;
       check(found.size < maxFiles, "Worktree exceeds the file limit");
       const absolute = join(root, path);
@@ -69,9 +75,11 @@ export function files(
       if (stat.isDirectory()) inspect?.(Buffer.from(path));
       // Keep directories out, but never ignore a nested repository.
       if (stat.isDirectory() && (whole || entry !== ".git")) walk(path + "/");
-      else if (stat.isSymbolicLink())
-        found.set(path, { kind: "link", mark: readlinkSync(absolute) });
-      else if (!stat.isFile() || (stat.nlink !== 1 && !whole))
+      else if (stat.isSymbolicLink()) {
+        const mark = readlinkSync(absolute);
+        inspectName?.(mark);
+        found.set(path, { kind: "link", mark });
+      } else if (!stat.isFile() || (stat.nlink !== 1 && !whole))
         found.set(path, { kind: "other", mark: "" });
       else {
         const fd = openSync(
@@ -202,10 +210,18 @@ export class Worktree {
           violations.add("CREDENTIAL_IN_FILES");
     };
     restoreAccess(this.path);
-    const after = files(this.path, inspect);
-    for (const [path, item] of after) {
-      inspect(path);
-      if (item.kind === "link") inspect(item.mark);
+    let after: Map<string, Item>;
+    try {
+      after = files(this.path, inspect, { inspectName: inspect });
+    } catch (error) {
+      // A later unreadable entry cannot erase a confirmed credential alert.
+      if (!violations.has("CREDENTIAL_IN_FILES")) throw error;
+      return {
+        files: null,
+        violations: ["CREDENTIAL_IN_FILES"],
+        scanned: false,
+        diff: null,
+      };
     }
     const scanned = ![...after.values()].some((i) => i.kind === "other");
     const changes: Change[] = [];

@@ -104,7 +104,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Host diagnostics | ✅ Specialist model recommendations | ✅ ASK preview |
 | ✅ Agent capabilities | 🟡 Model routing | ✅ Prompt optimization preview |
 | 🟡 Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
-| ✅ Contained agent runs | ✅ Agent spending consent | ✅ Reviewed file list for agents |
+| 🟡 Contained agent runs | ✅ Agent spending consent | ✅ Reviewed file list for agents |
 
 ### Knowledge & Continuous Learning
 
@@ -195,6 +195,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Approval tracking | ✅ Capability restrictions | ⬜ Device passkeys |
 | ⬜ Grant epochs | ✅ Native process sandboxing | ⬜ Architecture Guardian |
 | | | ✅ Shared credential formats |
+| | | 🟡 Worktree credential alerts |
 | 🟡 Git revision visibility | | 🟡 Private folder hidden from Git |
 
 </details>
