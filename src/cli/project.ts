@@ -1,3 +1,4 @@
+import { withoutCommits } from "../governance/commits.js";
 import { installExtension } from "../intelligence/registry.js";
 import { replay } from "../control-api/state.js";
 import { enforce } from "../governance/index.js";
@@ -199,10 +200,15 @@ export async function projectCommand({
     // Before the reference check, so a missing link shows as a gap.
     if (command === "intent history") {
       const { intentHistory } = await import("../assurance/history.js");
-      const view = recorded(db, () => intentHistory(db, mission));
+      const { historyText } = await import("./intent.js");
+      // The history can include successor missions, so its scope is aggregate.
+      const view = withoutCommits(
+        db,
+        recorded(db, () => intentHistory(db, mission)),
+      );
       settled();
       if (v.json || view.status === "BLOCKED") return view;
-      console.log((await import("./intent.js")).historyText(view));
+      console.log(historyText(view));
       if (view.status !== "OBSERVED") process.exitCode = 2;
       return;
     }
@@ -561,7 +567,7 @@ export async function projectCommand({
           ...copies,
         };
         check(inspect() === policy, "Stale mission policy");
-        return result;
+        return withoutCommits(db, result, mission);
       }
       case "mission summary": {
         const { checkSummary, missionSummary } =
@@ -616,7 +622,11 @@ export async function projectCommand({
       }
       case "checkpoint list":
         enforce(db, "mission.inspect", mission, { mission });
-        return by("Checkpoint").filter((c) => c.spec.mission === mission);
+        return withoutCommits(
+          db,
+          by("Checkpoint").filter((c) => c.spec.mission === mission),
+          mission,
+        );
       case "runbook migrate": {
         if (!execute)
           return {
@@ -654,7 +664,10 @@ export async function projectCommand({
         return db.index();
       case "runbook status":
         enforce(db, "mission.inspect", "journal");
-        return { sequence: db.seq, missions: by("Mission") };
+        return withoutCommits(db, {
+          sequence: db.seq,
+          missions: by("Mission"),
+        });
       case "runbook append":
         return execute ? append(db, valid(input())) : { status: "DRY_RUN" };
       case "runbook export":
@@ -669,11 +682,14 @@ export async function projectCommand({
         return (await import("../quality/index.js")).gates(records, db.events);
       case "report executive":
       case "report technical":
-        return (await import("./reports.js")).report(
+        return withoutCommits(
           db,
-          records,
-          summary.unverified,
-          command === "report technical",
+          (await import("./reports.js")).report(
+            db,
+            records,
+            summary.unverified,
+            command === "report technical",
+          ),
         );
       case "verify":
         return (await import("./evidence.js")).verifyRun(

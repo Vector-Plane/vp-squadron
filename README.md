@@ -70,7 +70,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Progress | Context | Handoff |
 | --- | --- | --- |
-| ✅ Checkpoint history | 🟡 Context management | 🟡 Session handoff bundles |
+| 🟡 Checkpoint history | 🟡 Context management | 🟡 Session handoff bundles |
 | 🟡 Mission recovery | ✅ Context limit alerts | ⬜ Cross-node handoff |
 | ✅ Source drift checks on resume | 🟡 Intent change proposals | 🟡 Interrupted claim reconciliation |
 | ⬜ Continuous operation profiles | ✅ Preventive context handoff | ✅ Automatic mission continuation |
@@ -246,9 +246,9 @@ You can use any of these tools independently. No native integration is required.
 | Analysis | Validation | Evidence |
 | --- | --- | --- |
 | 🟡 Digital Twin | ✅ Validation plan preview | ✅ Mission passport preview |
-| ✅ Impact analysis | ✅ Requirements tracing | ✅ Evidence reports |
+| ✅ Impact analysis | ✅ Requirements tracing | 🟡 Evidence reports |
 | ✅ Intent inspection | 🟡 Quality gates | ⬜ Flight Recorder |
-| ✅ Intent history | | |
+| 🟡 Intent history | | |
 
 ### Usage & Resource Intelligence
 
