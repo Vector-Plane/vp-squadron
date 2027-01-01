@@ -471,6 +471,18 @@ function onlyInterrupts(prior: Entry | undefined, record: Entry) {
 
 const resumable = new Set(["RUNNING", "SUSPENDED", "BLOCKED", "VERIFYING"]);
 
+// A pause can be recorded in the same cut as a terminal task failure.
+export const taskBlocksResume = (task: Data) =>
+  task.state === "BLOCKED" || attemptMissing(task);
+
+export function hasBlockedTask(records: Records, mission: string) {
+  const base = "missions/" + mission + "/";
+  const graph = records.get(base + "dag.yaml")?.spec as Graph;
+  return graph.tasks.some(({ id }) =>
+    taskBlocksResume(records.get(base + "tasks/" + id + ".yaml")?.spec ?? {}),
+  );
+}
+
 // The only rule for whether an explicit resume can continue a mission. Leases,
 // open receipts, policy and budget are separate admission checks.
 function resumeRefusal(records: Records, mission: string, checkpoint: string) {
@@ -478,12 +490,7 @@ function resumeRefusal(records: Records, mission: string, checkpoint: string) {
   const get = (key: string) => records.get(base + key + ".yaml")?.spec;
   if (!resumable.has(get("mission")?.state)) return "MISSION_STATE";
   if (!["CONSISTENT", "INTERRUPTED"].includes(checkpoint)) return "CHECKPOINT";
-  const { tasks } = get("dag") as Graph;
-  const stuck = (task: Data) =>
-    task.state === "BLOCKED" || attemptMissing(task);
-  return tasks.some((t) => stuck(get("tasks/" + t.id) ?? {}))
-    ? "TASK_BLOCKED"
-    : null;
+  return hasBlockedTask(records, mission) ? "TASK_BLOCKED" : null;
 }
 
 // A safety stop can be recorded before the mission reaches BLOCKED.
@@ -558,6 +565,7 @@ export function continuityView(db: View) {
         ? "INTERRUPTED"
         : recorded;
     const pending = commands.get(mission) ?? 0;
+    const refusal = resumeRefusal(db.records, mission, status);
     const nextAction = pending
       ? "CHECK_COMMAND_RECEIPTS"
       : state === "PLANNING" && !last
@@ -566,7 +574,8 @@ export function continuityView(db: View) {
           ? "RECONCILE_CHECKPOINT"
           : state === "FINISHED"
             ? "REVIEW_EVIDENCE"
-            : state === "BLOCKED" ||
+            : refusal === "TASK_BLOCKED" ||
+                state === "BLOCKED" ||
                 (state === "SUSPENDED" && exposureRecorded(db.records, mission))
               ? "REVIEW_BLOCKER"
               : state === "SUSPENDED"
@@ -580,7 +589,7 @@ export function continuityView(db: View) {
         reason: cp && phases.has(cp.reason) ? cp.reason : null,
       },
       unresolvedCommands: pending,
-      resumeRefusal: resumeRefusal(db.records, mission, status),
+      resumeRefusal: refusal,
       nextAction,
       independentAcceptance: "UNKNOWN",
       externalEffects: !runsOf(known, mission).length

@@ -7,7 +7,12 @@ import {
   type Confirmation,
   type Screen,
 } from "../domain/confirmation.js";
-import { importedThrough, openRuns, suspension } from "../domain/continuity.js";
+import {
+  hasBlockedTask,
+  importedThrough,
+  openRuns,
+  suspension,
+} from "../domain/continuity.js";
 import {
   isAgentTask,
   runPath,
@@ -78,6 +83,8 @@ export type DeliveryPhase =
   | "COMMITTED";
 export interface AutonomyState {
   phase: Phase;
+  // A suspended mission keeps the actual pause origin even if it cannot resume.
+  taskBlocked?: boolean;
   // A task has all its inputs, and no hold or limit stops it.
   ready: boolean;
   // What the operator has not answered. Each holds its task, the dependents and
@@ -158,6 +165,8 @@ const found = <K extends string>(table: Record<K, Outcome>, key: K): Outcome =>
 
 function outcome(state: AutonomyState): Outcome {
   const { phase, ready, holds, barred, limits, delivery } = state;
+  if (state.taskBlocked && (phase === "WAITING" || phase === "PAUSED"))
+    return { stop: "MISSION_BLOCKED" };
   const finished = phase === "FINISHED";
   const base: Outcome = !finished
     ? found(phases, phase)
@@ -641,7 +650,19 @@ export class MissionAutonomy {
     const view = this.sources.delivery?.() ?? null;
     if (view?.refusal) limits.push(...wide(view.refusal));
     const delivery = view?.phase ?? null;
-    return { phase, ready, holds, barred, limits, delivery, refused, view };
+    const taskBlocked =
+      state === "SUSPENDED" && hasBlockedTask(db.records, mission);
+    return {
+      phase,
+      taskBlocked,
+      ready: ready && !taskBlocked,
+      holds,
+      barred,
+      limits,
+      delivery,
+      refused,
+      view,
+    };
   }
   private agentStart(graph: Graph) {
     const { agents } = this.sources;

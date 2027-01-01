@@ -229,6 +229,16 @@ const outcomes = {
     "REVIEW_BLOCKER",
     "The mission stopped as blocked and will not continue by itself. Review its reason and evidence in mission status. A blocked task needs a new mission ID.",
   ],
+  TASK_BLOCKED: [
+    "REVIEW_REQUIRED",
+    "REVIEW_BLOCKER",
+    "A task is blocked or its attempt ID is missing. Review the reason and evidence in mission status. Resolve the blocker before planning a new mission ID.",
+  ],
+  LOGIN_LEAKED: [
+    "REVIEW_REQUIRED",
+    "REVIEW_BLOCKER",
+    "Replace the exposed credential outside Squadron. Review mission status and outstanding costs before recovery. New consent cannot reopen this attempt.",
+  ],
   QUEUE_ORPHANED: [
     "REVIEW_REQUIRED",
     "REVIEW_ORPHANED_QUEUE",
@@ -369,10 +379,12 @@ const calm = new Set<string>([
   "PROGRESSING",
 ]);
 
-// Reasons whose next step can be a resume.
-const resumable = new Set<string>([
+// Reasons where an imported receipt must be settled before the next step.
+const settleBeforeAdvice = new Set<string>([
   "MISSION_PAUSED",
   "MISSION_WAITING",
+  "TASK_BLOCKED",
+  "LOGIN_LEAKED",
   "PLAN_RULES_CHANGED",
   "RECOVERY_INTERRUPTED",
   "LEASE_EXPIRED",
@@ -1018,6 +1030,70 @@ function assessDeliveries({ records, writer }: Journal, now: number) {
   return findings;
 }
 
+// Standalone counterpart of resumeRefusal in domain/continuity. Check every
+// planned task before reporting a blocker: inconsistent records take priority.
+const taskStates = new Set([
+  "PENDING",
+  "READY",
+  "ASSIGNED",
+  "IN_PROGRESS",
+  "RETRYING",
+  "IMPLEMENTED",
+  "REVIEWING",
+  "REMEDIATING",
+  "VERIFYING",
+  "VERIFIED",
+  "COMPLETED",
+  "BLOCKED",
+]);
+
+function pausedBlocker({ records }: Journal, mission: string) {
+  const base = "missions/" + mission + "/";
+  const dag = records.get(base + "dag.yaml");
+  const tasks = dag?.spec?.tasks;
+  if (
+    dag?.kind !== "DAG" ||
+    !Array.isArray(tasks) ||
+    !tasks.length ||
+    tasks.length > 100
+  )
+    return "MISSION_UNREADABLE";
+  const seen = new Set<string>();
+  let blocked = false;
+  let exposed = false;
+  for (const task of tasks) {
+    const id = task?.id;
+    if (
+      typeof id !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(id) ||
+      seen.has(id)
+    )
+      return "MISSION_UNREADABLE";
+    seen.add(id);
+    const row = records.get(base + "tasks/" + id + ".yaml");
+    const spec = row?.spec;
+    if (
+      row?.kind !== "Task" ||
+      !spec ||
+      spec.mission !== mission ||
+      spec.task !== id ||
+      !taskStates.has(spec.state)
+    )
+      return "MISSION_UNREADABLE";
+    if (
+      spec.state === "BLOCKED" ||
+      (["ASSIGNED", "IN_PROGRESS"].includes(spec.state) && !spec.attemptId)
+    )
+      blocked = true;
+    if (
+      spec.reason === "LOGIN_LEAKED" &&
+      ["REVIEWING", "VERIFYING", "RETRYING", "IMPLEMENTED"].includes(spec.state)
+    )
+      exposed = true;
+  }
+  return blocked ? "TASK_BLOCKED" : exposed ? "LOGIN_LEAKED" : null;
+}
+
 function assessMissions(
   journal: Journal,
   supervisor: Reply,
@@ -1043,22 +1119,32 @@ function assessMissions(
         mission,
         deadline,
         idleSince,
-        settle: unsettled.has(name) && resumable.has(reason),
+        settle: unsettled.has(name) && settleBeforeAdvice.has(reason),
       });
     const claimed = claim?.mission === name;
     if (state === "SUSPENDED") {
       const recorded = journal.records.get(
         "missions/" + name + "/sessions/" + session + ".yaml",
-      )?.spec.state;
-      if (recorded === "PAUSED")
+      );
+      if (recorded?.spec?.state === "PAUSED") {
+        const blocker =
+          !mission ||
+          typeof session !== "string" ||
+          !session ||
+          recorded.kind !== "Session" ||
+          recorded.spec.mission !== name ||
+          recorded.spec.session !== session
+            ? "MISSION_UNREADABLE"
+            : pausedBlocker(journal, name);
         add(
-          reason === "PLAN_RULES_CHANGED"
-            ? reason
-            : lastCheckpoint(journal, name)?.suspension === "WAITING"
-              ? "MISSION_WAITING"
-              : "MISSION_PAUSED",
+          blocker ??
+            (reason === "PLAN_RULES_CHANGED"
+              ? reason
+              : lastCheckpoint(journal, name)?.suspension === "WAITING"
+                ? "MISSION_WAITING"
+                : "MISSION_PAUSED"),
         );
-      else if (claimed && held) add("ADMISSION");
+      } else if (claimed && held) add("ADMISSION");
       else add("RECOVERY_INTERRUPTED");
     } else if (state === "RUNNING" || state === "VERIFYING") {
       // A restarted supervisor waits out the lease of its dead predecessor.

@@ -1,5 +1,5 @@
 import { discover } from "../discovery/index.js";
-import { openRuns } from "../domain/continuity.js";
+import { openRuns, taskBlocksResume } from "../domain/continuity.js";
 import type { Change, MissionJournal } from "../domain/journal.js";
 import type { Data } from "../domain/record.js";
 import { transition, type Task } from "../graph/index.js";
@@ -12,6 +12,8 @@ import { SlotClock, type Vacancy } from "./refill.js";
 // Why a mission is suspended when its plan no longer holds. The standalone
 // observer in recovery/watch reads the same text.
 export const rulesChanged = "PLAN_RULES_CHANGED";
+const reviewBlocker =
+  "Review the blocked task and reconcile outstanding effects before planning a new mission ID.";
 
 // The states that begin work on a task. The second one repeats a reviewed run.
 export const starts = new Set(["IN_PROGRESS", "REMEDIATING"]);
@@ -224,7 +226,9 @@ export class MissionSession {
           next:
             completed.length === graph.tasks.length
               ? "review"
-              : "reconcile and resume",
+              : attempts.some(taskBlocksResume)
+                ? reviewBlocker
+                : "reconcile and resume",
         },
         "CHECKPOINT_CREATED",
       );
@@ -297,10 +301,13 @@ export class MissionSession {
     suspension: "PAUSED" | "WAITING",
     end?: { reason: string; next: string },
   ) {
+    const blocked = this.admitted.graph.tasks.some((t) =>
+      taskBlocksResume(this.task(t)),
+    );
     this.checkpoint(
       "PAUSED",
       [
-        this.move("SUSPENDED", end),
+        this.move("SUSPENDED", blocked ? { ...end, next: reviewBlocker } : end),
         this.track("PAUSED"),
         this.admitted.funds.update("SUSPENDED"),
       ],
