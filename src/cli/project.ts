@@ -243,7 +243,7 @@ export async function projectCommand({
     if (assuranceRoute || (command === "mission plan" && args.dry))
       try {
         const { assurance } = await import("../assurance/index.js");
-        return await owner((confirmation) =>
+        const answer = await owner((confirmation) =>
           assurance(
             db,
             command === "mission plan" ? "mission simulate" : command,
@@ -252,6 +252,9 @@ export async function projectCommand({
             agents.tasks,
           ),
         );
+        return command === "approval status"
+          ? withoutCommits(db, answer)
+          : answer;
       } catch (error) {
         throw revoking ? await unrevoked(error) : error;
       }

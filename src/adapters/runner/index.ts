@@ -24,6 +24,7 @@ import {
   type CostWarning,
 } from "./decision-screens.js";
 import { holder, keptCopies, listCopies, uncommitted } from "./copies.js";
+import { withoutCommits } from "../../governance/commits.js";
 export { unknownCopies } from "./copies.js";
 import { escaped, execute, loginSecrets, prepare } from "./execution.js";
 import { findingsOf, inspection, inspectionCost } from "./inspection.js";
@@ -519,7 +520,7 @@ export async function agentCopies(root: string, _: Data, home: Homes) {
       return {
         version: 1,
         status: "REPORTED",
-        copies: listCopies(ledger, place),
+        copies: withoutCommits(db, listCopies(ledger, place)),
       };
     },
   );

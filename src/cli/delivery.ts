@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Confirmation } from "../domain/confirmation.js";
 import type { Data } from "../domain/record.js";
+import { withoutCommits } from "../governance/commits.js";
 import { escaped } from "../delivery/checks.js";
 import {
   checkDelivery,
@@ -226,7 +227,8 @@ export async function deliveryCommand(
       case "delivery discard":
         return discardDelivery(db, home, request);
       default:
-        return deliveryStatus(db, v.id);
+        // The filter selects records. It cannot narrow the policy scope.
+        return withoutCommits(db, deliveryStatus(db, v.id));
     }
   };
   const result = await act();
