@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, extname } from "node:path";
 import { Consent } from "../adapters/runner/consent.js";
 import { active, RunLedger, unresolved } from "../adapters/runner/ledger.js";
@@ -9,7 +9,7 @@ import { isGuided } from "../domain/chat.js";
 import { commandPhase, openCommand } from "../domain/continuity.js";
 import { loadBundle, yaml } from "../domain/record.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
-import { orphanedQueues } from "../recovery/watch.js";
+import { orphanedQueues, supervisors } from "../recovery/watch.js";
 import { journalCustody } from "../storage/custody.js";
 import { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
@@ -58,14 +58,6 @@ const blocker = (
 // The project is written so that a shell reads it as one word.
 const release = (project: string, run: string) =>
   `cd '${project.replaceAll("'", "'\\''")}' && squadron agents release --id ${run} --execute`;
-
-// Every supervisor holds an abstract address that the kernel drops on exit.
-function supervisors() {
-  const table = readFileSync("/proc/net/unix", "utf8");
-  return new Set(
-    [...table.matchAll(/@squadron-maestro-([0-9a-f]{64})$/gm)].map((m) => m[1]),
-  );
-}
 
 // The name and layout belong to maestro/queue. An unknown layout is refused.
 function queueFile(root: string, state: string, db: Journal) {

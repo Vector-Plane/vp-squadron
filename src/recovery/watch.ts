@@ -3,6 +3,9 @@
 // silence it. It never writes, signals, claims, renews, repairs or restarts.
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  openSync,
+  readSync,
   lstatSync,
   readdirSync,
   readFileSync,
@@ -24,6 +27,71 @@ import {
   store,
   verifyEvent,
 } from "./inspect.js";
+
+// Shared by standalone recovery and update preflight. An occupied address
+// blocks a second start, but says nothing about the identity of its holder.
+const socketHeader = /^Num +RefCount +Protocol +Flags +Type +St +Inode +Path$/;
+const socketRow =
+  /^(?:[0-9a-f]{8}|[0-9a-f]{16}): [0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{4} [0-9A-F]{2} +[0-9]{1,20}(?: ([^\n]*))?$/;
+const address = /^@squadron-maestro-([0-9a-f]{64})$/;
+const nameBytes = 108;
+
+// Linux socket paths are byte strings and can contain line breaks. Preserve
+// byte lengths and stop on an incomplete or oversized table. No partial result
+// can establish absence.
+function* socketLines() {
+  const buffer = Buffer.alloc(64 * 1024);
+  const fd = openSync("/proc/net/unix", "r");
+  let tail = "";
+  let left = 16 * 1024 * 1024;
+  try {
+    for (;;) {
+      const size = readSync(fd, buffer, 0, buffer.length, null);
+      if (!size) break;
+      left -= size;
+      if (left < 0) throw Error("Socket table too large");
+      const parts = (tail + buffer.toString("latin1", 0, size)).split("\n");
+      tail = parts.pop()!;
+      if (tail.length > 256) throw Error("Unknown socket row");
+      yield* parts;
+    }
+    if (tail) throw Error("Incomplete socket table");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function supervisors(): Set<string> {
+  const projects = new Set<string>();
+  let started = false;
+  let name: string | undefined;
+  function finishRow() {
+    const match = name && address.exec(name);
+    if (match) projects.add(match[1]);
+  }
+  for (const line of socketLines()) {
+    if (!started) {
+      if (!socketHeader.test(line)) throw Error("Unknown socket table");
+      started = true;
+      continue;
+    }
+    const fields = socketRow.exec(line);
+    if (fields) {
+      finishRow();
+      name = fields[1];
+    } else {
+      // A name may imitate a row fragment. Only count a complete address
+      // following the kernel columns, never a suffix of another socket name.
+      if (name === undefined || /^[0-9a-f]+:/i.test(line))
+        throw Error("Unknown socket row");
+      name += "\n" + line;
+    }
+    if (name && name.length > nameBytes) throw Error("Invalid socket name");
+  }
+  if (!started) throw Error("Missing socket table");
+  finishRow();
+  return projects;
+}
 
 const interval = 5000;
 const replyLimit = 5000;
@@ -679,11 +747,10 @@ class Supervisor {
   close() {
     this.request?.socket?.destroy();
   }
-  // The guard address belongs to a live process and disappears on a crash.
+  // Occupancy alone cannot identify a serving peer or authorize a takeover.
   private missing(): Reply {
     try {
-      const guard = "@squadron-maestro-" + sha(this.root);
-      const live = readFileSync("/proc/net/unix", "utf8").includes(guard);
+      const live = supervisors().has(sha(this.root));
       return silent(live ? "UNREACHABLE" : "ABSENT");
     } catch {
       return silent("UNREACHABLE");

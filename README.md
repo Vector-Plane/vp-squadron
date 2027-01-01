@@ -274,7 +274,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Linux archive inspection | ✅ Installation planning | 🟡 Release readiness |
 | ✅ Candidate packaging | ✅ Update and rollback | ✅ Software bill of materials |
-| ✅ Update preflight | 🟡 Release channels | 🟡 Signed release records |
+| 🟡 Update preflight | 🟡 Release channels | 🟡 Signed release records |
 | | 🟡 Release withdrawal | |
 | ⬜ Signed installers | ✅ Uninstall planning | ⬜ Platform certification |
 
