@@ -267,11 +267,17 @@ export async function projectCommand({
             readProposal(runDirectory(homes().data, db.root, run), expected),
         ),
       );
-      if (command !== "lesson evidence" || v["run-id"]) return result;
+      if (command === "lesson list") return withoutCommits(db, result);
+      if (command !== "lesson evidence") return result;
+      if (v["run-id"]) return withoutCommits(db, result);
       const { lessonCandidates } = await import("../distillation/index.js");
       const { sensitive } = await import("../adapters/ask.js");
       const withhold = (text: string) => sensitive.test(text);
-      return { ...result, ...lessonCandidates(db, mission, withhold) };
+      return withoutCommits(
+        db,
+        { ...result, ...lessonCandidates(db, mission, withhold) },
+        mission,
+      );
     }
     if (command.startsWith("schedule ")) {
       const { scheduleCommand } = await import("../maestro/schedules.js");
