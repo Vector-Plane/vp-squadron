@@ -232,6 +232,8 @@ export function runScreen<T>(view: View<T>) {
         suspended = false;
         stdin.setRawMode(false);
         enter();
+        // The project or permission may have changed during suspension.
+        view.tick?.();
         paint();
       });
     const timer = setInterval(

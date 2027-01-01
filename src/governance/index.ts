@@ -96,12 +96,12 @@ const schema = lazySchema(
     readFileSync(pkg + "schemas/governance-policy.schema.json", "utf8"),
   ),
 );
+export function policyFile(root: string) {
+  const file = safe(root, ".squadron/policies/governance.yaml");
+  return existsSync(file) ? file : pkg + "config/governance/policy.yaml";
+}
 function readPolicy(db: Snapshot) {
-  const file = safe(db.root, ".squadron/policies/governance.yaml");
-  const config = load(
-    existsSync(file) ? file : pkg + "config/governance/policy.yaml",
-  );
-  return validatePolicy(config);
+  return validatePolicy(load(policyFile(db.root)));
 }
 export function validatePolicy(config: unknown) {
   check(

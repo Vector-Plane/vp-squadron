@@ -231,7 +231,7 @@ export async function openWatch(root: string, first: Panel) {
           observed +
           "Read failed: " +
           feed.failure +
-          (feed.failure === "READER_STOPPED" ? ". Reopen." : ". Retrying."),
+          (feed.stopped ? ". Reopen." : ". Retrying."),
         tone: "warning",
       };
     if (!seen) return { text: "Reading the journal. Values are unknown." };

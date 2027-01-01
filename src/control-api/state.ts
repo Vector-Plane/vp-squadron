@@ -58,11 +58,19 @@ export function mayInspect(db: Journal) {
   );
 }
 // Only a caller that shows the facts of each task passes their reader.
-function missionProjection(db: Journal, records: Entry[], reader?: TaskReader) {
+type WriterObservation = { writer: ReturnType<Journal["writerStatus"]> };
+
+function missionProjection(
+  db: Journal,
+  records: Entry[],
+  reader?: TaskReader,
+  observed?: WriterObservation,
+) {
   const read = (name: string): Data =>
     db.records.get(name + ".yaml")?.spec ?? {};
   // Match only the current Maestro writer. Never expose its fence to clients.
-  const writer = db.writerStatus();
+  // An observed absence belongs to the same cut as the mission records.
+  const writer = observed ? observed.writer : db.writerStatus();
   // Reads the whole history, so only callers that show it pay for it.
   let view: ReturnType<typeof continuityView> | undefined;
   return records
@@ -271,6 +279,11 @@ export function observeStatus(db: Journal) {
 export function snapshot(db: Journal, after: number = 0) {
   if (!mayInspect(db)) throw Error("Aggregate access restricted by policy");
 
+  // The event prefix is append-only. An append across this read requires
+  // a fresh request. Keep disk and Git inspection outside the writer check.
+  db.current();
+  const observed = { writer: db.writerStatus() };
+  db.current();
   const records = [...db.records.values()];
   const by = (type: string) => records.filter((r) => r.kind === type);
   const read = (name: string): Data =>
@@ -306,6 +319,7 @@ export function snapshot(db: Journal, after: number = 0) {
     db,
     records,
     new TaskReader(db, label),
+    observed,
   ).map((mission) => ({
     ...mission,
     failure: ledger.current(mission.id),
@@ -550,9 +564,11 @@ export function observeProgress(
   db: Journal,
   after: number | null,
   limit: number,
+  observed?: WriterObservation,
 ) {
   return observation(db, (records) => {
-    const missions = missionProjection(db, records).map((mission) => {
+    const projected = missionProjection(db, records, undefined, observed);
+    const missions = projected.map((mission) => {
       const dag = db.records.get("missions/" + mission.id + "/dag.yaml");
       if (dag?.kind !== "DAG") return { ...mission, waves: null };
       // Positions in the task list. Raw task IDs never leave the projection.
