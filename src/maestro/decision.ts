@@ -136,9 +136,17 @@ export function pending(
       ...waits.subject,
       content: hash(reason),
     }));
-    const last = handovers(records, task.attemptId).at(-1);
+    const runs = handovers(records, task.attemptId);
+    const last = runs.at(-1);
+    // The writer numbers copies from one and closes each before the next.
+    // A tie must never let iteration order select a reservation.
     if (
-      (last && (!matchesAttempt(last) || !isGuided(last))) ||
+      runs.some(
+        (run, index) =>
+          run.handover !== index + 1 ||
+          !matchesAttempt(run) ||
+          (run !== last && run.status === "RESERVED"),
+      ) ||
       (task.run != null && task.run !== last?.run)
     )
       return missingRun();

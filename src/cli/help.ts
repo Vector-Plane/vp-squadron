@@ -83,7 +83,8 @@ cd into the approved workspace first. --target must be an existing descendant or
   agents copies                        separate working copies, their owner and expiry
   agents chat --mission ID [--client claude-code|copilot|cursor] [--execute]
     Prepare a separate copy of the task that waits for an editor chat, and a sentence with
-    a key to paste there. Repeating it in time gives another key. Nothing is enforced there.
+    a key to paste there. Renewal requires a current, eligible reservation before expiry.
+    The editor chat is not sandboxed by Squadron.
     The chat reads the task and returns its work through mcp serve --chat RUN, which the
     copy already names. Decide on the returned diff with mission decide.
   agents release --id RUN [--execute]  end that hand-over and keep its copy
@@ -102,7 +103,7 @@ cd into the approved workspace first. --target must be an existing descendant or
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
   mission pause --cancel-agents        end a running agent call. Its cost can stay unknown
   mission decide --mission ID --task TASK [--answer KEY [--reason TEXT] --digest SHA256 --execute]
-    Show or answer what a held task waits for. Then use mission resume,
+    Show or answer what a held task waits for. If eligible, use mission resume
     unless a mission advance with --wait is open. With reject or retry of a diff, --reason
     records one line of up to 200 characters. Never put a secret in it.
   mission autonomy --mission ID [--mode ASSISTED|CONTINUOUS] [--execute] [--confirm DIGEST]

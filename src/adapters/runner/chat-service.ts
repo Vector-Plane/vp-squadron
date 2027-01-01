@@ -166,6 +166,7 @@ export class ChatService implements ToolServer {
   #holder(runs: ProjectRuns, key: string): Data {
     const spec = runs.ledger.find(this.run);
     return spec?.execution === guided.execution &&
+      spec.run === this.run &&
       spec.keyDigest &&
       spec.keyDigest === digest(key)
       ? spec
@@ -179,7 +180,15 @@ export class ChatService implements ToolServer {
     if (typeof allowed === "string") return refuse(allowed);
     const [refusal] = allowed.blockers;
     if (refusal) return refuse(refusal);
-    if (work.request.attemptId !== spec.attemptId) return refuse("RUN_CLOSED");
+    // The ledger and the ordered handovers share this journal cut. An old
+    // receipt can still be read, but only the current copy can do new work.
+    if (
+      work.request.mission !== spec.mission ||
+      work.task.id !== spec.task ||
+      work.request.attemptId !== spec.attemptId ||
+      work.runs.at(-1) !== spec
+    )
+      return refuse("RUN_CLOSED");
     return { ...work, allowed };
   }
   #take(key: string) {

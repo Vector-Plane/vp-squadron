@@ -329,7 +329,9 @@ agent:
 
 `POLICY_DENY` also applies when the policy denies `mcp.read`, because the chat reads its task through a tool.
 
-After `mission run` the task waits with `hold: CHAT` and `CHAT_WORK`. Independent tasks continue. Dependents and later writers of the same files wait. When nothing else can run, the mission is `SUSPENDED` and its clock stops. A resume does not repeat or charge anything for this task. To give it up, answer `reject` with `mission decide`, then use `mission resume`. The mission ends as `BLOCKED`, and an open hand-over ends in the same record.
+After `mission run` the task waits with `hold: CHAT` and `CHAT_WORK`. Independent tasks continue. Dependents and later writers of the same files wait. When nothing else can run, the mission is `SUSPENDED` and its clock stops. A resume does not repeat or charge anything for this task. To give it up, answer `reject` with `mission decide`. If the mission can resume, use `mission resume` to apply the answer. The mission ends as `BLOCKED`, and an open hand-over ends in the same record.
+
+If another task has already blocked the mission, the answer stays recorded. Check `mission status` and release any open reservation. Only the current hand-over can supply task text or return new work. If the records disagree about which copy is current, stop and reconcile them before continuing. Reading a recorded return does not submit the work again.
 
 ```sh
 squadron agents chat --mission NAME --client claude-code
@@ -341,7 +343,7 @@ squadron agents release --id RUN --execute
 
 The key is shown once, and the journal keeps only its digest. It prevents mistakes, not an attack: whoever reads the conversation reads the key. Repeat the command before the time is over to get another key or to move the task to another chat. The copy and the work in it stay, and the earlier key stops working. If a command stops halfway, repeat it.
 
-The time is `maxMinutes` from the first hand-over, and a repeat does not extend it. The end of the time deletes nothing and offers nothing by itself. Use `agents release` to end a hand-over at any moment. It works without the opt-in, the consent or an open mission. The copy stays until `agents clean`, and the task can be handed over again. `mission status`, `mission decide` and `agents copies` show how far it is.
+The time is `maxMinutes` from the first hand-over, and a repeat does not extend it. The end of the time deletes nothing and offers nothing by itself. Use `agents release` to end a hand-over at any moment. It works without the opt-in, the consent or an open mission. The copy stays until `agents clean`. A new hand-over requires an eligible task and mission. `mission status`, `mission decide` and `agents copies` show how far it is.
 
 | Refusal of `agents chat`                   | Meaning                                                                        |
 | ------------------------------------------ | ------------------------------------------------------------------------------ |
@@ -352,7 +354,7 @@ The time is `maxMinutes` from the first hand-over, and a repeat does not extend 
 | `MCP_CONFIG_CHANGED`                       | The tool file is not as Squadron wrote it. Restore it or use `agents release`. |
 | `COPIES_TO_CLEAN`                          | Three copies of this task are left. Review them, then `agents clean`.          |
 | `LOCK_CHANGED`, `BASE_REVISION_CHANGED`    | The mission could not be resumed with the current rules or commit.             |
-| `GIVEN_UP`                                 | You already answered `reject`. Use `mission resume`.                           |
+| `GIVEN_UP`                                 | You answered `reject`. Check `mission status` before resuming.                 |
 
 The copy names one local MCP server for this hand-over, `squadron mcp serve --chat RUN --target PROJECT`, with two tools. `task_take` gives the text of the task and changes nothing. `task_return` reads the copy once, judges those bytes and records the diff for you. Both ask for the key and check the opt-in, the consent, the policy and the mission again. The plain `mcp serve` does not have these tools. No tool can reserve, release, accept, resume or apply.
 
@@ -362,12 +364,12 @@ The copy names one local MCP server for this hand-over, `squadron mcp serve --ch
 | `NOTHING_CHANGED`        | No file changed yet. Nothing is recorded.                                                                                                                                                           |
 | `REVIEW_REQUIRED`        | The diff is stored and waits for your answer.                                                                                                                                                       |
 | `ALREADY_RETURNED`       | The same result again. A later change of the copy has no effect.                                                                                                                                    |
-| `REJECTED`, `NO_CHANGES` | The time was over and the copy had a problem or no change. The task is offered again.                                                                                                               |
+| `REJECTED`, `NO_CHANGES` | The time was over and the copy had a problem or no change. Check eligibility before a new hand-over.                                                                                                               |
 | `REFUSED`                | The code says why, for example `KEY_NOT_ACCEPTED`, `GIVEN_UP`, `JOURNAL_BUSY` or `CHAT_TEXT_CHANGED`, when the prompt or a lesson is not what was handed over. Nothing is recorded.                 |
 
 A return checks the allowed and protected paths, files that the chat was not given, links and special files, names, sizes and known formats of secrets, also in UTF-16 text. Any text with the words `PRIVATE KEY` in capitals counts as a secret. New files in `.claude`, `.cursor` and `.vscode` stay out of the diff, and only their names are recorded. A changed tool file is refused. If it was deleted, the work can still be returned, because the key is what counts. Work that comes after the time can still be returned, and the decision says so.
 
-Decide with `mission decide`, then use `mission resume`. The answers are `accept` and `reject`. More work needs a new mission. A `--reason` with `reject` stays with your answer and in the handoff. No chat receives it. The screen says how the diff was made. While the project differs from the plan, `accept` is refused with `PROJECT_CHANGED` and `reject` works. An accepted diff is not applied to the project.
+Answer with `mission decide`. Use `mission resume` only when the mission can proceed. The answers are `accept` and `reject`. More work needs a new mission. A `--reason` with `reject` stays with your answer and in the handoff. No chat receives it. The screen says how the diff was made. While the project differs from the plan, `accept` is refused with `PROJECT_CHANGED` and `reject` works. An accepted diff is not applied to the project.
 
 The work of a chat is in no total and no limit. `agents usage`, `agents limit` and `agents allow` say so each time, because they cannot tell whether another project used a chat.
 
