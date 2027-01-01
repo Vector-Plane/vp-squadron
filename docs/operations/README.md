@@ -208,7 +208,8 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `MISSION_INTERRUPTED` | The last run ended without a result. Follow [Check a mission before resuming](#check-a-mission-before-resuming). |
 | `INTENT_NOT_APPROVED`, `INTENT_CHANGED` | Read `intent history --mission ID` and decide the request or its change. |
 | `POLICY_CHANGED`, `LOCK_CHANGED` | The mission keeps the policy, agent limits, prompts, skills and plugins of its plan. Consent to other limits does not change that. See [Rules that change during a run](#rules-that-change-during-a-run). |
-| `UNRESOLVED_COST`, `LOGIN_LEAKED`, `CONSENT_MISSING`, `POLICY_DENIED` | The whole mission stops. `refused` names each task and reason. Use `agents settle` or `agents allow`. No mode does it for you. |
+| `LOGIN_LEAKED` | The mission stops. Replace the exposed credential outside Squadron. Check `agents usage` and mission status. Settle any outstanding cost separately. Fresh consent cannot reopen the compromised attempt. |
+| `UNRESOLVED_COST`, `CONSENT_MISSING`, `POLICY_DENIED` | The whole mission stops. Review each task and reason in `refused`. Settle costs or review the applicable policy and consent before continuing. |
 | `REVIEW_DIFF`, `DECIDE` | Nothing else can run. Answer with `mission decide`, then use `mission advance` again. |
 | `CHAT_WORK` | Only the task of an [editor chat](../adapters/README.md#tasks-for-an-editor-chat) is left. No mode does it for you, and `--wait` does not wait for it. |
 | `COST_CEILING`, `OUT_OF_SCOPE`, `AGENT_UNAVAILABLE` | Only the tasks in `refused` are stopped, and nothing else can run. |

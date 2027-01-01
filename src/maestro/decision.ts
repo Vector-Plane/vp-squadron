@@ -173,6 +173,11 @@ export function pending(
   return on("RETRY", content, [...(again ? ["retry"] : []), "reject"]);
 }
 
+// Verification drops the hold, but an interrupted stop still needs attention.
+export const exposureStop = (waits: Pending | null, task?: Data) =>
+  (!!waits?.run && waits.reason === "LOGIN_LEAKED") ||
+  (task?.state === "VERIFYING" && task.reason === "LOGIN_LEAKED");
+
 // The work of a chat before and after the mission takes it in. Both give the same
 // subject, so the answer stays valid. A second attempt needs a new mission.
 const returned = (
@@ -405,6 +410,11 @@ export function decideTask(
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
     ...(loop ? { loop } : {}),
     ...{ digest: subject, answers: waits.answers, run: waits.run },
+    ...(exposureStop(waits)
+      ? {
+          next: "Replace the exposed login at its provider. Check agents usage for unsettled cost and mission status for recovery. New consent cannot reopen this attempt.",
+        }
+      : {}),
     ...(waits.reason.startsWith("INPUT_IMPORTED:")
       ? {
           next: "The diff was accepted before an import. Reject this task and repeat the work in a new mission",

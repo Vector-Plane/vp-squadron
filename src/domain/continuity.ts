@@ -486,6 +486,23 @@ function resumeRefusal(records: Records, mission: string, checkpoint: string) {
     : null;
 }
 
+// A safety stop can be recorded before the mission reaches BLOCKED.
+// Keep receipt and checkpoint recovery first. This hint grants no authority.
+function exposureRecorded(records: Records, mission: string) {
+  const base = "missions/" + mission + "/";
+  const graph = records.get(base + "dag.yaml")?.spec as Graph | undefined;
+  return graph?.tasks.some(({ id }) => {
+    const task = records.get(base + "tasks/" + id + ".yaml")?.spec;
+    // ASSIGNED can carry a project-wide refusal before any run was reserved.
+    return (
+      task?.reason === "LOGIN_LEAKED" &&
+      ["REVIEWING", "VERIFYING", "RETRYING", "IMPLEMENTED", "BLOCKED"].includes(
+        task.state,
+      )
+    );
+  });
+}
+
 // One ordered projection per read, including when the center lists many missions.
 export function continuityView(db: View) {
   const cut = new Map<string, Entry>();
@@ -549,10 +566,11 @@ export function continuityView(db: View) {
           ? "RECONCILE_CHECKPOINT"
           : state === "FINISHED"
             ? "REVIEW_EVIDENCE"
-            : state === "SUSPENDED"
-              ? "AWAIT_EXPLICIT_RESUME"
-              : state === "BLOCKED"
-                ? "REVIEW_BLOCKER"
+            : state === "BLOCKED" ||
+                (state === "SUSPENDED" && exposureRecorded(db.records, mission))
+              ? "REVIEW_BLOCKER"
+              : state === "SUSPENDED"
+                ? "AWAIT_EXPLICIT_RESUME"
                 : "CHECK_WRITER_AND_PROGRESS";
     return {
       schemaVersion: 1,

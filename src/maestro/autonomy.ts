@@ -21,7 +21,7 @@ import { audit, enforce, policy } from "../governance/index.js";
 import { dispatchPlan, type Graph } from "../graph/index.js";
 import { check, digest } from "../policies/files.js";
 import { AgentStart } from "./agent-start.js";
-import { answerTo, pending } from "./decision.js";
+import { answerTo, exposureStop, pending } from "./decision.js";
 import { Maestro } from "./index.js";
 import type { AdvanceSignal } from "./pause.js";
 import { rulesChanged } from "./session.js";
@@ -592,14 +592,20 @@ export class MissionAutonomy {
     const waiting = start?.held(false) ?? {};
     const reasonOf = (id: string) =>
       Object.hasOwn(waiting, id) ? waiting[id] : null;
+    const exposed = new Set<string>();
     const refused = order.flatMap(({ task }): Refused[] => {
       if (!isAgentTask(task) || done.has(task.id)) return [];
+      const record = this.spec("tasks/" + task.id);
+      if (exposureStop(pending(db.records, mission, task.id), record))
+        exposed.add(task.id);
       const first = reasonOf(task.id);
       const all = start?.blockers(task) ?? ["NO_AGENT_SUPPORT"];
       // A task in review needs no call, but a reason of the mission counts.
       const reasons = first
         ? [...new Set([first, ...all])]
         : all.filter((reason) => wide(reason).length);
+      if (exposed.has(task.id) && !reasons.includes("LOGIN_LEAKED"))
+        reasons.unshift("LOGIN_LEAKED");
       return reasons.length ? [{ task: task.id, reasons }] : [];
     });
     const holds: Hold[] = [],
@@ -618,7 +624,7 @@ export class MissionAutonomy {
     }
     let ready = false;
     for (const { task, after } of order) {
-      if (done.has(task.id)) continue;
+      if (done.has(task.id) || exposed.has(task.id)) continue;
       const waits = pending(db.records, mission, task.id);
       const calls = isAgentTask(task) && !!start?.needsCall(task);
       const reason = reasonOf(task.id);
