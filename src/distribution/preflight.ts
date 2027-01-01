@@ -18,7 +18,7 @@ import { readBounded, type Release } from "./archive.js";
 const maxProjects = 32;
 const advice = {
   SUPERVISOR_ACTIVE:
-    "Run squadron maestro drain --offline --execute in its project and wait for the supervisor to end.",
+    "Check squadron maestro status --offline and confirm ownership. Drain only your own supervisor with squadron maestro drain --offline --execute and wait for it to end. If ownership is unclear, keep the update blocked.",
   SUPERVISORS_UNREADABLE:
     "The list of local sockets is unavailable, so running supervisors cannot be excluded.",
   PROJECT_UNREADABLE:

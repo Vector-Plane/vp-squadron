@@ -150,6 +150,29 @@ The supervisor holds the schedule after `OCCURRENCE_BLOCKED`, `OUTCOME_UNKNOWN`,
 
 `schedule hold` pauses a schedule and `schedule end` retires it. History stays in the journal, so a name cannot be used again. Once either is recorded, nothing of that schedule starts, not even an occurrence that was already queued. Both are refused while a mission is running. To stop at once, use `maestro stop`, wait for it to end and repeat the command. It pauses the current mission and cancels all queued work. After `maestro stop` the queue is empty and free, but the paused occurrence stays open. Later occurrences of that schedule are skipped as `PREVIOUS_OPEN` until you resume that mission and it finishes. After a crash of the supervisor during an occurrence, the next supervisor holds its queue for review. Neither repeats the interrupted occurrence.
 
+## Foreground supervisor startup
+
+Run `squadron maestro serve --offline --execute` from the adopted project only when queued work may start. On Linux, the supervisor acquires the private file lock at `.squadron/maestro.lock` and the original project socket address before starting the queue. Older builds use the address alone. Another account can occupy it and prevent startup even when the file lock is free.
+
+Keep the project in a trusted owner directory on a local filesystem that supports file locking. Run all versions in the same Linux network namespace. Cross-version exclusion in separate namespaces, a hostile owner and shared storage across hosts are outside this protection. Mixed-version verification is pending.
+
+When startup reports `BLOCKED` with `outcome: NOT_STARTED`, the refusal applies to this launch. Another supervisor may still be running. Earlier builds may return a generic error.
+
+| Reason | Operator action |
+| --- | --- |
+| `SUPERVISOR_ADDRESS_IN_USE` | Confirm who owns the address. If another account holds it or ownership is unclear, leave it in place and contact the administrator. |
+| `SUPERVISOR_LOCK_HELD` | Check the existing supervisor. The presence of a lock file alone cannot identify its holder. |
+| `SUPERVISOR_LOCK_UNAVAILABLE` | Preserve the files. Have the project owner inspect directory ownership, permissions and storage before trying again. |
+
+Inspect the service from the same project.
+
+```sh
+squadron maestro status --offline --json
+squadron maestro doctor --offline --json
+```
+
+A missing reply does not prove the service stopped. Confirm ownership before draining your supervisor. Preserve the lock, locator, sockets, queue and journal. Never remove or rename them to clear contention, choose an alternate address to bypass the guard or signal an unidentified process.
+
 ## Large journals
 
 Nothing removes old events, so the supervisor and the read commands take longer as the journal grows. In local tests with two processor cores, the slowest answer took about 4 seconds in a project with about 10,000 events. With about 20,000 events and constant requests, one answer took 5.7 seconds when a mission started. An answer slower than five seconds makes `recovery watch` report `SUPERVISOR_UNRESPONSIVE` and `maestro doctor` report `BLOCKED`, although the supervisor is healthy. Repeat the reading before you act on it.

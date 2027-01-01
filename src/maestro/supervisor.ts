@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homes } from "../config/local.js";
 import type { AgentSupport } from "../domain/execution.js";
+import { LockHeld, ServiceLock } from "../storage/service-lock.js";
 import { InterruptedWrite } from "../storage/interrupted.js";
 import type { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
@@ -162,10 +163,61 @@ async function serve(
   // The queue has read the parser version. Load the parser now, so replacing
   // the installed packages cannot mix two versions while the service runs.
   (await import("../discovery/compiler.js")).compiler();
-  // A kernel-owned exclusive address disappears on crash. It accepts no
-  // commands. A separate per-launch private filesystem socket carries RPC.
-  const guard = createServer((socket) => socket.destroy());
-  await listen(guard, "\0squadron-maestro-" + digest(root));
+  // Older builds only hold the abstract address. Never substitute another
+  // address or infer who holds it. Keep both guards through RPC shutdown.
+  let lock: ServiceLock;
+  try {
+    lock = new ServiceLock(root, ".squadron/maestro.lock");
+  } catch (error) {
+    if (isFull(error)) throw error;
+    return contention(
+      error instanceof LockHeld
+        ? "SUPERVISOR_LOCK_HELD"
+        : "SUPERVISOR_LOCK_UNAVAILABLE",
+    );
+  }
+  try {
+    const guard = createServer((socket) => socket.destroy());
+    try {
+      await listen(guard, "\0squadron-maestro-" + digest(root));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EADDRINUSE")
+        return contention("SUPERVISOR_ADDRESS_IN_USE");
+      throw error;
+    }
+    try {
+      return await runQueue(root, state, locator, MissionQueue, agents);
+    } finally {
+      await new Promise<void>((done) => guard.close(() => done()));
+    }
+  } finally {
+    lock.close();
+  }
+}
+
+function contention(
+  reason:
+    | "SUPERVISOR_ADDRESS_IN_USE"
+    | "SUPERVISOR_LOCK_HELD"
+    | "SUPERVISOR_LOCK_UNAVAILABLE",
+) {
+  return {
+    status: "BLOCKED",
+    reason,
+    outcome: "NOT_STARTED",
+    nextAction: "CHECK_SUPERVISOR",
+    guidance:
+      "Run squadron maestro status --offline. Confirm ownership before draining your own supervisor. If ownership is unclear or the lock is unavailable, preserve the files and ask the project owner to inspect the private directory.",
+  };
+}
+
+async function runQueue(
+  root: string,
+  state: string,
+  locator: string,
+  Queue: typeof MissionQueue,
+  agents?: Agents,
+) {
   const key = randomUUID();
   const path = ".squadron/m-" + key + ".sock";
   let resolve!: () => void;
@@ -196,7 +248,7 @@ async function serve(
   server.maxConnections = 16;
   const drain = () => queue.stop();
   try {
-    queue = new MissionQueue(root, state, resolve, agents);
+    queue = new Queue(root, state, resolve, agents);
     await listen(server, path);
     atomic(locator, key);
     process.once("SIGINT", drain);
@@ -209,7 +261,6 @@ async function serve(
     process.off("SIGINT", drain);
     if (server.listening)
       await new Promise<void>((done) => server.close(() => done()));
-    guard.close();
   }
 }
 export async function supervise(

@@ -63,6 +63,7 @@ You can use any of these tools independently. No native integration is required.
 | | ✅ Supervisor command receipts | ✅ Explicit takeover after a crash |
 | 🟡 Orphaned queue notice | ✅ Supervisor requests during external writes | ✅ Orphan pairing key recovery |
 | ✅ Seen mark for mission failures | ✅ Empty slot alert | |
+| | 🟡 Supervisor ownership lock | |
 
 ### Mission Continuity Fabric
 
