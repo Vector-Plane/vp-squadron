@@ -179,8 +179,10 @@ function verifiedGraph(reg: Registry, g: Group, exporting = false) {
           direction: "UNVERIFIED",
         });
     }
-  const nodes = g.projects.map((p) => ({ ...p, ...views.get(p.id)!.info }));
-  return {
+  const nodesOf = (part: "info" | "shown") =>
+    g.projects.map((p) => ({ ...p, ...views.get(p.id)![part] }));
+  const nodes = nodesOf("info");
+  const graph = {
     workspace: g.workspace,
     nodes,
     links,
@@ -195,6 +197,7 @@ function verifiedGraph(reg: Registry, g: Group, exporting = false) {
     },
     ...order(g),
   };
+  return { graph, shown: { ...graph, nodes: nodesOf("shown") } };
 }
 function downstream(g: Group, id: string) {
   check(
@@ -217,7 +220,7 @@ function coordinate(
   const mission = slug(o.mission),
     name = hash([g.workspace, mission]).slice(0, 32),
     path = "workspace/runs/" + name + ".yaml";
-  const graph = verifiedGraph(state.reg, g);
+  const { graph, shown } = verifiedGraph(state.reg, g);
   check(
     graph.links.every((l) => l.status === "DOCUMENTED"),
     "Stale contract. Reconcile and replan",
@@ -257,7 +260,7 @@ function coordinate(
   });
   const plan = command === "workspace plan";
   check(plan || before, "Run workspace plan --mission NAME --execute first");
-  if (!execute) return { ...checkpoint("DRY_RUN"), graph };
+  if (!execute) return { ...checkpoint("DRY_RUN"), graph: shown };
   if (completed.length === steps.length || (plan && before)) return before;
   check(
     plan || command === "workspace resume" || !completed.length,
@@ -361,7 +364,7 @@ export async function workspace(
       existsSync(safe(root, ".squadron/state.sqlite")),
       "Initialize or restore the target before registering it",
     );
-    const { binding: b, info } = project(root);
+    const { binding: b, shown } = project(root);
     const alias = id ?? b.project;
     const existing = reg.bindings.find((p) => p.project === b.project);
     check(
@@ -378,7 +381,7 @@ export async function workspace(
       workspace,
       id: alias,
       project: b.project,
-      ...info,
+      ...shown,
       ...heldCustody(root),
     });
   }
@@ -408,7 +411,7 @@ export async function workspace(
       return {
         workspace,
         ...member,
-        ...view.info,
+        ...view.shown,
         contracts: view.contracts.length,
       };
     reg.active = member.project;
@@ -444,7 +447,7 @@ export async function workspace(
     return save({ workspace, provider, consumer, proof });
   }
   if (command === "workspace export") {
-    const graph = verifiedGraph(reg, group, true);
+    const { graph } = verifiedGraph(reg, group, true);
     check(
       graph.links.every((l) => l.status === "DOCUMENTED"),
       "Stale contract link",
@@ -466,9 +469,9 @@ export async function workspace(
           digest: result.digest,
         };
   }
-  if (command === "workspace graph") return verifiedGraph(reg, group);
+  if (command === "workspace graph") return verifiedGraph(reg, group).shown;
   if (command === "workspace impact") {
-    const graph = verifiedGraph(reg, group);
+    const { graph } = verifiedGraph(reg, group);
     return {
       workspace,
       potential: downstream(group, slug(id)),

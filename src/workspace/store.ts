@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 import { lazySchema } from "../policies/schema.js";
 import type { Data, Entry } from "../domain/record.js";
-import { enforce } from "../governance/index.js";
+import { enforce, readsGit, withheld } from "../governance/index.js";
 import { schedule } from "../graph/index.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
 import { Journal, layout, readJournalSnapshot } from "../storage/journal.js";
@@ -219,7 +219,13 @@ export function project(root: string, expected?: Binding, exporting = false) {
       ? application
       : "UNKNOWN",
   };
-  return { binding, info, contracts, decision: decision.id };
+  // Only the member's own policy decides what its response may reveal.
+  // Coordination and checkpoint comparisons use the original information.
+  const shown = {
+    ...info,
+    revision: readsGit(source) ? info.revision : withheld,
+  };
+  return { binding, info, shown, contracts, decision: decision.id };
 }
 export function open(home: string) {
   const root = safe(canonical(home), "federation");

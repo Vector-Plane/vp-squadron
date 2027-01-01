@@ -193,7 +193,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Approval tracking | ✅ Capability restrictions | ⬜ Device passkeys |
 | ⬜ Grant epochs | ✅ Native process sandboxing | ⬜ Architecture Guardian |
 | | | ✅ Shared credential formats |
-| | | 🟡 Private folder hidden from Git |
+| 🟡 Git revision visibility | | 🟡 Private folder hidden from Git |
 
 </details>
 
