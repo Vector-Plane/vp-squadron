@@ -322,8 +322,8 @@ export function readJournalSnapshot(
     const rows = db
       .prepare(
         scope === "distribution"
-          ? "SELECT body FROM events ORDER BY seq LIMIT 1025"
-          : "SELECT body FROM events ORDER BY seq",
+          ? "SELECT seq, body FROM events ORDER BY seq LIMIT 1025"
+          : "SELECT seq, body FROM events ORDER BY seq",
       )
       .all();
     if (scope === "distribution")
@@ -331,7 +331,14 @@ export function readJournalSnapshot(
         rows.length < 1025,
         "Distribution history exceeds local limit. Archive and review before continuing",
       );
-    const events: Entry[] = rows.map((row) => JSON.parse(String(row.body)));
+    const events: Entry[] = rows.map((row, index) => {
+      check(row.seq === index + 1, "Invalid journal sequence");
+      check(
+        typeof row.body === "string" && row.body.length > 0,
+        "Invalid journal body",
+      );
+      return JSON.parse(row.body);
+    });
     return {
       records: replay(events),
       seq: events.length,
@@ -565,6 +572,10 @@ export class Journal implements MissionJournal {
       check(rows.length > 0, "Incomplete journal sequence");
       for (const row of rows) {
         check(row.seq === ++cursor, "Invalid journal sequence");
+        check(
+          typeof row.body === "string" && row.body.length > 0,
+          "Invalid journal event body",
+        );
         yield row;
       }
     }
@@ -631,12 +642,20 @@ export class Journal implements MissionJournal {
     l: { owner: string; fence: number; ttl?: number },
     ttl = l.ttl ?? 5000,
   ) {
-    check(
-      this.prepare(
+    // BEGIN IMMEDIATE can wait for another writer. Judge expiry only
+    // after that wait. Commit already holds the same write transaction.
+    const renew = () => {
+      const update = this.prepare(
         "UPDATE writer SET expires=? WHERE id=1 AND owner=? AND fence=? AND expires>?",
-      ).run(Date.now() + ttl, l.owner, l.fence, Date.now()).changes === 1,
-      "Expired or fenced lease",
-    );
+      );
+      const now = Date.now();
+      check(
+        update.run(now + ttl, l.owner, l.fence, now).changes === 1,
+        "Expired or fenced lease",
+      );
+    };
+    if (this.#db.isTransaction) renew();
+    else this.transaction(renew);
   }
   release(l: { owner: string; fence: number }) {
     this.prepare("UPDATE writer SET expires=0 WHERE owner=? AND fence=?").run(

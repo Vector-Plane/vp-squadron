@@ -48,7 +48,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Authority | Storage | Structure |
 | --- | --- | --- |
-| ✅ Project authority | ✅ Local mission journal | ✅ Architecture fitness checks |
+| ✅ Project authority | 🟡 Local mission journal | ✅ Architecture fitness checks |
 | ✅ Command authorization | ✅ Runbook reconciliation | ✅ Module dependency checks |
 | ✅ Read-only MCP server | 🟡 Journal consistency checks | ✅ Architecture decision records |
 | | 🟡 Paged journal reads | |
@@ -58,7 +58,7 @@ You can use any of these tools independently. No native integration is required.
 | Scheduling | Supervision | Recovery |
 | --- | --- | --- |
 | ✅ One-time UTC scheduling | ✅ Supervisor drain | ✅ Missed-start diagnostics |
-| 🟡 Task scheduling | 🟡 Foreground supervisor | ✅ Local writer retries |
+| 🟡 Task scheduling | 🟡 Foreground supervisor | 🟡 Local writer retries |
 | ✅ Recurring schedules | 🟡 Independent watchdog | ✅ Stall detection |
 | ✅ Unserved schedule alert | ✅ Full disk notice | |
 | | ✅ Supervisor command receipts | ✅ Explicit takeover after a crash |
