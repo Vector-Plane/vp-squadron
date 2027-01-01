@@ -17,6 +17,7 @@ import { decisionScreen } from "./decision-screen.js";
 import {
   attemptsLeft,
   decisionPath,
+  leakedLogin,
   lessonsReceived,
   summaryReceived,
   runPath,
@@ -152,6 +153,10 @@ export function pending(
   }
   if (!spec || spec.run !== task.run || !matchesAttempt(spec))
     return missingRun();
+  // An older writer could leave a retry decision on a compromised attempt.
+  // No answer can reopen it, even after cost settlement or new consent.
+  if (leakedLogin(spec))
+    return on("RETRY", hash([spec.run, "LOGIN_LEAKED"]), [], "LOGIN_LEAKED");
   if (task.hold === "REVIEW") {
     if (isGuided(spec) || (planned && isChatTask(planned))) {
       if (!isGuided(spec) || !reviewable(spec)) return missingRun();

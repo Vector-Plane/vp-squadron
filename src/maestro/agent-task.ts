@@ -49,6 +49,23 @@ export class AgentExecutor implements TaskExecutor {
     for (;;) {
       this.present(t);
       const waits = this.start.pending(t);
+      if (waits?.run && waits.reason === "LOGIN_LEAKED") {
+        // Remediation must pass through verification. This is a safety
+        // rejection, never an operator decision or a new provider attempt.
+        const reason = "LOGIN_LEAKED";
+        if (this.state(t) === "REVIEWING") {
+          this.session.write(
+            this.session.step(t, "VERIFYING", {
+              reason,
+              validation: "Credential exposure reported by the runner",
+            }),
+          );
+          this.finish(t);
+        } else {
+          this.session.write(this.session.step(t, "BLOCKED", { reason }));
+        }
+        return;
+      }
       const given = waits && answerTo(this.run.db.records, waits);
       if (given && given.answer !== "retry" && this.state(t) !== "READY")
         await this.apply(t, given.subject, given.answer);
@@ -160,7 +177,9 @@ export class AgentExecutor implements TaskExecutor {
   }
   private finish(t: Task) {
     const { session } = this;
-    const { state, actual } = session.task(t);
+    const { state, actual, reason } = session.task(t);
+    if (state === "VERIFYING" && reason === "LOGIN_LEAKED")
+      return session.write(session.step(t, "BLOCKED", { reason }));
     if (state === "VERIFYING")
       session.write(
         actual === accepted
