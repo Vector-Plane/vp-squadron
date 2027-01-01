@@ -1,16 +1,25 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Pagination, usePagination } from "./pagination";
 import { RequestError } from "./service";
 import type { RequestPort } from "./types";
 import {
   deed,
   factsOf,
+  given,
   heading,
   lead,
   repeats,
+  resumeReason,
   saying,
   subject,
   treatment,
+  unsupportedSummary,
 } from "./summary-words";
 import type {
   Compact,
@@ -20,7 +29,7 @@ import type {
 } from "../../../src/domain/distillation";
 
 type Answer = { status: string; reason?: string; summary?: MissionSummary };
-type Refusal = "POLICY" | "SIZE" | "ORIGIN" | "FAILED";
+type Refusal = "POLICY" | "SIZE" | "ORIGIN" | "FAILED" | "RULES";
 type Reading = {
   shown?: MissionSummary;
   // A later answer with other content waits until the reader asks for it.
@@ -56,23 +65,81 @@ const withholds = (next: MissionSummary, old: MissionSummary) =>
   (next.mission.hiddenLinks > 0 &&
     links(old).some((name) => !links(next).includes(name))) ||
   next.coverage.notExtracted.RESTRICTED > old.coverage.notExtracted.RESTRICTED;
+
+const guidanceCodes = new Set([
+  "TASK_WAITS",
+  "TASK_DECISION_WITHHELD",
+  "TASK_ANSWERED",
+  "TASK_RESUME_WITHHELD",
+  "TASK_CHAT_REVIEW",
+  "TASK_STOPPED",
+]);
+
+// Compare the advice itself, including the event that supports it. Other
+// journal changes can still wait for the reader to request the new summary.
+function guidance(summary: MissionSummary) {
+  const items = new Set<string>();
+  for (const line of summary.lines) {
+    if (guidanceCodes.has(line.code))
+      items.add(
+        JSON.stringify([
+          line.code,
+          line.about.task,
+          line.source,
+          line.facts,
+          line.asks,
+        ]),
+      );
+  }
+  for (const entry of summary.compact)
+    if (guidanceCodes.has(entry[0])) items.add(JSON.stringify(entry));
+  return items;
+}
+
+function guidanceChanged(next: MissionSummary, old: MissionSummary) {
+  if (
+    next.checkpoint.resumeRefusal !== old.checkpoint.resumeRefusal ||
+    next.mission.replacedBy.some((id) => !old.mission.replacedBy.includes(id))
+  )
+    return true;
+  const current = guidance(next);
+  const previous = guidance(old);
+  return (
+    current.size !== previous.size ||
+    [...previous].some((item) => !current.has(item))
+  );
+}
+
 function read(prior: Reading, { reason, summary }: Answer): Reading {
   if (!summary) return { refusal: refused[reason ?? ""] ?? "FAILED" };
+  // The rules version defines the meaning of the lines and compact tuples.
+  // The digest also changes when unrelated declarations change.
+  if (
+    summary.version !== 1 ||
+    summary.rules?.version !== "mission-summary/8" ||
+    typeof summary.rules.digest !== "string" ||
+    !/^[0-9a-f]{64}$/.test(summary.rules.digest)
+  )
+    return { refusal: "RULES" };
   const checked = summary.at.sequence;
   const { shown } = prior;
   // What the reader may no longer see does not wait for the button.
   if (shown && withholds(summary, shown))
     return { shown: summary, checked, withdrawn: true };
+  if (shown && guidanceChanged(summary, shown))
+    return { shown: summary, checked };
   return !shown || shown.contentDigest === summary.contentDigest
     ? { shown: summary, checked }
     : { shown, later: summary, checked };
 }
-// A refusal removes the text at once. Any other failure keeps what was read.
+// An unverified refresh must not leave a previous instruction to resume.
 function fail(prior: Reading, error: unknown): Reading {
   const status = error instanceof RequestError ? error.status : undefined;
   if (status === 403) return { refusal: "POLICY" };
   if (status === 404) return { refusal: "FAILED" };
-  return prior.shown ? prior : { refusal: "FAILED" };
+  return prior.shown && !guidance(prior.shown).size
+    ? { shown: prior.shown, checked: prior.checked, refusal: "FAILED" }
+    : { refusal: "FAILED" };
 }
 
 // One mission summary while its row is open. The caller gives a key by mission.
@@ -85,25 +152,38 @@ export function useSummary(
   const [reading, set] = useState<Reading>({});
   const [busy, wait] = useState(false),
     [asked, ask] = useState(0);
-  const last = useRef({ at: 0, asked: 0 }),
+  const last = useRef({ at: -Infinity, asked: 0 }),
     running = useRef(false),
-    here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
+    active = useRef<object | null>(null);
+  // Invalidate before paint. An obsolete request keeps its slot until settled.
+  useLayoutEffect(() => {
+    const reset = () => {
+      active.current = online && !document.hidden ? {} : null;
+      set((prior) =>
+        online ? {} : { shown: prior.shown, checked: prior.checked },
+      );
+      if (active.current) ask((n) => n + 1);
     };
-  }, []);
-  const moved = reading.checked !== undefined && sequence > reading.checked;
+    reset();
+    document.addEventListener("visibilitychange", reset);
+    return () => {
+      active.current = null;
+      document.removeEventListener("visibilitychange", reset);
+    };
+  }, [mission, online, request]);
+  const moved = reading.checked !== undefined && sequence !== reading.checked;
   useEffect(() => {
-    if (!online || busy) return;
-    const now = last.current.asked !== asked || !last.current.at;
-    const due = last.current.at + (moved ? pauseMs : againMs) - Date.now();
+    const turn = active.current;
+    if (!turn || !online || busy) return;
+    const now = last.current.asked !== asked;
+    const due =
+      last.current.at + (moved ? pauseMs : againMs) - performance.now();
     const id = setTimeout(
       () => {
-        if (running.current || document.hidden) return;
+        if (running.current || document.hidden || turn !== active.current)
+          return;
         running.current = true;
-        last.current = { at: Date.now(), asked };
+        last.current = { at: performance.now(), asked };
         wait(true);
         // The largest size, so that a long mission is cut as late as possible.
         request("/api/summary?mission=" + mission + "&size=max")
@@ -113,12 +193,11 @@ export function useSummary(
           )
           .then((next) => {
             running.current = false;
-            if (!here.current) return;
-            set(next);
+            if (turn === active.current && !document.hidden) set(next);
             wait(false);
           });
       },
-      now ? 0 : Math.max(0, due),
+      now ? 0 : Math.max(0, Math.ceil(due)),
     );
     return () => clearTimeout(id);
     // Each snapshot gives a new chance to a check that a hidden page skipped.
@@ -170,23 +249,45 @@ function Prose({ line, pt }: { line: Line; pt: boolean }) {
     </>
   );
 }
-function Fact({ line, pt }: { line: Line; pt: boolean }) {
+function historyLabel(code: string, pt: boolean) {
+  if (code === "TASK_DECISION_WITHHELD")
+    return pt
+      ? "Decisão indisponível nesse registro"
+      : "Decision unavailable at this record";
+  return code === "TASK_ANSWERED" || code === "TASK_RESUME_WITHHELD"
+    ? pt
+      ? "Resposta registrada"
+      : "Answer recorded"
+    : pt
+      ? "Registro anterior"
+      : "Earlier record";
+}
+
+function Fact({
+  line,
+  pt,
+  stale = false,
+}: { line: Line; pt: boolean; stale?: boolean }) {
   const { asks } = line;
+  const historical = stale && guidanceCodes.has(line.code);
+  const withheld = line.code === "TASK_DECISION_WITHHELD";
   return (
     <li>
       <span>
-        <strong>{lead(line, pt)}</strong>
+        <strong>
+          {historical ? historyLabel(line.code, pt) : lead(line, pt)}
+        </strong>
         {[
           ...subject(line, pt),
-          ...factsOf(line, pt),
+          ...(historical && line.code === "TASK_WAITS" ? [] : factsOf(line, pt)),
           ...(line.imported
             ? [pt ? "veio de outra cópia" : "from another copy"]
             : []),
         ].map((part, i) => (
           <span key={i}> · {part}</span>
         ))}
-        <Prose line={line} pt={pt} />
-        {asks && (
+        {!withheld && <Prose line={line} pt={pt} />}
+        {asks && !historical && !withheld && (
           <>
             {asks.question && (
               <span className="asked">
@@ -211,34 +312,64 @@ function Fact({ line, pt }: { line: Line; pt: boolean }) {
     </li>
   );
 }
-// Required lines that did not fit whole: code, task and record only.
-function Brief({ entry, pt }: { entry: Compact; pt: boolean }) {
+// A shortened answer keeps its value and the record where it was given.
+function Brief({
+  entry,
+  pt,
+  stale,
+}: { entry: Compact; pt: boolean; stale: boolean }) {
   const [code, name] = entry;
   const denied = entry.length === 5;
   const at = denied ? entry[4] : entry[2];
   return (
     <li>
       <span>
-        <strong>{saying(code, pt)}</strong>
+        <strong>
+          {stale && guidanceCodes.has(code)
+            ? historyLabel(code, pt)
+            : saying(code, pt)}
+        </strong>
         {name && " · " + (denied ? deed(name, pt) : name)}
         {denied && " · " + entry[2] + "×"}
+        {entry.length === 4 &&
+          code !== "TASK_DECISION_WITHHELD" &&
+          " · " + given(entry[3], pt)}
       </span>
       <Place at={at} pt={pt} />
     </li>
   );
 }
 
-function Needs({ summary: s, pt }: { summary: MissionSummary; pt: boolean }) {
+function Needs({
+  summary: s,
+  pt,
+  stale,
+  resumeAllowed,
+}: {
+  summary: MissionSummary;
+  pt: boolean;
+  stale: boolean;
+  resumeAllowed: boolean;
+}) {
   const [all, show] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const t = (en: string, br: string) => (pt ? br : en);
+  // A mission grant controls applying an answer, not the task preview.
+  const historical = (code: string) =>
+    stale || (code === "TASK_ANSWERED" && !resumeAllowed);
   const rows: ReactNode[] =
     s.form === "COMPACT"
-      ? s.compact.map((entry, i) => <Brief key={i} entry={entry} pt={pt} />)
+      ? s.compact.map((entry, i) => (
+          <Brief key={i} entry={entry} pt={pt} stale={historical(entry[0])} />
+        ))
       : s.lines
           .filter((l) => l.attention)
-          .map((l) => <Fact key={l.id} line={l} pt={pt} />);
+          .map((l) => (
+            <Fact key={l.id} line={l} pt={pt} stale={historical(l.code)} />
+          ));
   const { replacedBy } = s.mission;
+  const refusal = s.checkpoint.resumeRefusal;
+  const blocked = !stale && refusal && refusal !== "MISSION_STATE";
   return (
     <>
       {s.partial.includes("UNKNOWN_RECORDS") && (
@@ -262,9 +393,21 @@ function Needs({ summary: s, pt }: { summary: MissionSummary; pt: boolean }) {
           {t("Replaced by", "Substituída por")} {replacedBy.join(", ")}
         </p>
       )}
+      {(blocked || rows.length > 0) && (
+        <h2>
+          {stale
+            ? t("Earlier records", "Registros anteriores")
+            : t("Needs you", "Precisa de você")}
+        </h2>
+      )}
+      {blocked && (
+        <p className="gap">
+          {t("Cannot resume because ", "Não é possível retomar porque ")}
+          {resumeReason(refusal, pt)}.
+        </p>
+      )}
       {rows.length ? (
         <>
-          <h2>{t("Needs you", "Precisa de você")}</h2>
           <ul className="lines" tabIndex={-1} ref={list}>
             {all ? rows : rows.slice(0, 6)}
           </ul>
@@ -287,7 +430,7 @@ function Needs({ summary: s, pt }: { summary: MissionSummary; pt: boolean }) {
             </p>
           )}
         </>
-      ) : (
+      ) : blocked || s.partial.includes("RESTRICTED_RECORDS") ? null : (
         <p>{t("Nothing needs attention", "Nada precisa de atenção")}</p>
       )}
     </>
@@ -330,6 +473,7 @@ function Details({ summary: s, pt }: { summary: MissionSummary; pt: boolean }) {
 }
 
 const reasons: Record<Refusal, [en: string, pt: string]> = {
+  RULES: unsupportedSummary,
   POLICY: [
     "Not allowed by the project policy",
     "Não permitido pela política do projeto",
@@ -360,12 +504,16 @@ export function SummaryView({
   online,
   pt,
   next,
+  resume,
+  resumeAllowed,
   muted,
 }: {
   summary: Summary;
   online: boolean;
   pt: boolean;
   next: ReactNode;
+  resume: ReactNode;
+  resumeAllowed: boolean;
   muted: ReactNode;
 }) {
   const line = useRef<HTMLParagraphElement>(null);
@@ -375,7 +523,18 @@ export function SummaryView({
     step();
     line.current?.focus();
   };
-  const old = !!later || !online || moved;
+  const old = !!later || !online || moved || !!refusal;
+  const current = shown && !old && shown.at.sequence === checked;
+  // The shell's generic next step lacks the task grants and refusal details.
+  // A summary with task guidance already supplies the more specific wording.
+  const showResume =
+    current &&
+    shown.mission.state === "SUSPENDED" &&
+    shown.status === "COMPLETE" &&
+    shown.checkpoint.resumeRefusal === null &&
+    !shown.mission.replacedBy.length &&
+    !shown.mission.hiddenLinks &&
+    !guidance(shown).size;
   const changed =
     t("This summary changed after #", "Este resumo mudou depois de #") +
     shown?.at.sequence;
@@ -386,8 +545,24 @@ export function SummaryView({
   );
   return (
     <div className="mission-summary">
-      {shown && <Needs summary={shown} pt={pt} />}
-      {next}
+      {shown && (
+        <Needs
+          summary={shown}
+          pt={pt}
+          stale={old}
+          resumeAllowed={resumeAllowed}
+        />
+      )}
+      {current && next}
+      {showResume && resume}
+      {online && !refusal && !current && (
+        <p>
+          {t(
+            "Next step pending confirmation",
+            "Próximo passo aguardando confirmação",
+          )}
+        </p>
+      )}
       {!shown && muted}
       <p className="validity" tabIndex={-1} ref={line}>
         {problem ??

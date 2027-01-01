@@ -5,7 +5,6 @@ import {
   requestDecisionsWithin,
   requestId,
   requestOf,
-  successors,
 } from "../assurance/history.js";
 import { itemName } from "../domain/names.js";
 import type { Data } from "../domain/record.js";
@@ -69,7 +68,7 @@ export const request: Family = {
     ];
     const decisions = requestDecisionsWithin(history, spec);
     const rejected = decisions.some((d) => d.spec.status === "REJECTED");
-    const replaced = successors(history.records, mission).length > 0;
+    const { replaced } = context;
     const now = decisions.length
       ? situation(history, mission, spec)
       : noDecision(context);

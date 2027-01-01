@@ -4,7 +4,7 @@ import type { Sensitive } from "../domain/excerpt.js";
 import type { Data, Entry } from "../domain/record.js";
 import { check, id } from "../policies/files.js";
 import { lacksCommits, withoutCommits } from "./commits.js";
-import type { History } from "./family.js";
+import type { Guidance, History } from "./family.js";
 import { eventsOf } from "./sources.js";
 import { restrictedAsIn, rules, summarize } from "./summary.js";
 
@@ -62,7 +62,9 @@ function parsed(value: unknown, mission: string): MissionSummary {
       Number.isSafeInteger(limit) &&
       typeof made?.version === "string" &&
       typeof header?.id === "string" &&
-      Array.isArray(header.replacedBy),
+      Array.isArray(header.replacedBy) &&
+      Array.isArray(copy.lines) &&
+      Array.isArray(copy.compact),
     "This file is not a saved mission summary",
   );
   check(header.id === id(mission), "This summary is of another mission");
@@ -84,6 +86,21 @@ export type Validity =
   | "AHEAD"
   | "DIVERGED";
 
+// The journal does not preserve old grants. Reconstruct only the presentation
+// of mandatory lines, which survive even the smallest successful summary.
+function presentation(copy: MissionSummary): Guidance {
+  const previews = new Set<string>();
+  let resumeAllowed = false;
+  const include = (code: string, task?: string | null) => {
+    if (code === "TASK_ANSWERED") resumeAllowed = true;
+    if (task && (code === "TASK_WAITS" || code === "TASK_CHAT_REVIEW"))
+      previews.add(task);
+  };
+  for (const line of copy.lines) include(line?.code, line?.about?.task);
+  for (const entry of copy.compact) include(entry?.[0], entry?.[1]);
+  return { resumeAllowed, previewAllowed: (task) => previews.has(task) };
+}
+
 // Compares a saved copy with this journal. The content is always computed
 // again, so a copy never vouches for itself.
 export function validity(
@@ -91,6 +108,7 @@ export function validity(
   now: History,
   mission: string,
   sensitive: Sensitive,
+  guidance: Guidance,
 ): { status: Validity; sequence: number; changedAt?: number | null } {
   const copy = parsed(value, mission);
   const { sequence, head } = copy.at;
@@ -112,27 +130,34 @@ export function validity(
   // The policy may hide other names since. The copy keeps the ones it shows.
   const { replacedBy, previous } = copy.mission;
   const shown = new Set([...replacedBy, previous]);
-  const made = (history: History) => {
-    const again = summarize(history, mission, copy.limit, sensitive, (name) =>
-      shown.has(name),
+  const made = (history: History, allowed: Guidance) => {
+    const again = summarize(
+      history,
+      mission,
+      copy.limit,
+      sensitive,
+      (name) => shown.has(name),
+      allowed,
     );
     return "refused" in again ? null : again;
   };
-  const same = (history: History) =>
-    made(history)?.contentDigest === copy.contentDigest;
-  const whole = (history: History) => {
-    const again = made(history);
-    return (
-      again !== null &&
-      JSON.stringify(withoutCommits(again)) === JSON.stringify(copy)
-    );
+  const saved = presentation(copy);
+  const kept = (history: History) => {
+    const again = made(history, saved);
+    if (!again) return false;
+    return partly
+      ? JSON.stringify(withoutCommits(again)) === JSON.stringify(copy)
+      : again.contentDigest === copy.contentDigest;
   };
-  const kept = partly ? whole : same;
   const then = historyOf(copy, now);
   // A copy made with --at already follows the present classification.
-  if (!then || !(kept(then) || kept(restrictedAsIn(now.records, then))))
+  if (!then) return answer("ALTERED");
+  if (!kept(then) && !kept(restrictedAsIn(now.records, then)))
     return answer("ALTERED");
-  if (same(now)) return answer("CURRENT");
+  // Link and commit visibility alone do not age the facts. Task advice
+  // must still agree with the current grants, including permission to resume.
+  if (made(now, guidance)?.contentDigest === copy.contentDigest)
+    return answer("CURRENT");
   const changed = eventsOf(now, mission).find(
     (e) => e.spec.sequence > sequence,
   );

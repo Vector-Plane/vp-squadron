@@ -2,6 +2,10 @@ import { title } from "./actions";
 import type { Excerpt, Fact, Line } from "../../../src/domain/distillation";
 
 type Words = [en: string, pt: string];
+export const unsupportedSummary: Words = [
+  "This Workbench does not support the summary rules returned by the service. Use matching versions of the Workbench and service.",
+  "Este Workbench não reconhece as regras de resumo do serviço. Use versões compatíveis do Workbench e do serviço.",
+];
 // What each line of a mission summary says, and the facts shown with it, in
 // this order. A fact that is not listed here stays in the command.
 const codes: Record<string, [...Words, facts?: string]> = {
@@ -39,7 +43,30 @@ const codes: Record<string, [...Words, facts?: string]> = {
   TASK_WAITS: [
     "Waits for your answer",
     "Espera sua resposta",
-    "reason answers answered",
+    "reason answers",
+  ],
+  TASK_DECISION_WITHHELD: [
+    "Current permissions prevent a decision on this task. Review the mission status",
+    "As permissões atuais impedem a decisão sobre esta tarefa. Confira o estado da missão",
+  ],
+  TASK_STOPPED: [
+    "Resolve the cause before answering",
+    "Resolva a causa antes de responder",
+    "reason",
+  ],
+  TASK_CHAT_REVIEW: [
+    "Check current options with mission decide",
+    "Confira as opções atuais com mission decide",
+  ],
+  TASK_ANSWERED: [
+    "Answered, resume the mission",
+    "Respondida, retome a missão",
+    "answer",
+  ],
+  TASK_RESUME_WITHHELD: [
+    "Answer recorded. Resume guidance withheld by current permissions. Review the mission status",
+    "Resposta registrada. As permissões atuais impedem recomendar a retomada. Confira o estado da missão",
+    "answer",
   ],
   REQUEST_AMBIGUOUS: [
     "A part of the request is not clear",
@@ -740,6 +767,10 @@ const values: Record<string, Words> = {
   ],
   TASK_BLOCKED: ["a task is blocked", "uma tarefa está bloqueada"],
   PAUSE_PENDING: ["a pause was requested", "uma pausa foi pedida"],
+  SERVICE_STOPPED: [
+    "the supervisor stopped while this mission was running",
+    "o supervisor parou durante a execução desta missão",
+  ],
   COMMAND_UNRESOLVED: [
     "an action has no result",
     "uma ação está sem resultado",
@@ -799,6 +830,10 @@ export const deed = (name: string, pt: boolean) =>
 export const heading = (section: string, pt: boolean) =>
   pick(headings, pt)(section);
 export const saying = (code: string, pt: boolean) => pick(codes, pt)(code);
+export const resumeReason = (code: string, pt: boolean) =>
+  pick(values, pt)(code === "CHECKPOINT" ? "CHECKPOINT_UNSETTLED" : code);
+export const given = (answer: string, pt: boolean) =>
+  (pt ? "sua resposta: " : "your answer: ") + answer;
 // A task can wait for the operator without any answer that would continue it.
 export const lead = ({ code, facts }: Line, pt: boolean) =>
   code === "TASK_WAITS" && facts.answers === ""
@@ -840,14 +875,10 @@ function told(
       return v === "" ? "" : t("after ", "depois de ") + v;
     case "answers":
       return v === "" ? "" : t("answers: ", "respostas: ") + v;
-    case "answered":
-      return (
-        t("answered, applies on resume: ", "respondida, vale ao retomar: ") + v
-      );
     case "answer":
-      return String(v);
+      return facts.next === "RESUME" ? given(String(v), pt) : String(v);
     case "applied":
-      return v ? "" : t("applies on resume", "vale ao retomar");
+      return v ? "" : t("not applied", "não aplicada");
     case "observed":
       return v ? "" : t("not seen in Git yet", "ainda não visto no Git");
     case "revision":
@@ -899,7 +930,11 @@ const shownFacts = (code: string) =>
 export const factsOf = ({ code, facts }: Line, pt: boolean) =>
   shownFacts(code)
     .filter((name) => facts[name] !== null && facts[name] !== undefined)
-    .map((name) => told(name, facts[name], facts, pt))
+    .map((name) =>
+      code === "TASK_RESUME_WITHHELD" && name === "answer"
+        ? given(String(facts.answer), pt)
+        : told(name, facts[name], facts, pt),
+    )
     .filter(Boolean);
 
 // What the line is about. A number that only tells lines apart is left out.

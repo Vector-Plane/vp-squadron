@@ -26,9 +26,9 @@ import {
   type Hold,
   type Subject,
 } from "../domain/execution.js";
-import type { MissionJournal } from "../domain/journal.js";
+import type { MissionJournal, ProjectView } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
-import { audit, enforce } from "../governance/index.js";
+import { audit, decide, enforce, sharePolicy } from "../governance/index.js";
 import type { Graph } from "../graph/index.js";
 import { collect } from "../intelligence/registry.js";
 import { digest } from "../policies/files.js";
@@ -88,7 +88,12 @@ export function pending(
   ): Pending => ({
     hold: task.hold,
     reason,
-    run: task.run ?? null,
+    // Only an observed execution can supply a run. A returned editor
+    // handover supplies its own validated reference in returned().
+    run:
+      missing || task.state === "READY" || task.state === "ASSIGNED"
+        ? null
+        : (task.run ?? null),
     subject: {
       ...{ kind, mission, task: id, attemptId: task.attemptId ?? null },
       ...{ revision: plan.revision, fingerprint: plan.fingerprint },
@@ -97,6 +102,28 @@ export function pending(
     answers,
   });
   const hash = (value: unknown) => digest(JSON.stringify(value));
+  // Drop both the invalid reference and the handover permission. Neither
+  // metadata about another run nor a new editor handover is safe here.
+  const missingRun = (): Pending => ({
+    ...on("RETRY", hash(null), [], "RUN_MISSING"),
+    hold: "DECIDE",
+    run: null,
+  });
+  // The attempt index finds a handover, but the ledger loads a run by path.
+  // A missing or inconsistent binding cannot offer a review of another run.
+  const matchesAttempt = (run: Data) =>
+    typeof run.run === "string" &&
+    run.run.length > 0 &&
+    typeof run.attemptId === "string" &&
+    run.attemptId.length > 0 &&
+    records.get(runPath(run.run))?.spec === run &&
+    run.mission === mission &&
+    run.task === id &&
+    run.attemptId === task.attemptId;
+  const reviewable = (run: Data) =>
+    run.status === "REVIEW_REQUIRED" &&
+    typeof run.diffDigest === "string" &&
+    run.diffDigest.length > 0;
   if (task.state === "READY") {
     const { decide } = planned!;
     const options = Object.keys(decide?.options ?? {});
@@ -114,13 +141,22 @@ export function pending(
       content: hash(reason),
     }));
     const last = handovers(records, task.attemptId).at(-1);
-    return last?.status === "REVIEW_REQUIRED"
-      ? { ...returned(on, last), earlier }
-      : { ...waits, earlier };
+    if (
+      (last && (!matchesAttempt(last) || !isGuided(last))) ||
+      (task.run != null && task.run !== last?.run)
+    )
+      return missingRun();
+    if (last?.status !== "REVIEW_REQUIRED") return { ...waits, earlier };
+    if (!reviewable(last)) return missingRun();
+    return { ...returned(on, last), earlier };
   }
-  if (!spec) return on("RETRY", hash(null), [], "RUN_MISSING");
+  if (!spec || spec.run !== task.run || !matchesAttempt(spec))
+    return missingRun();
   if (task.hold === "REVIEW") {
-    if (isGuided(spec)) return returned(on, spec);
+    if (isGuided(spec) || (planned && isChatTask(planned))) {
+      if (!isGuided(spec) || !reviewable(spec)) return missingRun();
+      return returned(on, spec);
+    }
     const again = attemptsLeft(task, loop);
     const answers = ["accept", "reject", ...(again ? ["retry"] : [])];
     return on("DIFF", spec.diffDigest ?? digest(""), answers);
@@ -169,6 +205,51 @@ function givenUp(
   return null;
 }
 
+export function fromChat(records: Records, { subject, run }: Pending) {
+  if (subject.kind !== "DIFF" || !run) return false;
+  const spec = records.get(runPath(run))?.spec;
+  return !!spec && isGuided(spec);
+}
+
+// The live inbox sees the writer. A historical summary only knows the
+// recorded mission state. Both use the answer to this exact subject.
+export function asked(
+  records: Records,
+  waits: Pending,
+  {
+    running,
+    replaced,
+    resumeRefused,
+  }: {
+    running: boolean;
+    replaced: boolean;
+    resumeRefused: boolean;
+  },
+) {
+  const { mission } = waits.subject;
+  const state = records.get("missions/" + mission + "/mission.yaml")?.spec
+    .state;
+  if (
+    !state ||
+    replaced ||
+    ["FINISHED", "BLOCKED", "CANCELLED"].includes(state)
+  )
+    return null;
+  const recorded = answerTo(records, waits);
+  // The answer remains recorded. Do not suggest an action the same journal
+  // already refuses, or turn that refusal into a second request for an answer.
+  if (recorded && !running && resumeRefused) return null;
+  if (recorded)
+    return {
+      action: running ? ("APPLY" as const) : ("RESUME" as const),
+      ...recorded,
+    };
+  return {
+    action: waits.answers.length ? ("ANSWER" as const) : ("WAIT" as const),
+    answer: null,
+  };
+}
+
 // How far the hand-over to the chat is now. It uses the clock, so it is only
 // shown and never part of the subject of an answer.
 export function chatNow(records: Records, { hold, subject }: Pending) {
@@ -187,6 +268,23 @@ export function waiting(records: Records, mission: string, graph: Graph) {
       { task: id, hold, reason, run, answers, digest: subjectDigest(subject) },
     ];
   });
+}
+
+// Advisory only. Admission still checks the live grants and the checkpoint.
+export function previewPermitted(db: ProjectView, mission: string, task: string) {
+  return decide(db, "mission.resume", mission, { mission, task }).decision === "ALLOW";
+}
+
+export function resumePermitted(db: ProjectView, mission: string) {
+  return sharePolicy(
+    db,
+    () =>
+      ["mission.resume", "docs.read", "inventory"].every(
+        (action) =>
+          decide(db, action, mission, { mission }).decision === "ALLOW",
+      ) &&
+      decide(db, "git.read", "repository", { mission }).decision === "ALLOW",
+  );
 }
 
 // Whether the project differs from the plan of this mission.

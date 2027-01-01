@@ -6,13 +6,14 @@ import {
   type NoSummary,
 } from "../domain/distillation.js";
 import type { Sensitive } from "../domain/excerpt.js";
-import type { MissionJournal } from "../domain/journal.js";
-import { decide, enforce, readsGit } from "../governance/index.js";
+import type { MissionJournal, ProjectView } from "../domain/journal.js";
+import { decide, enforce, readsGit, sharePolicy } from "../governance/index.js";
+import { previewPermitted, resumePermitted } from "../maestro/decision.js";
 import { check } from "../policies/files.js";
 import { candidates } from "./candidates.js";
 import { pastOf, validity, type Validity } from "./check.js";
 import { withoutCommits } from "./commits.js";
-import type { History } from "./family.js";
+import type { Guidance, History } from "./family.js";
 import { summarize } from "./summary.js";
 
 export const limits = { least: 4_096, usual: 16_384, most: 65_536 };
@@ -57,15 +58,24 @@ const blocked = (mission: string, reason: keyof typeof next, details = {}) => ({
 function reading<T>(
   db: MissionJournal,
   mission: string,
-  read: (history: History) => T,
+  read: (history: History, view: ProjectView, guidance: Guidance) => T,
 ) {
+  const { root, records, events, seq } = db;
+  const view = { root, records };
   const inspect = () =>
-    enforce(db, "mission.inspect", mission, { mission }).policyHash;
-  const policy = inspect();
-  const boundary = importBoundary(db);
-  if (!boundary.known) return blocked(mission, "IMPORT_CUSTODY_UNREADABLE");
-  const { records, events, seq } = db;
-  const result = read({ records, events, boundary });
+    enforce(view, "mission.inspect", mission, { mission }).policyHash;
+  // Share one fresh policy across the tasks, even inside a larger read.
+  const [policy, result] = sharePolicy(view, () => {
+    const policy = inspect();
+    const boundary = importBoundary(db);
+    const answer = boundary.known
+      ? read({ records, events, boundary }, view, {
+          resumeAllowed: resumePermitted(view, mission),
+          previewAllowed: (task) => previewPermitted(view, mission, task),
+        })
+      : blocked(mission, "IMPORT_CUSTODY_UNREADABLE");
+    return [policy, answer] as const;
+  });
   check(inspect() === policy, "Stale mission policy");
   check(
     db.seq === seq && db.records === records,
@@ -80,6 +90,9 @@ export interface SummaryOptions {
   at?: number;
 }
 
+const visibleFrom = (view: ProjectView) => (mission: string) =>
+  decide(view, "mission.inspect", mission, { mission }).decision === "ALLOW";
+
 // Read-only. It shows recorded facts and allows nothing.
 export const missionSummary = (
   db: MissionJournal,
@@ -87,16 +100,20 @@ export const missionSummary = (
   sensitive: Sensitive,
   { limit = limits.usual, at }: SummaryOptions = {},
 ) =>
-  reading(db, mission, (now) => {
+  reading(db, mission, (now, view, guidance) => {
     check(
       at === undefined || at <= now.events.length,
       "This journal has no such sequence yet",
     );
     const history = at === undefined ? now : pastOf(now, at);
-    const visible = (name: string) =>
-      decide(db, "mission.inspect", name, { mission: name }).decision ===
-      "ALLOW";
-    const summary = summarize(history, mission, limit, sensitive, visible);
+    const summary = summarize(
+      history,
+      mission,
+      limit,
+      sensitive,
+      visibleFrom(view),
+      guidance,
+    );
     if ("refused" in summary) {
       const { refused, ...details } = summary;
       check(refused !== "UNKNOWN_MISSION", "Unknown mission " + mission);
@@ -108,7 +125,7 @@ export const missionSummary = (
         ? answer
         : { ...answer, next: `Repeat with --max-bytes ${enough}.` };
     }
-    const shown = readsGit(db, mission) ? summary : withoutCommits(summary);
+    const shown = readsGit(view, mission) ? summary : withoutCommits(summary);
     const complete = summary.status === "COMPLETE" ? "OBSERVED" : "PARTIAL";
     return {
       version: 1,
@@ -158,8 +175,14 @@ export const checkSummary = (
   copy: unknown,
   sensitive: Sensitive,
 ) =>
-  reading(db, mission, (now) => {
-    const { status, ...details } = validity(copy, now, mission, sensitive);
+  reading(db, mission, (now, _view, guidance) => {
+    const { status, ...details } = validity(
+      copy,
+      now,
+      mission,
+      sensitive,
+      guidance,
+    );
     return { version: 1, status, mission, ...details, next: advice[status] };
   });
 

@@ -204,6 +204,7 @@ export default function Shell({
           ...m,
           session: "—",
           failure: null,
+          resumeAllowed: undefined,
           continuity: undefined,
           tasks: m.tasks.map((r) => ({ ...r, owner: "—", session: "—" })),
         })),

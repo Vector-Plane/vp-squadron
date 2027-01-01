@@ -43,6 +43,7 @@ export interface Squad {
 }
 export interface Mission {
   id: string;
+  resumeAllowed?: boolean;
   state: string;
   tasks: Task[];
   session: string;

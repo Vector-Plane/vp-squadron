@@ -145,7 +145,7 @@ export function requestDecisionsWithin(db: Bounded, request: Data) {
     ),
   ];
 }
-function changesOf(db: Ledger, mission: string) {
+function changesOf(db: Ledger | Bounded, mission: string) {
   return [...db.records]
     .filter(
       ([path, r]) =>
@@ -154,13 +154,32 @@ function changesOf(db: Ledger, mission: string) {
     )
     .map(([, r]) => ({
       id: r.metadata.id,
-      decisions: decisionsOn(db, r.metadata.id, r.spec.proposal?.fingerprint),
+      decisions: decisionsWithin(
+        "boundary" in db ? db : bounded(db),
+        r.metadata.id,
+        r.spec.proposal?.fingerprint,
+      ),
     }));
 }
 export const openChanges = (db: Ledger, mission: string) =>
   changesOf(db, mission)
     .filter((c) => !c.decisions.length)
     .map((c) => c.id);
+// An approved change retires the previous mission even if the successor
+// record is absent from this historical cut.
+export function replacedWithin(history: Bounded, mission: string) {
+  return retired(history.records, mission, changesOf(history, mission));
+}
+function retired(
+  records: Records,
+  mission: string,
+  changes: ReturnType<typeof changesOf>,
+) {
+  return (
+    successors(records, mission).length > 0 ||
+    changes.some((c) => c.decisions.some((d) => d.spec.status === "APPROVED"))
+  );
+}
 export function successors(records: Records, mission: string): string[] {
   return [...records.values()]
     .filter(
@@ -190,11 +209,7 @@ export function readiness(db: Ledger, mission: string) {
   if (request.status === "BLOCKED" || request.ambiguous?.length)
     return blocked("UNRESOLVED_AMBIGUITY");
   const changes = changesOf(db, mission);
-  const replaced = changes.some((c) =>
-    c.decisions.some((d) => d.spec.status === "APPROVED"),
-  );
-  if (replaced || successors(records, mission).length)
-    return blocked("MISSION_REPLACED");
+  if (retired(records, mission, changes)) return blocked("MISSION_REPLACED");
   if (!planBound(records, mission, request)) return blocked("PLAN_NOT_BOUND");
   const decisions = requestDecisions(db, request);
   if (!decisions.length) return blocked("NOT_APPROVED");

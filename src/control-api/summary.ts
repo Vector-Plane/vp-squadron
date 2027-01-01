@@ -32,9 +32,12 @@ export class SummaryRoute {
   ) {}
   answer({ mission, size }: Address): { status: number; body: Data } {
     const { db } = this;
-    const { decision, policyHash } = decide(db, "mission.inspect", mission, {
-      mission,
-    });
+    // Use a fresh view even when the caller groups other policy reads.
+    const access = () =>
+      decide({ root: db.root, records: db.records }, "mission.inspect", mission, {
+        mission,
+      });
+    const { decision, policyHash, project } = access();
     if (decision !== "ALLOW")
       return { status: 403, body: { error: "Restricted by policy" } };
     if (
@@ -45,8 +48,21 @@ export class SummaryRoute {
     const head = db.events.at(-1)?.spec.digest;
     // The policy also decides which linked missions and commits are shown.
     const key = [mission, size, head, policyHash].join(" ");
-    if (this.last?.key !== key)
-      this.last = { key, result: this.read(mission, size) };
-    return { status: 200, body: this.last.result };
+    const result =
+      this.last?.key === key ? this.last.result : this.read(mission, size);
+    const current = access();
+    if (
+      current.decision !== "ALLOW" ||
+      current.project !== project ||
+      current.policyHash !== policyHash
+    ) {
+      this.last = undefined;
+      return { status: 403, body: { error: "Restricted by policy" } };
+    }
+    db.current();
+    if (db.events.at(-1)?.spec.digest !== head)
+      return { status: 409, body: { error: "Refresh the mission summary" } };
+    this.last = { key, result };
+    return { status: 200, body: result };
   }
 }

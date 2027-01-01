@@ -1,7 +1,8 @@
 import { formed, itemName, optionName } from "../domain/names.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Graph } from "../graph/index.js";
-import { answerTo, pending } from "../maestro/decision.js";
+import { decisionPath, subjectDigest } from "../domain/execution.js";
+import { asked, fromChat, pending } from "../maestro/decision.js";
 import { answerOf, toldByRun } from "./calls.js";
 import {
   aboutTask,
@@ -109,7 +110,7 @@ function heldAgain({ history, mission }: Context, task: Data) {
 }
 
 function openTask(versions: Entry[], context: Context): Draft | null {
-  const { history, mission: name, named } = context;
+  const { history, mission: name, named, guidance } = context;
   const last = versions.at(-1)!;
   const spec = specOf(last);
   const base = {
@@ -134,7 +135,63 @@ function openTask(versions: Entry[], context: Context): Draft | null {
     (t) => t.id === spec.task,
   );
   const waits = pending(history.records, name, spec.task);
-  if (waits)
+  if (
+    waits &&
+    [waits.subject, ...(waits.earlier ?? [])].some((subject) =>
+      context.hiddenDecision(decisionPath(subjectDigest(subject))),
+    )
+  )
+    return null;
+  // The journal does not say whether a mission at work lost its process.
+  const working = ["RUNNING", "VERIFYING"].includes(
+    history.records.get("missions/" + name + "/mission.yaml")?.spec.state,
+  );
+  const request =
+    waits &&
+    asked(history.records, waits, {
+      running: working,
+      replaced: context.replaced,
+      resumeRefused: context.resumeRefused,
+    });
+  if (request?.action === "RESUME") {
+    // Compact lines must point to the answer, not the earlier hold. The
+    // decision can refer to a previous subject of the same editor attempt.
+    const path = decisionPath(request.subject);
+    const source = history.events.findLast((event) => event.spec.path === path);
+    const answer = formed(request.answer, "option");
+    if (source && answer)
+      return {
+        about: base.about,
+        source,
+        also: [last],
+        code: guidance.resumeAllowed ? "TASK_ANSWERED" : "TASK_RESUME_WITHHELD",
+        facts: guidance.resumeAllowed ? { answer, next: request.action } : { answer },
+      };
+  }
+  if (waits && (request?.action === "ANSWER" || request?.action === "WAIT")) {
+    if (request.action === "WAIT")
+      return {
+        ...base,
+        ...heldAgain(context, spec),
+        code: "TASK_STOPPED",
+        facts: { hold: waits.hold, ...reasonOf(waits.reason, named) },
+      };
+    if (!guidance.previewAllowed(spec.task))
+      return {
+        about: { task: base.about.task },
+        source: last,
+        ...heldAgain(context, spec),
+        code: "TASK_DECISION_WITHHELD",
+        facts: {},
+      };
+    // The historical summary never runs Git. Only a live preview can tell
+    // whether the returned change is still eligible for acceptance.
+    if (fromChat(history.records, waits))
+      return {
+        ...base,
+        code: "TASK_CHAT_REVIEW",
+        facts: { next: "mission decide" },
+      };
     return {
       ...base,
       ...heldAgain(context, spec),
@@ -144,9 +201,9 @@ function openTask(versions: Entry[], context: Context): Draft | null {
         hold: waits.hold,
         ...reasonOf(waits.reason, named),
         answers: waits.answers.map(optionName).join(", "),
-        answered: formed(answerTo(history.records, waits)?.answer, "option"),
       },
     };
+  }
   return {
     ...base,
     code: "TASK_OPEN",
@@ -163,6 +220,11 @@ export const task: Family = {
   lines: {
     TASK_BLOCKED: ["open", true],
     TASK_WAITS: ["open", true],
+    TASK_DECISION_WITHHELD: ["open", true],
+    TASK_ANSWERED: ["open", true],
+    TASK_RESUME_WITHHELD: ["open", true],
+    TASK_STOPPED: ["open", true],
+    TASK_CHAT_REVIEW: ["open", true],
     TASK_OPEN: ["open", false],
     TASK_FAILED: ["failures", false],
     TASK_COMPLETED: ["results", false],

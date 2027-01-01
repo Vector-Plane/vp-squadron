@@ -9,7 +9,8 @@ import { check } from "../policies/files.js";
 import type { Data, Entry } from "../domain/record.js";
 import { agents } from "../agents/index.js";
 import { installations, harnesses } from "../hosts/discovery.js";
-import { decide, enforce, withheld } from "../governance/index.js";
+import { decide, enforce, sharePolicy, withheld } from "../governance/index.js";
+import { resumePermitted } from "../maestro/decision.js";
 import { reviewCoverage } from "../specs/index.js";
 import { gates } from "../quality/index.js";
 import { failures } from "../recovery/inspect.js";
@@ -315,15 +316,21 @@ export function snapshot(db: Journal, after: number = 0) {
   const allowed = (action: string) =>
     decide(db, action, "control-center").decision === "ALLOW";
   const ledger = failures(db.events);
-  const missions = missionProjection(
+  const projected = missionProjection(
     db,
     records,
     new TaskReader(db, label),
     observed,
-  ).map((mission) => ({
-    ...mission,
-    failure: ledger.current(mission.id),
-  }));
+  );
+  // The operator can inspect several missions with different resume grants.
+  const view = { root: db.root, records: db.records };
+  const missions = sharePolicy(view, () =>
+    projected.map((mission) => ({
+      ...mission,
+      resumeAllowed: resumePermitted(view, mission.id),
+      failure: ledger.current(mission.id),
+    })),
+  );
   const extensions = records.filter((r) =>
     ["SkillRecord", "PluginRecord"].includes(r.kind),
   );
@@ -478,7 +485,7 @@ export function snapshot(db: Journal, after: number = 0) {
     permissions: {
       plan: allowed("mission.plan"),
       run: allowed("mission.run"),
-      resume: allowed("mission.resume"),
+      resume: git && allowed("inventory") && allowed("docs.read") && allowed("mission.resume"),
       pause: allowed("mission.pause"),
       refresh: allowed("host.read") && allowed("harness.read"),
       handoff: mayExportHistory(db, "control-center"),

@@ -1,5 +1,5 @@
 import { boundaries } from "../adapters/runner/programs.js";
-import { requestOf, successors } from "../assurance/history.js";
+import { replacedWithin, requestOf, successors } from "../assurance/history.js";
 import { continuityView, suspension } from "../domain/continuity.js";
 import {
   lineId,
@@ -30,6 +30,7 @@ import {
   type Context,
   type Draft,
   type Family,
+  type Guidance,
   type History,
 } from "./family.js";
 import { counted, families } from "./rules.js";
@@ -37,7 +38,7 @@ import { eventsOf, folderOf, headerEvents } from "./sources.js";
 
 // A change to a function needs a new version. A change to the declared part
 // moves the digest by itself.
-const version = "mission-summary/4";
+const version = "mission-summary/8";
 export const rules = {
   version,
   digest: digest(
@@ -258,8 +259,7 @@ function lineOf(
 
 function headerOf(
   context: Context,
-  // Restricted records included. They decide what can be resumed.
-  whole: History,
+  view: ReturnType<ReturnType<typeof continuityView>> | undefined,
   last: Entry | undefined,
   s: Sensitive,
   visible: Visible,
@@ -268,7 +268,6 @@ function headerOf(
   const { records } = history;
   const plan = records.get("missions/" + mission + "/mission.yaml")?.spec;
   const request = requestOf(records, mission);
-  const view = plan && continuityView(whole)(mission);
   const before = request?.supersedes?.mission;
   const after = successors(records, mission);
   const linked = [...after, ...(before === undefined ? [] : [before])];
@@ -324,6 +323,7 @@ export function summarize(
   limit: number,
   sensitive: Sensitive,
   visible: Visible,
+  guidance: Guidance,
 ): MissionSummary | Refused {
   const history = restrictedAsIn(recorded.records, recorded);
   const events = eventsOf(history, mission);
@@ -350,8 +350,19 @@ export function summarize(
       .map((e) => formed(e.spec.record.spec.task, "item")),
   );
   const open = readable(history);
+  // Use the same cut, including restricted records, as the checkpoint header.
+  // Only the refusal flag reaches the task rules.
+  const view = open.records.has("missions/" + mission + "/mission.yaml")
+    ? continuityView(history)(mission)
+    : undefined;
   const context: Context = {
     ...{ history: open, mission },
+    resumeRefused: !view || view.resumeRefusal !== null,
+    guidance,
+    // A hidden successor may suppress a stale action without exposing its name.
+    replaced: replacedWithin(history, mission),
+    hiddenDecision: (path) =>
+      history.records.get(path)?.metadata.classification === "RESTRICTED",
     together: (event) => commits.get(event.spec.correlation) ?? [event],
     restricted: (folder) =>
       events.some(
@@ -396,7 +407,7 @@ export function summarize(
     view: "MISSION",
     limit,
     custody: custodyOf(history.boundary),
-    ...headerOf(context, history, checkpoints.at(-1), sensitive, visible),
+    ...headerOf(context, view, checkpoints.at(-1), sensitive, visible),
     status: partial.length ? "PARTIAL" : "COMPLETE",
     ...{ form: "FULL", compact: [], lines, omitted: {}, partial, coverage },
   };

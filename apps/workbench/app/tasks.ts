@@ -332,8 +332,16 @@ export function factsOf(
         task.checks.failed +
         t(" failed", " com falha"),
     );
-  const next = mission.continuity?.nextAction;
-  if (columnOf(task) === "stuck" && next && next !== "UNKNOWN")
+  const continuity = mission.continuity;
+  const next = continuity?.nextAction;
+  const canSuggest =
+    next !== "AWAIT_EXPLICIT_RESUME" ||
+    (mission.resumeAllowed === true &&
+      mission.state === "SUSPENDED" &&
+      continuity?.schemaVersion === 1 &&
+      continuity.resumeRefusal === null &&
+      continuity.unresolvedCommands === 0);
+  if (columnOf(task) === "stuck" && next && next !== "UNKNOWN" && canSuggest)
     add(t("Next step", "Próximo passo"), worded(next, pt));
   if (task.attempt)
     add(

@@ -25,9 +25,17 @@ export interface Reading {
   // Versions in a state that no rule describes.
   unknown?: Entry[];
 }
+export interface Guidance {
+  resumeAllowed: boolean;
+  previewAllowed(task: string): boolean;
+}
 export interface Context {
   history: History;
   mission: string;
+  replaced: boolean;
+  resumeRefused: boolean;
+  guidance: Guidance;
+  hiddenDecision(path: string): boolean;
   // The events of the mission that one commit wrote, this one included.
   together(event: Entry): readonly Entry[];
   // Whether the mission has a restricted record in this folder. No line can

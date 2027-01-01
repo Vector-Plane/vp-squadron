@@ -34,14 +34,15 @@ You can use any of these tools independently. No native integration is required.
 
 | Planning | Execution | Review |
 | --- | --- | --- |
-| ✅ Mission planning | ✅ Pause and resume | ✅ Review coverage summary |
+| ✅ Mission planning | 🟡 Pause and resume | ✅ Review coverage summary |
 | ✅ Dependency graphs | ✅ Parallel task dispatch | 🟡 Independent review gates |
 | ✅ Mission simulation | ✅ Automatic capacity refill | ✅ Review loop detection |
 | ⬜ Free Flow mode | ✅ Autonomy controls | ✅ Mission drift alerts |
-| ✅ Agent tasks in missions | ✅ Operator answers for held tasks | ✅ Protected paths in agent results |
+| ✅ Agent tasks in missions | 🟡 Operator answers for held tasks | ✅ Protected paths in agent results |
 | ✅ Agent tasks from accepted code | ✅ Local commit delivery | ✅ Local commit revert |
 | ✅ Request approval before agent tasks | ✅ Delivery history | ✅ Interrupted commit alert |
 | 🟡 Mission summary for agents | ✅ Typed codes for owner decisions | 🟡 Refusal reason for later attempts |
+| 🟡 Answered tasks in mission summaries | | |
 
 ### Kernel & Architecture
 
@@ -73,7 +74,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Mission recovery | ✅ Context limit alerts | ⬜ Cross-node handoff |
 | ✅ Source drift checks on resume | 🟡 Intent change proposals | 🟡 Interrupted claim reconciliation |
 | ⬜ Continuous operation profiles | ✅ Preventive context handoff | ✅ Automatic mission continuation |
-| ✅ Crash-safe mission checkpoints | ✅ Pause requires a live run | ✅ Mission summary in text and handoff |
+| ✅ Crash-safe mission checkpoints | ✅ Pause requires a live run | 🟡 Mission summary in text and handoff |
 
 </details>
 
@@ -137,7 +138,7 @@ You can use any of these tools independently. No native integration is required.
 | 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
 | 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
 | ✅ Five-entry menu | ✅ Degraded and stopped states | |
-| | ✅ Mission summary in the Workbench | 🟡 TV sessions |
+| | 🟡 Mission summary in the Workbench | 🟡 TV sessions |
 | | 🟡 Mission task board | |
 
 ### Workbench, Kanban & Squad Room 3D

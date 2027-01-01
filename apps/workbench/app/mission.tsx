@@ -26,11 +26,9 @@ export function MissionView({
     <p>
       {pt ? "Próximo passo" : "Next step"} ·{" "}
       <strong>{human(c.nextAction, pt)}</strong>
-      {c.unresolvedCommands !== 0 &&
-        (pt ? " · Comandos sem resultado " : " · Unresolved commands ") +
-          c.unresolvedCommands}
     </p>
   );
+  const resume = c?.nextAction === "AWAIT_EXPLICIT_RESUME";
   const seen = m.failure?.seen;
   // A summary says this in its own line.
   const muted = seen && (
@@ -47,11 +45,28 @@ export function MissionView({
   );
   return (
     <>
+      {c && c.unresolvedCommands !== 0 && (
+        <p>
+          {pt ? "Comandos sem resultado" : "Unresolved commands"}{" "}
+          {c.unresolvedCommands}
+        </p>
+      )}
       {summary ? (
-        <Summary {...props} {...{ next, muted }} mission={m.id} />
+        <Summary
+          {...props}
+          mission={m.id}
+          muted={muted}
+          resumeAllowed={m.resumeAllowed === true}
+          next={resume ? null : next}
+          resume={
+            resume && m.state === "SUSPENDED" && m.resumeAllowed === true
+              ? next
+              : null
+          }
+        />
       ) : (
         <>
-          {next}
+          {props.online && !resume && next}
           {muted}
         </>
       )}
@@ -68,6 +83,8 @@ function Summary({
   mission: string;
   sequence: number;
   next: ReactNode;
+  resume: ReactNode;
+  resumeAllowed: boolean;
   muted: ReactNode;
 }) {
   const summary = useSummary(mission, sequence, view.online, request);

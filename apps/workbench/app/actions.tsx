@@ -134,12 +134,21 @@ export function useActions({
   const t = (en: string, br: string) => (pt ? br : en);
   const name = (action: Action) => texts[action][pt ? 1 : 0];
   // A running mission holds the other actions, but it can still be paused.
-  const free = (action: Action) =>
+  const permitted = (action: Action, mission?: Mission) =>
+    action === "resume"
+      ? mission?.resumeAllowed === true && next(mission) === "resume"
+      : state.permissions[action] === true;
+  const free = (action: Action, mission?: Mission) =>
     !readOnly &&
-    state.permissions[action] === true &&
+    permitted(action, mission) &&
     (!acting || action === "pause");
+  const selected = pending?.mission
+    ? state.missions.find((mission) => mission.id === pending.mission)
+    : undefined;
   const valid =
-    !!pending && free(pending.action) && pending.sequence === state.sequence;
+    !!pending &&
+    free(pending.action, selected) &&
+    pending.sequence === state.sequence;
   const close = () => review(undefined);
   // The panel that is open when an answer arrives, not when it was asked for.
   const panel = useRef(false);
@@ -152,12 +161,12 @@ export function useActions({
     pending.sequence !== state.sequence;
   function offer(action: Action, mission?: Mission) {
     if (readOnly) return null;
-    const allowed = state.permissions[action] === true;
+    const allowed = permitted(action, mission);
     return (
       <button
         key={action}
         data-action={action}
-        disabled={!free(action) || !!pending}
+        disabled={!free(action, mission) || !!pending}
         title={
           allowed
             ? action === "acknowledge"

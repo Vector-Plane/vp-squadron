@@ -50,10 +50,13 @@ function compacted(lines: readonly Line[]): Compact[] {
   return [
     ...lines
       .filter(({ code }) => code !== "DENIED")
-      .map((line): Compact => [
-        ...([line.code, line.about.task ?? null] as const),
-        sequenceOf(line),
-      ]),
+      .map((line): Compact => {
+        const { code, about, facts } = line;
+        const entry = [code, about.task ?? null, sequenceOf(line)] as const;
+        return code === "TASK_ANSWERED" || code === "TASK_RESUME_WITHHELD"
+          ? [...entry, String(facts.answer)]
+          : [...entry];
+      }),
     ...[...denied].map(([action, seen]): Compact => [
       ...(["DENIED", action] as const),
       ...seen,

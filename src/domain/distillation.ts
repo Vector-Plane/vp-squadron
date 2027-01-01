@@ -65,10 +65,12 @@ export interface Unknown {
   count: number;
   last: number;
 }
-// A required line that did not fit whole: code, task and source event. For
-// denials: action, count, and the first and last event.
+// A compact task line keeps its code, task and source event. Preserve a
+// recorded answer even if current policy withholds the resume action.
+// Denial counts include the action and the first and last events.
 export type Compact =
   | [code: string, task: string | null, sequence: number]
+  | [code: string, task: string | null, sequence: number, answer: string]
   | [code: string, action: string, count: number, first: number, last: number];
 export interface SummaryContent {
   version: 1;

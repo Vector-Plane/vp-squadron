@@ -22,7 +22,17 @@ const titles: Record<Section, string> = {
   results: "Results",
   decisions: "Decisions",
 };
-const words = (code: string) => code.toLowerCase().replaceAll("_", " ");
+function words(code: string, past: boolean) {
+  if (code === "TASK_DECISION_WITHHELD")
+    return past
+      ? "decision withheld by current permissions"
+      : "Current permissions prevent a decision on this task. Inspect mission status";
+  if (code === "TASK_RESUME_WITHHELD")
+    return past
+      ? "answer recorded. Resume guidance withheld by current permissions"
+      : "answer recorded. Resume guidance withheld by current permissions. Inspect mission status";
+  return code.toLowerCase().replaceAll("_", " ");
+}
 // Codes, numbers and names print as they are. Any other text is quoted, so it
 // can neither control the terminal nor imitate another line.
 const shown = (value: Fact | undefined) =>
@@ -42,9 +52,16 @@ const subject = ({ task, ...rest }: About) =>
     ...Object.entries(rest).map(([name, value]) => name + " " + shown(value)),
   ].join(" ");
 
-function described({ code, about, facts, text, asks, source, imported }: Line) {
-  const known = Object.entries(facts).filter(([, value]) => value !== null);
-  const head = [words(code), subject(about)].filter(Boolean).join(" ");
+function described(
+  { code, about, facts, text, asks, source, imported }: Line,
+  past: boolean,
+) {
+  const head = [words(code, past), subject(about)].filter(Boolean).join(" ");
+  if (code === "TASK_DECISION_WITHHELD")
+    return [`  ${head}${imported ? ", imported" : ""}  #${source.sequence}`];
+  const known = Object.entries(facts).filter(
+    ([name, value]) => value !== null && !(past && name === "next"),
+  );
   const tail = known.map(([name, value]) => name + " " + shown(value));
   return [
     `  ${[head, ...tail].join(", ")}${imported ? ", imported" : ""}  #${source.sequence}`,
@@ -59,19 +76,29 @@ function described({ code, about, facts, text, asks, source, imported }: Line) {
       : []),
   ];
 }
-const shortened = ([code, name, ...at]: Compact) =>
-  `  ${words(code)}${name === null ? "" : " " + shown(name)}  ` +
-  (at.length === 1 ? "#" + at[0] : `${at[0]} times, #${at[1]} to #${at[2]}`);
+function shortened(entry: Compact, past: boolean) {
+  const [code, name, at] = entry;
+  const told = `  ${words(code, past)}${name === null ? "" : " " + shown(name)}`;
+  if (code === "TASK_DECISION_WITHHELD") return `${told}  #${at}`;
+  if (entry.length === 5)
+    return `${told}  ${at} times, #${entry[3]} to #${entry[4]}`;
+  const answer = entry.length === 4 ? ", answer " + shown(entry[3]) : "";
+  return `${told}${answer}  #${at}`;
+}
 
 // What waits for the operator comes first in its section.
-function section(name: Section, { lines, omitted }: MissionSummary) {
+function section(
+  name: Section,
+  { lines, omitted }: MissionSummary,
+  past: boolean,
+) {
   const own = lines.filter((line) => line.section === name);
   const first = own.filter(({ attention }) => attention);
   const rest = own.filter(({ attention }) => !attention);
   const left = omitted[name];
   return [
     titles[name] + (own.length || left ? "" : ": none"),
-    ...[...first, ...rest].flatMap(described),
+    ...[...first, ...rest].flatMap((line) => described(line, past)),
     ...(left ? [`  ${left.count} left out, #${left.from} to #${left.to}`] : []),
   ];
 }
@@ -98,6 +125,9 @@ export function summaryText(
       ? [`As it was at #${at.sequence}. Later events are left out`]
       : []),
     ...custody[summary.custody],
+    ...(summary.partial.includes("RESTRICTED_RECORDS")
+      ? ["Restricted records are omitted. Check them before deciding."]
+      : []),
     ...(mission.replacedBy.length
       ? ["Replaced by " + mission.replacedBy.map(shown).join(", ")]
       : []),
@@ -115,20 +145,31 @@ export function summaryText(
       : []),
     // The state in the first line already says the most common reason.
     ...(checkpoint.resumeRefusal && checkpoint.resumeRefusal !== "MISSION_STATE"
-      ? ["Resume refused: " + shown(checkpoint.resumeRefusal)]
+      ? [
+          "Resume refused: " +
+            shown(checkpoint.resumeRefusal) +
+            (checkpoint.resumeRefusal === "CHECKPOINT"
+              ? " (the recovery point is not settled)"
+              : checkpoint.resumeRefusal === "TASK_BLOCKED"
+                ? " (a task is blocked)"
+                : ""),
+        ]
       : []),
     "",
     ...(compact.length
-      ? ["Needs you, in short form", ...compact.map(shortened)]
+      ? [
+          past ? "Earlier records, in short form" : "Needs you, in short form",
+          ...compact.map((entry) => shortened(entry, past)),
+        ]
       : []),
-    ...sections.flatMap((name) => section(name, summary)),
+    ...sections.flatMap((name) => section(name, summary, past)),
     "",
     `${coverage.used} of ${coverage.events} events are described. The journal keeps them all.`,
     ...coverage.unknown.map(
       ({ kind, path, count, last }) =>
         `Not described: ${count} ${shown(kind)} in ${shown(path)}, last #${last}`,
     ),
-    ...(next ? [next] : []),
+    ...(next && !past ? [next] : []),
   ].join("\n");
 }
 
