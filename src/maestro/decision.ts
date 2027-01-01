@@ -12,12 +12,14 @@ import {
   isChatTask,
   isGuided,
 } from "../domain/chat.js";
+import { exposureRecorded, hasBlockedTask } from "../domain/continuity.js";
 import { answerReason } from "./answer-reason.js";
 import { decisionScreen } from "./decision-screen.js";
 import {
   attemptsLeft,
   decisionPath,
   leakedLogin,
+  matchesTaskRun,
   lessonsReceived,
   summaryReceived,
   runPath,
@@ -113,14 +115,7 @@ export function pending(
   // The attempt index finds a handover, but the ledger loads a run by path.
   // A missing or inconsistent binding cannot offer a review of another run.
   const matchesAttempt = (run: Data) =>
-    typeof run.run === "string" &&
-    run.run.length > 0 &&
-    typeof run.attemptId === "string" &&
-    run.attemptId.length > 0 &&
-    records.get(runPath(run.run))?.spec === run &&
-    run.mission === mission &&
-    run.task === id &&
-    run.attemptId === task.attemptId;
+    matchesTaskRun(records, mission, id, task.attemptId, run);
   const reviewable = (run: Data) =>
     run.status === "REVIEW_REQUIRED" &&
     typeof run.diffDigest === "string" &&
@@ -406,6 +401,12 @@ export function decideTask(
   const guided = kind === "DIFF" && spec && isGuided(spec);
   const moved = guided && projectMoved(db, mission);
   const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
+  // Recording an answer does not make a blocked mission resumable.
+  const stopAdvice = exposureRecorded(db.records, mission)
+    ? "Replace the exposed login at its provider. Review mission status and reconcile unsettled costs before starting new work."
+    : hasBlockedTask(db.records, mission)
+      ? "Review the blocker in mission status and reconcile outstanding work before starting a new mission ID."
+      : null;
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
     ...(loop ? { loop } : {}),
@@ -428,9 +429,13 @@ export function decideTask(
     ...(waits.hold === "CHAT"
       ? {
           ...chatNow(db.records, waits),
-          next: before
-            ? `This task was given up. Its mission needs mission resume --mission ${mission}`
-            : `This task waits for an editor chat. Hand it over with agents chat --mission ${mission}, or answer reject to give it up. After a reject the mission needs mission resume`,
+          next: stopAdvice
+            ? (before
+                ? "This task was given up. "
+                : "You can still answer reject. ") + stopAdvice
+            : before
+              ? `This task was given up. Its mission needs mission resume --mission ${mission}`
+              : `This task waits for an editor chat. Hand it over with agents chat --mission ${mission}, or answer reject to give it up. After a reject the mission needs mission resume`,
         }
       : {}),
     ...(guided
@@ -522,6 +527,7 @@ export function decideTask(
     ...view,
     // A change of the project makes every later resume refuse.
     next:
+      stopAdvice ??
       (advanceSignal(db.root, mission).waiting()
         ? "The open mission advance reads this answer by itself. If it has ended, use "
         : "") +

@@ -2,7 +2,13 @@ import type { Data, Entry } from "./record.js";
 import type { MissionJournal } from "./journal.js";
 import { schedule, type Graph } from "../graph/index.js";
 import { mayStillSend } from "./chat.js";
-import { attemptMissing, openRun } from "./execution.js";
+import {
+  attemptMissing,
+  leakedLogin,
+  matchesTaskRun,
+  openRun,
+  runPath,
+} from "./execution.js";
 
 type Records = ReadonlyMap<string, Entry>;
 type View = Pick<MissionJournal, "records" | "events">;
@@ -495,17 +501,28 @@ function resumeRefusal(records: Records, mission: string, checkpoint: string) {
 
 // A safety stop can be recorded before the mission reaches BLOCKED.
 // Keep receipt and checkpoint recovery first. This hint grants no authority.
-function exposureRecorded(records: Records, mission: string) {
+export function exposureRecorded(records: Records, mission: string) {
   const base = "missions/" + mission + "/";
   const graph = records.get(base + "dag.yaml")?.spec as Graph | undefined;
   return graph?.tasks.some(({ id }) => {
     const task = records.get(base + "tasks/" + id + ".yaml")?.spec;
     // ASSIGNED can carry a project-wide refusal before any run was reserved.
-    return (
+    if (
       task?.reason === "LOGIN_LEAKED" &&
       ["REVIEWING", "VERIFYING", "RETRYING", "IMPLEMENTED", "BLOCKED"].includes(
         task.state,
       )
+    )
+      return true;
+    // A held result can predate the task marker on older journals.
+    if (!task?.hold || !task.run || ["READY", "ASSIGNED"].includes(task.state))
+      return false;
+    const run = records.get(runPath(task.run))?.spec;
+    return (
+      !!run &&
+      run.run === task.run &&
+      matchesTaskRun(records, mission, id, task.attemptId, run) &&
+      leakedLogin(run)
     );
   });
 }

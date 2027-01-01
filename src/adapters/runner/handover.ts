@@ -49,7 +49,7 @@ export interface Work {
   runs: Data[];
   sameRules: boolean;
 }
-type FindWork = () => Work | { refusal: string };
+type FindWork = () => Work | { refusal: string; next?: string };
 
 // The whole text of the task for the chat, and what it was made from.
 export function assembled(
@@ -121,7 +121,8 @@ class Handover {
   plan(): Plan | Refused {
     const { db } = this;
     const work = this.find();
-    if ("refusal" in work) return blocked(work.refusal);
+    if ("refusal" in work)
+      return blocked(work.refusal, work.next ? { next: work.next } : {});
     const { request, task, runs } = work;
     const allowed = this.#runs.chat(task);
     if (typeof allowed === "string") return blocked(allowed);

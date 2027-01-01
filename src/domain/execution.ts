@@ -255,6 +255,27 @@ export interface AgentSupport {
 
 export const runPath = (run: string) =>
   "operations/agent-runs/" + run + ".yaml";
+
+// A task or handover index alone cannot identify another attempt's result.
+export function matchesTaskRun(
+  records: ReadonlyMap<string, Entry>,
+  mission: string,
+  id: string,
+  attempt: unknown,
+  run: Data,
+) {
+  return (
+    typeof run.run === "string" &&
+    run.run.length > 0 &&
+    typeof run.attemptId === "string" &&
+    run.attemptId.length > 0 &&
+    records.get(runPath(run.run))?.spec === run &&
+    run.mission === mission &&
+    run.task === id &&
+    run.attemptId === attempt
+  );
+}
+
 // What a record keeps of it. The facts stay in their own records, where a later
 // restriction still reaches them.
 export const withoutText = ({ text: _, ...kept }: Data): Data => kept;

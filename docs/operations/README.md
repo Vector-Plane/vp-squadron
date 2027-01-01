@@ -205,7 +205,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | --- | --- |
 | `PAUSE_REQUESTED` | You used `mission pause` while `mission advance` was between two steps. Nothing else started. The request ends with that command, so use `mission advance` again to continue. |
 | `MISSION_PAUSED` | Check the stop origin and `resumeRefusal` in mission status before resuming. Earlier builds also used this label for other suspensions. |
-| `MISSION_BLOCKED` | A pause can coincide with a terminal task failure. If `resumeRefusal` is `TASK_BLOCKED`, inspect the affected task and reconcile outstanding effects before planning a new mission ID. |
+| `MISSION_BLOCKED` | A pause can coincide with a terminal task failure. If `resumeRefusal` is `TASK_BLOCKED`, inspect the affected task and reconcile outstanding effects before planning a new mission ID. A recorded answer cannot reopen the mission. The chat bridge refuses new handovers, renewals, task reads and first returns. Use `agents release` for an open reservation. Earlier return receipts remain available under their existing access checks. |
 | `MISSION_INTERRUPTED` | The last run ended without a result. Follow [Check a mission before resuming](#check-a-mission-before-resuming). |
 | `INTENT_NOT_APPROVED`, `INTENT_CHANGED` | Read `intent history --mission ID` and decide the request or its change. |
 | `POLICY_CHANGED`, `LOCK_CHANGED` | The mission keeps the policy, agent limits, prompts, skills and plugins of its plan. Consent to other limits does not change that. See [Rules that change during a run](#rules-that-change-during-a-run). |
