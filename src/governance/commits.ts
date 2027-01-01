@@ -21,11 +21,32 @@ export function withoutCommits<T>(
     if (typeof value === "string" && fullId.test(value))
       prefixes.add(value.slice(0, 12).toLowerCase());
   };
+  // A fresh scan may report a revision absent from the planned inventory.
+  const rememberDrift = (alert: unknown) => {
+    if (
+      !alert ||
+      typeof alert !== "object" ||
+      !("kind" in alert) ||
+      alert.kind !== "SOURCE_CHANGED"
+    )
+      return;
+    const { expected, observed } = alert as Record<string, unknown>;
+    for (const source of [expected, observed])
+      if (source && typeof source === "object" && "revision" in source)
+        remember(source.revision);
+  };
   for (const [path, record] of db.records) {
     const { kind, spec } = record;
-    if (kind === "Mission" || kind === "Checkpoint" || kind === "Discovery")
+    if (
+      kind === "Mission" ||
+      kind === "Checkpoint" ||
+      kind === "Discovery" ||
+      (kind === "Knowledge" && path === "knowledge/source.yaml")
+    )
       remember(spec.revision);
     if (kind !== "Operation") continue;
+    if (path.startsWith("operations/drift/") && Array.isArray(spec.alerts))
+      spec.alerts.forEach(rememberDrift);
     remember(spec.baseRevision);
     remember(spec.startTree);
     const subject = deliveryAt(path, record)?.delivery;
@@ -39,8 +60,17 @@ export function withoutCommits<T>(
     if (Array.isArray(value)) return value.forEach(collect);
     if (!value || typeof value !== "object") return;
     const view = value as Record<string, unknown>;
+    rememberDrift(view);
     remember(view.baseRevision);
     remember(view.startTree);
+    // A dry delivery has its parent but no commit until it is prepared.
+    if (
+      view.status === "PREVIEW" &&
+      view.applied === false &&
+      Array.isArray(view.paths) &&
+      (typeof view.reverts === "string" || Array.isArray(view.runs))
+    )
+      remember(view.base);
     // A skill's base is a fingerprint. A checkpoint parent is a record
     // name. Only a delivery identifies its Git parent and tree this way.
     if (typeof view.commit === "string" && fullId.test(view.commit)) {
