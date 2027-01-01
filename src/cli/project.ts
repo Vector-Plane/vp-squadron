@@ -371,7 +371,10 @@ export async function projectCommand({
         enforce(db, "inventory", "project");
         if (v.text !== undefined) {
           enforce(db, "docs.read", "knowledge");
-          return find(db, opt("text"), v.kind as string | undefined);
+          return withoutCommits(
+            db,
+            find(db, opt("text"), v.kind as string | undefined),
+          );
         }
         return recall(db, opt("scope", "project"));
       }
