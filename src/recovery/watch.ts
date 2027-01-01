@@ -20,6 +20,7 @@ import {
   header,
   identity,
   importCustody,
+  privateText,
   store,
   verifyEvent,
 } from "./inspect.js";
@@ -692,8 +693,8 @@ class Supervisor {
     let path: string;
     try {
       const locator = join(stateDirectory(), "endpoint-" + sha(this.root));
-      identity(locator, false, true);
-      const key = readFileSync(locator, "utf8");
+      const key = privateText(locator, "locator");
+      if (key === null) return this.missing();
       if (!/^[a-f0-9-]{36}$/.test(key)) return silent("UNREACHABLE");
       path = ".squadron/m-" + key + ".sock";
       const info = lstatSync(path);

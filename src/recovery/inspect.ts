@@ -7,7 +7,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  readFileSync,
+  type BigIntStats,
   readSync,
   realpathSync,
   statfsSync,
@@ -54,6 +54,58 @@ export function identity(
   )
     throw Error();
   return [st.dev, st.ino, st.size, st.ctimeNs].join("/");
+}
+
+export const queueLimit = 32768;
+const privateLimits = { queue: queueLimit, locator: 36, marker: 4096 };
+
+// Only initial absence is a missing file. A name lost after inspection is
+// an interrupted read, even when the OS reports ENOENT during open.
+export function privateText(path: string, purpose: keyof typeof privateLimits) {
+  const before = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!before) return null;
+  if (
+    !before.isFile() ||
+    before.uid !== BigInt(process.getuid!()) ||
+    (before.mode & 0o077n) !== 0n ||
+    (before.nlink !== 1n && !(purpose === "marker" && before.nlink === 2n)) ||
+    before.size < 1n ||
+    before.size > BigInt(privateLimits[purpose])
+  )
+    throw Error("Unsafe recovery file");
+  const same = (now: BigIntStats) =>
+    now.isFile() &&
+    now.dev === before.dev &&
+    now.ino === before.ino &&
+    now.size === before.size &&
+    now.mode === before.mode &&
+    now.uid === before.uid &&
+    now.nlink === before.nlink &&
+    now.ctimeNs === before.ctimeNs &&
+    now.mtimeNs === before.mtimeNs;
+  try {
+    const fd = openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      if (!same(fstatSync(fd, { bigint: true }))) throw Error();
+      const bytes = Buffer.alloc(Number(before.size));
+      if (
+        readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length ||
+        !same(fstatSync(fd, { bigint: true })) ||
+        !same(lstatSync(path, { bigint: true }))
+      )
+        throw Error();
+      const text = bytes.toString("utf8");
+      if (!bytes.equals(Buffer.from(text))) throw Error();
+      return text;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    throw Error("Unreadable recovery file");
+  }
 }
 
 export function header(path: string) {
@@ -104,10 +156,8 @@ export function markerTarget(root: string) {
 export function importCustody(root: string): Custody | null {
   const file = join(root, markerFile);
   try {
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat) return null;
-    if (!stat.isFile() || stat.size > 4096) throw Error();
-    const text = readFileSync(file, "utf8");
+    const text = privateText(file, "marker");
+    if (text === null) return null;
     const v = JSON.parse(text);
     // Rebuilding the document rejects unknown, missing and reordered fields.
     const marker: Marker = {
@@ -120,10 +170,6 @@ export function importCustody(root: string): Custody | null {
       source: { sequence: v.source.sequence, head: v.source.head },
     };
     if (
-      // A publication stopped before it removed its draft leaves two links.
-      stat.nlink <= 2 &&
-      stat.uid === process.getuid?.() &&
-      !(stat.mode & 0o077) &&
       JSON.stringify(marker) === text &&
       /^[0-9a-f-]{36}$/.test(marker.importId) &&
       ["backup", "runbook", "handoff"].includes(marker.kind) &&

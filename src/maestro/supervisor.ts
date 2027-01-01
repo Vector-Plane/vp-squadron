@@ -5,7 +5,7 @@ import {
   type Socket,
 } from "node:net";
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { homes } from "../config/local.js";
 import type { AgentSupport } from "../domain/execution.js";
 import { LockHeld, ServiceLock } from "../storage/service-lock.js";
@@ -13,6 +13,7 @@ import { InterruptedWrite } from "../storage/interrupted.js";
 import type { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
 import { atomic, check, digest, safe } from "../policies/files.js";
+import { privateText } from "../recovery/inspect.js";
 import { diagnose } from "./schedule.js";
 import type { MissionQueue } from "./queue.js";
 
@@ -101,23 +102,17 @@ function frame(
   });
 }
 function endpoint(locator: string) {
-  const file = lstatSync(locator);
-  check(
-    file.isFile() &&
-      file.uid === process.getuid?.() &&
-      !(file.mode & 0o077) &&
-      file.size === 36,
-    "Bad locator",
-  );
-  const key = readFileSync(locator, "utf8");
-  check(/^[a-f0-9-]{36}$/.test(key), "Bad endpoint");
+  const key = privateText(locator, "locator");
+  check(key !== null && /^[a-f0-9-]{36}$/.test(key), "Bad endpoint");
   const path = ".squadron/m-" + key + ".sock";
-  const info = lstatSync(path);
+  const info = lstatSync(path, { bigint: true });
   check(
-    info.isSocket() && info.uid === process.getuid?.() && !(info.mode & 0o077),
+    info.isSocket() &&
+      info.uid === BigInt(process.getuid!()) &&
+      !(info.mode & 0o077n),
     "Untrusted endpoint",
   );
-  return path;
+  return { path, info };
 }
 function client(
   locator: string,
@@ -125,7 +120,7 @@ function client(
   root: string,
   custody: string,
 ) {
-  const path = endpoint(locator);
+  const { path, info: peer } = endpoint(locator);
   const probing = command === "doctor";
   const sentAt = Date.now();
   return new Promise<unknown>((resolve) => {
@@ -136,8 +131,13 @@ function client(
       try {
         const value: unknown = JSON.parse(line);
         if (probing) {
+          const current = endpoint(locator);
           check(
-            endpoint(locator) === path && journalCustody(root) === custody,
+            current.path === path &&
+              current.info.dev === peer.dev &&
+              current.info.ino === peer.ino &&
+              current.info.ctimeNs === peer.ctimeNs &&
+              journalCustody(root) === custody,
             "Changed owner",
           );
           resolve(diagnose(value, sentAt));
