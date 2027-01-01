@@ -39,7 +39,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Mission simulation | ✅ Automatic capacity refill | ✅ Review loop detection |
 | ⬜ Free Flow mode | ✅ Autonomy controls | ✅ Mission drift alerts |
 | ✅ Agent tasks in missions | 🟡 Operator answers for held tasks | ✅ Protected paths in agent results |
-| ✅ Agent tasks from accepted code | ✅ Local commit delivery | ✅ Local commit revert |
+| ✅ Agent tasks from accepted code | 🟡 Local commit delivery | ✅ Local commit revert |
 | ✅ Request approval before agent tasks | ✅ Delivery history | ✅ Interrupted commit alert |
 | 🟡 Mission summary for agents | ✅ Typed codes for owner decisions | 🟡 Refusal reason for later attempts |
 | 🟡 Answered tasks in mission summaries | | |

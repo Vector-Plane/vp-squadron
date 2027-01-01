@@ -5,7 +5,6 @@ import { escaped } from "../delivery/checks.js";
 import {
   checkDelivery,
   confirmDelivery,
-  deliveryDirectory,
   deliveryStatus,
   discardDelivery,
   prepareDelivery,
@@ -91,12 +90,11 @@ const listed = (files: FileStatus[]) =>
   files.map((f) => word(escaped(f.path))).join(" ");
 // What the operator can do about a commit that Squadron cannot finish. A
 // command that discards content names only files that hold nothing else.
-function guidance(name: string, directory: () => string, result: Data) {
+function guidance(name: string, result: Data) {
   if (result.reason === "ARTIFACT_UNREADABLE")
     return {
       next: [
-        "Repeat the command. Nothing was recorded",
-        `If it stays, move this directory to another place and repeat: ${word(escaped(directory()))}. The reason is then ARTIFACT_MISSING, and the delivery can be discarded`,
+        "Preserve the reservation and private files. Restore read access, then inspect the delivery and journal before deciding how to reconcile.",
       ],
     };
   const stopped =
@@ -106,7 +104,11 @@ function guidance(name: string, directory: () => string, result: Data) {
   const files: FileStatus[] = result.files;
   const close = `delivery discard --id ${name} --execute, then prepare a new delivery`;
   if (!files.length)
-    return { next: ["Check git status for files of this delivery", close] };
+    return {
+      next: [
+        "No file states were confirmed. Preserve the reservation and inspect the repository and journal before deciding how to reconcile.",
+      ],
+    };
   const ours = files.filter((f) => f.disk === "CANDIDATE");
   const staged = ours.filter((f) => f.index === "CANDIDATE");
   const written = ours.filter((f) => f.index === "BASE");
@@ -232,7 +234,7 @@ export async function deliveryCommand(
   return (
     result && {
       ...result,
-      ...guidance(name, () => deliveryDirectory(home, db.root, name), result),
+      ...guidance(name, result),
     }
   );
 }

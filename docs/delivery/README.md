@@ -130,17 +130,19 @@ The operator types a new code in a terminal. Squadron then checks everything aga
 | `INDEX_LOCKED`, `BRANCH_LOCKED`                                        | Git left a lock or is still running. Squadron never removes a lock                               |
 | `INDEX_NOT_OBSERVED`                                                   | The index did not show the files of the delivery                                                 |
 | `ARTIFACT_MISSING`                                                     | The private files are lost or damaged, or the project has another path                           |
-| `ARTIFACT_UNREADABLE`                                                  | The private files cannot be read now. Nothing is recorded, and discarding is refused. Try again. |
+| `ARTIFACT_UNREADABLE`                                                  | The private files cannot be read. Preserve them and the reservation while restoring read access. |
 | `HOOKS_ACTIVE`, `SIGNING_REQUIRED`                                     | A rule of yours that this commit would bypass                                                    |
 
 ### Files of a delivery that stay staged
+
+If the outcome is undecided and inspection returns no file states, preserve the reservation. Review the journal and the repository with an authorized operator before discarding or retrying anything. An empty list cannot establish whether a commit landed. Use the steps below only for confirmed file states.
 
 1. The files listed with `disk` and `index` both `CANDIDATE` are staged and hold only the text of the delivery. If you committed after that, your last commit may already include them. Check it with `git show --stat HEAD`.
 2. Remove those that `git status` still shows: `git restore --source=HEAD --staged --worktree -- PATHS`. This command discards their content.
 3. Review the other files by hand. `OTHER` marks a change of yours, so no printed command touches it. With `disk: CANDIDATE` and `index: BASE`, the file has the text of the delivery but is not staged.
 4. Run `delivery discard`, then prepare a new delivery.
 
-The command prints these steps in `next`, with the paths. If `ARTIFACT_UNREADABLE` stays, move the private directory that it prints to another place. The reason is then `ARTIFACT_MISSING`, and the delivery can be discarded. Without the private files, Squadron cannot list the paths. Use `git status`.
+The command prints these steps in `next`, with the paths. If `ARTIFACT_UNREADABLE` persists, keep the private directory in place. Ask an authorized operator to restore read access, then inspect the delivery and journal before deciding how to reconcile.
 
 ### Limits of the commit
 
