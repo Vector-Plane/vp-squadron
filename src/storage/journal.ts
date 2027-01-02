@@ -36,6 +36,7 @@ import {
 } from "../domain/record.js";
 import type {
   Change,
+  Lease,
   LeaseAdmission,
   MissionJournal,
   Seal,
@@ -575,6 +576,49 @@ export class Journal implements MissionJournal {
       "SELECT owner, expires FROM writer WHERE id=1",
     ).get();
     return row && { owner: row.owner, expires: Number(row.expires) };
+  }
+  // A failed commit may already be durable. Check the append-only tail and
+  // the writer together, without renewing the lease or repairing a hot journal.
+  unchangedWriter(lease: Lease, sequence: number) {
+    const verify = this.verifyOwner;
+    if (!verify || this.seq !== sequence) return false;
+    const file = safe(this.root, ".squadron/state.sqlite");
+    const confirm = () => {
+      verify();
+      for (const suffix of ["-wal", "-shm", "-journal"])
+        check(!sideFile(file + suffix), "Pending journal work");
+    };
+    return this.observeWriter(lease, confirm, sequence) > 0;
+  }
+  private observeWriter(lease: Lease, verify: () => void, sequence?: number) {
+    check(!this.readOnly && !this.#db.isTransaction, "Live writer required");
+    verify();
+    // The writer's prepare() can initiate recovery. Observe committed state only.
+    const reader = new DatabaseSync(safe(this.root, ".squadron/state.sqlite"), {
+      readOnly: true,
+      timeout: 1000,
+      enableDoubleQuotedStringLiterals: false,
+    });
+    let expires: unknown;
+    try {
+      reader.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+      const sql = "SELECT expires FROM writer WHERE id=1 AND owner=? AND fence=?";
+      expires = sequence === undefined
+        ? reader.prepare(sql).get(lease.owner, lease.fence)?.expires
+        : reader
+            .prepare(sql + " AND (SELECT MAX(seq) FROM events)=?")
+            .get(lease.owner, lease.fence, sequence)?.expires;
+    } finally {
+      reader.close();
+    }
+    verify();
+    check(
+      typeof expires === "number" && Number.isSafeInteger(expires),
+      "Writer lease unavailable",
+    );
+    const remaining = expires - Date.now();
+    check(remaining > 0 && remaining <= lease.ttl, "Invalid writer deadline");
+    return remaining;
   }
   reload() {
     const through = this.lastSequence();

@@ -212,8 +212,23 @@ async function perform(
       );
       return json(res, 200, { ...result, sequence: db.seq });
     } catch {
+      // The pause signal follows the durable receipt. Only a proven refusal
+      // before that receipt can leave this worker open to a new operator action.
+      try {
+        if (
+          active.get(mission) === worker &&
+          !db.records.has(path) &&
+          pausable(motor!, worker.lease) &&
+          db.unchangedWriter(worker.lease, sequence)
+        )
+          worker.paused = false;
+      } catch {
+        // An unreadable journal leaves the pause uncertain.
+      }
       return json(res, 409, {
-        error: "Reconcile pause intent with the mission and its checkpoint.",
+        error: worker.paused
+          ? "Reconcile pause intent with the mission and its checkpoint."
+          : "Pause was not recorded. Refresh before requesting a new pause.",
       });
     }
   }
