@@ -738,7 +738,6 @@ export class MissionQueue {
     budget: { end: number; sleeps: number },
     yieldOnce: boolean,
   ) {
-    const from = performance.now();
     const probe = openSettled(this.root);
     try {
       this.guard(probe);
@@ -746,7 +745,8 @@ export class MissionQueue {
         undoInterrupted(this.root);
         const writer = probe.writerStatus();
         const now = Date.now();
-        const remaining = budget.end - performance.now();
+        const observed = performance.now();
+        const remaining = budget.end - observed;
         check(
           this.custody === journalCustody(this.root) &&
             this.jobs.includes(j) &&
@@ -767,29 +767,34 @@ export class MissionQueue {
         // has already released between the refusal and this observation.
         yieldOnce = false;
         budget.sleeps++;
-        const wait = Math.max(
-          1,
-          Math.min(
-            1000,
-            Math.ceil(remaining),
-            ttl,
-            j.expires - now,
-            (j.window?.latest ?? j.expires) - now,
-          ),
+        const allowed = Math.min(
+          1000,
+          remaining,
+          ttl,
+          j.expires - now,
+          (j.window?.latest ?? j.expires) - now,
         );
+        const wait = Math.max(1, Math.ceil(allowed));
         this.writerCheckAt = now + wait;
+        // Only the sleep requested for a live lease explains idle time.
+        // A clean probe, a forced yield and a late wake are not writer waits.
+        const start = performance.now();
+        const until = observed + allowed;
         try {
           await delay(wait, undefined, { signal: this.cancel.signal });
         } catch (error) {
           if (!this.cancel.signal.aborted) throw error;
         }
+        this.writerWaitMs += Math.max(
+          0,
+          Math.min(performance.now(), until) - start,
+        );
         if (this.draining || this.closing) return;
         this.reconcile(Date.now());
       }
     } finally {
       this.writerCheckAt = null;
       probe.close();
-      this.writerWaitMs += performance.now() - from;
     }
   }
 
@@ -1015,13 +1020,12 @@ export class MissionQueue {
     const now = performance.now();
     const queued = this.queued.get(j.mission);
     const due = j.window ? now - (Date.now() - j.window.due) : 0;
-    const waitedMs = Math.round(
-      now - Math.max(this.idleFrom, queued ?? 0, due),
-    );
+    const elapsed = now - Math.max(this.idleFrom, queued ?? 0, due);
+    const waitedMs = Math.max(0, Math.round(elapsed));
     this.starts.push({
       waitedMs,
       explainedMs: Math.min(waitedMs, Math.round(this.writerWaitMs)),
-      gap: queued === undefined,
+      gap: queued === undefined || elapsed < 0,
     });
     if (this.starts.length > 200) this.starts.shift();
     this.queued.delete(j.mission);

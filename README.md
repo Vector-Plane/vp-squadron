@@ -135,7 +135,7 @@ You can use any of these tools independently. No native integration is required.
 | Inventory | Operations | Access |
 | --- | --- | --- |
 | ✅ Runtime inventory refresh | 🟡 Mission overview | ✅ Local session pairing |
-| ✅ Harness inventory refresh | 🟡 Queue diagnostics | ✅ Session logout |
+| ✅ Harness inventory refresh | 🟡 Queue wait diagnostics | ✅ Session logout |
 | 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
 | 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
 | ✅ Five-entry menu | ✅ Degraded and stopped states | |
