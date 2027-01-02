@@ -109,13 +109,15 @@ const launch = (r: Reference) =>
     : null;
 function readLauncher(dir: string) {
   const path = safe(dir, launcher);
-  if (!fs.existsSync(path)) return null;
-  const s = fs.statSync(path);
+  const s = fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!s) return null;
   check(
-    (s.mode & 0o777) === 0o700 && s.uid === process.getuid?.(),
+    (s.mode & 0o777n) === 0o700n &&
+      typeof process.getuid === "function" &&
+      s.uid === BigInt(process.getuid()),
     "Launcher mode or ownership changed",
   );
-  return readBounded(path, 1024).toString();
+  return readBounded(path, 1024, s).toString();
 }
 function verifyTree(dir: string, release: Release) {
   const root = safe(dir, "releases/" + release.sha256);

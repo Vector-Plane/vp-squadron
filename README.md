@@ -274,7 +274,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Packaging | Lifecycle | Qualification |
 | --- | --- | --- |
-| ✅ Linux archive inspection | ✅ Installation planning | 🟡 Release readiness |
+| 🟡 Linux archive inspection | 🟡 Installation planning | 🟡 Release readiness |
 | ✅ Candidate packaging | 🟡 Update and rollback | ✅ Software bill of materials |
 | 🟡 Update preflight | 🟡 Release channels | 🟡 Signed release records |
 | | 🟡 Release withdrawal | |

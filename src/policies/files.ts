@@ -144,25 +144,22 @@ export function readBounded(
   bytes: number,
   expected?: fs.BigIntStats,
 ) {
+  const before = expected ?? fs.lstatSync(file, { bigint: true });
   const fd = fs.openSync(
     file,
     fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
   );
   try {
-    const s = fs.fstatSync(fd, { bigint: true });
+    const opened = fs.fstatSync(fd, { bigint: true });
     check(
-      s.isFile() &&
-        s.nlink === 1n &&
-        s.size <= bytes &&
-        (!expected || unchangedFile(expected, s)),
+      opened.size <= bytes && unchangedFile(before, opened),
       "Unsafe or oversized distribution input",
     );
-    const b = Buffer.alloc(Number(s.size));
+    const b = Buffer.alloc(Number(opened.size));
     check(
       fs.readSync(fd, b) === b.length &&
-        (expected
-          ? unchangedFile(expected, fs.fstatSync(fd, { bigint: true }))
-          : fs.fstatSync(fd).size === b.length),
+        unchangedFile(opened, fs.fstatSync(fd, { bigint: true })) &&
+        unchangedFile(opened, fs.lstatSync(file, { bigint: true })),
       "Input changed while reading",
     );
     return b;
