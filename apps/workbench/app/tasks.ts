@@ -219,8 +219,20 @@ const why: Record<string, Words> = {
   ],
   OTHER: ["Another reason", "Outro motivo"],
 };
-const reasonOf = (code: string, pt: boolean) =>
-  (Object.hasOwn(why, code) ? why[code] : why.OTHER)[pt ? 1 : 0];
+function reasonOf(code: string, pt: boolean, mission: Mission) {
+  // A pending handover remains in the record after a mission-wide stop.
+  const continuity = mission.continuity;
+  if (
+    pt &&
+    code === "CHAT_OFFERED" &&
+    (mission.state === "BLOCKED" ||
+      continuity?.resumeRefusal === "TASK_BLOCKED" ||
+      continuity?.resumeRefusal === "CHECKPOINT" ||
+      continuity?.nextAction === "REVIEW_BLOCKER")
+  )
+    return "Ainda não entregue ao chat do editor";
+  return (Object.hasOwn(why, code) ? why[code] : why.OTHER)[pt ? 1 : 0];
+}
 const waitsFor: Record<string, Words> = {
   OWNER: ["Waits for the owner", "Espera o dono decidir"],
   REVIEWER: ["Waits for someone to read the diff", "Aguarda leitura do diff"],
@@ -276,14 +288,14 @@ const listed = (by: string[], pt: boolean, names: boolean) =>
         : by.length > 1
           ? " tasks"
           : " task");
-function moreAbout(task: Task, pt: boolean, names: boolean) {
+function moreAbout(task: Task, pt: boolean, names: boolean, mission: Mission) {
   const { waits } = task;
   // The headline of a task in progress is about its work, not about a wait.
   if (!waits || settled(task)) return "";
   if (["IN_PROGRESS", "REMEDIATING"].includes(task.state)) return "";
   return [
     begun(task) && waitsFor.MISSION[pt ? 1 : 0],
-    waits.why && reasonOf(waits.why, pt),
+    waits.why && reasonOf(waits.why, pt, mission),
     waits.by?.length &&
       (pt ? "Depois de " : "After ") + listed(waits.by, pt, names),
   ]
@@ -314,7 +326,8 @@ export function factsOf(
     if (value) facts.push([label, value]);
   };
   const cause = task.waits?.why;
-  if (cause && !settled(task)) add(t("Reason", "Motivo"), reasonOf(cause, pt));
+  if (cause && !settled(task))
+    add(t("Reason", "Motivo"), reasonOf(cause, pt, mission));
   if (begun(task)) add(t("Reason", "Motivo"), waitsFor.MISSION[pt ? 1 : 0]);
   const own = mission.tasks.filter((x) => task.depends.includes(x.id)),
     open = own.filter((x) => columnOf(x) !== "done").map((x) => x.id),
@@ -508,7 +521,7 @@ export function stationsOf(
       kind,
       column: columnOf(task),
       headline: headline(task, kind, mood !== "unconfirmed", pt),
-      reason: moreAbout(task, pt, names),
+      reason: moreAbout(task, pt, names, mission),
       owner: names && task.owner !== "UNKNOWN" ? task.owner : "",
       who: [
         task.role && task.role !== "UNKNOWN" ? worded(task.role, pt) : "",
