@@ -29,16 +29,62 @@ export function safe(root: string, name: string) {
   return dest;
 }
 export function atomic(path: string, data: string | Buffer) {
-  fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const directory = dirname(path);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const tmp = path + "." + randomUUID() + ".tmp";
+  const parent = fs.lstatSync(directory, { bigint: true });
+  check(parent.isDirectory() && parent.ino > 0n, "Unsafe staging directory");
+  let staged: fs.BigIntStats | undefined;
+  const ownsStage = () => {
+    if (!staged?.isFile() || staged.ino <= 0n || staged.nlink !== 1n)
+      return false;
+    const current = fs.lstatSync(directory, { bigint: true });
+    return (
+      current.isDirectory() &&
+      parent.dev === current.dev &&
+      parent.ino === current.ino &&
+      unchangedFile(staged, fs.lstatSync(tmp, { bigint: true }))
+    );
+  };
+  const discardStage = () => {
+    // Preserve the original error and leave uncertain files for inspection.
+    try {
+      if (ownsStage()) fs.unlinkSync(tmp);
+    } catch {}
+  };
+  // An exclusive open that fails never gives us ownership of the name.
+  const fd = fs.openSync(tmp, "wx", 0o600);
   try {
-    fs.writeFileSync(tmp, data, { flag: "wx", mode: 0o600, flush: true });
+    try {
+      fs.writeFileSync(fd, data);
+      // Use the same explicit sync for strings and buffers.
+      fs.fsyncSync(fd);
+      staged = fs.fstatSync(fd, { bigint: true });
+      check(
+        staged.size === BigInt(Buffer.byteLength(data)),
+        "Staged file changed during write",
+      );
+    } catch (error) {
+      // Capture a partial write from the open descriptor, never by name.
+      try {
+        staged ??= fs.fstatSync(fd, { bigint: true });
+      } catch {}
+      try {
+        fs.closeSync(fd);
+      } catch {}
+      throw error;
+    }
+    fs.closeSync(fd);
+  } catch (error) {
+    discardStage();
+    throw error;
+  }
+  // A failed identity check forbids both replacement and cleanup.
+  check(ownsStage(), "Staged file or directory changed");
+  try {
     fs.renameSync(tmp, path);
   } catch (error) {
-    // A full disk leaves a partial file behind. The first error stays the reason.
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {}
+    discardStage();
     throw error;
   }
 }

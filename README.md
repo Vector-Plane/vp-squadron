@@ -52,6 +52,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Command authorization | ✅ Runbook reconciliation | ✅ Module dependency checks |
 | ✅ Read-only MCP server | 🟡 Journal consistency checks | ✅ Architecture decision records |
 | 🟡 Kernel status freshness | 🟡 Paged journal reads | |
+| | 🟡 Safe file replacement | |
 
 ### Autonomous Execution Fabric
 
