@@ -17,9 +17,19 @@ export async function readStatus(root: string) {
   const { observeStatus } = await import("../control-api/state.js");
   const reader = new Journal(root, false, true);
   try {
-    await caughtUp(reader);
-    // The records and the writer lease belong to one moment.
-    return reader.snapshot(() => observeStatus(reader));
+    let retryDeadline = 0;
+    for (let advances = 0; ; advances++) {
+      await caughtUp(reader);
+      const compared = reader.seq;
+      const result = reader.snapshot(() =>
+        reader.seq === compared ? observeStatus(reader) : null,
+      );
+      if (result) return result;
+      // Recheck the newer projection only after the snapshot releases its lock.
+      if (advances === 0) retryDeadline = performance.now() + 10000;
+      else if (advances >= 4 || performance.now() >= retryDeadline)
+        throw Error("Journal changed after comparison");
+    }
   } finally {
     reader.close();
   }

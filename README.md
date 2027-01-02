@@ -51,7 +51,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Project authority | 🟡 Local mission journal | ✅ Architecture fitness checks |
 | ✅ Command authorization | ✅ Runbook reconciliation | ✅ Module dependency checks |
 | ✅ Read-only MCP server | 🟡 Journal consistency checks | ✅ Architecture decision records |
-| 🟡 Kernel status freshness | 🟡 Paged journal reads | |
+| 🟡 Kernel and CLI status freshness | 🟡 Paged journal reads | |
 | | 🟡 Safe file replacement | 🟡 Runbook index size limit |
 
 ### Autonomous Execution Fabric
@@ -60,7 +60,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ One-time UTC scheduling | ✅ Supervisor drain | ✅ Missed-start diagnostics |
 | 🟡 Task scheduling | 🟡 Foreground supervisor | 🟡 Local writer retries |
-| 🟡 Recurring schedules and skip counts | 🟡 Independent watchdog | 🟡 Stall detection |
+| 🟡 Recurring schedules and skip reasons | 🟡 Independent watchdog | 🟡 Stall detection |
 | ✅ Unserved schedule alert | ✅ Full disk notice | |
 | | ✅ Supervisor command receipts | ✅ Explicit takeover after a crash |
 | 🟡 Orphaned queue notice | ✅ Supervisor requests during external writes | 🟡 Orphan pairing key recovery |
@@ -248,8 +248,8 @@ You can use any of these tools independently. No native integration is required.
 | Analysis | Validation | Evidence |
 | --- | --- | --- |
 | 🟡 Digital Twin | ✅ Validation plan preview | ✅ Mission passport preview |
-| ✅ Impact analysis | ✅ Requirements tracing | 🟡 Evidence reports |
-| ✅ Intent inspection | 🟡 Quality gates | ⬜ Flight Recorder |
+| ✅ Impact analysis | ✅ Requirements tracing | 🟡 Filtered evidence reports |
+| ✅ Intent inspection | 🟡 Quality gate reports | ⬜ Flight Recorder |
 | 🟡 Intent history | | |
 
 ### Usage & Resource Intelligence

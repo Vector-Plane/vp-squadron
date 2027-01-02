@@ -688,10 +688,13 @@ export async function projectCommand({
         return bundle(db, id(opt("id", "handoff-" + db.seq)));
       case "evidence list":
         enforce(db, "conformance.read", "evidence");
-        return by("Evidence");
+        return withoutCommits(db, by("Evidence"));
       case "quality status":
         enforce(db, "conformance.read", "quality");
-        return (await import("../quality/index.js")).gates(records, db.events);
+        return withoutCommits(
+          db,
+          (await import("../quality/index.js")).gates(records, db.events),
+        );
       case "report executive":
       case "report technical":
         return withoutCommits(

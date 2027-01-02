@@ -88,7 +88,8 @@ export class Occurrences {
   // Null when the host cannot watch files. Then every look is a timed one.
   private watcher?: FSWatcher | null;
   private view?: Journal;
-  private readonly refused = new Map<string, number>();
+  // One mark per distinct window of an active definition, never per retry.
+  private readonly refused = new Map<string, number[]>();
   constructor(
     private readonly root: string,
     private readonly custody: string,
@@ -138,6 +139,8 @@ export class Occurrences {
       this.queue.guard(this.view);
       const active = schedules(this.view).filter((s) => s.state === "ACTIVE");
       this.active = active.map((s) => s.name);
+      for (const key of this.refused.keys())
+        if (!active.some((s) => s.definition === key)) this.refused.delete(key);
       for (const mission of this.queue.unclaimed())
         if (!permitted(this.view, mission)) this.queue.retire(mission);
       if (!active.length && !this.stale) return Infinity;
@@ -152,7 +155,11 @@ export class Occurrences {
           return now + 1;
         } catch {
           // Another writer or an unreadable source. Try again within the window.
-          if (action.act === "RUN") this.refused.set(s.name, action.due);
+          if (action.act === "RUN") {
+            const windows = this.refused.get(s.definition) ?? [];
+            if (!windows.includes(action.due)) windows.push(action.due);
+            this.refused.set(s.definition, windows);
+          }
         }
       }
     } catch {
@@ -164,12 +171,18 @@ export class Occurrences {
     return next;
   }
   private decide(db: Journal, s: Schedule, now: number) {
+    // A clock correction can put an observed refusal back in the future.
+    // Only a journal decision settles a window.
+    const windows = this.refused.get(s.definition);
+    const cursor = s.cursor ? Date.parse(s.cursor) : -Infinity;
+    if (windows?.some((due) => due <= cursor))
+      this.refused.set(s.definition, windows.filter((due) => due > cursor));
     return nextAction(s, {
       now,
       policyHash: decide(db, "mission.plan", s.name).policyHash,
       custody: this.custody,
       previous: previousOf(db, s, this.queue.waiting),
-      refused: this.refused.get(s.name) ?? null,
+      refused: this.refused.get(s.definition) ?? [],
       started: this.started[s.name] ?? null,
     });
   }
@@ -221,7 +234,7 @@ export class Occurrences {
   private run(
     db: Journal,
     s: Schedule,
-    { due, latest, missed }: Extract<Action, { act: "RUN" }>,
+    { due, latest, earlier }: Extract<Action, { act: "RUN" }>,
     record: (next: Schedule, event: string) => void,
   ) {
     // Before the record, so that a full queue does not use up a run.
@@ -249,13 +262,14 @@ export class Occurrences {
             ? "SOURCE_CHANGED"
             : null;
       if (reason) {
-        const reasons: Record<string, number> = { [reason]: 1 };
-        if (missed) reasons.NOT_SERVED = missed;
-        return record(skip(s, due, reasons), "SCHEDULE_SKIPPED");
+        return record(
+          skip(s, due, { ...earlier, [reason]: 1 }),
+          "SCHEDULE_SKIPPED",
+        );
       }
     }
-    const counted = missed
-      ? skip(s, due - s.everyMinutes * 60_000, { NOT_SERVED: missed })
+    const counted = Object.keys(earlier).length
+      ? skip(s, due - s.everyMinutes * 60_000, earlier)
       : s;
     record(
       {

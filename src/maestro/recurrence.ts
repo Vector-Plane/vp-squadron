@@ -173,8 +173,8 @@ export interface Facts {
   policyHash: string;
   custody: string;
   previous: Previous;
-  // The latest due instant that this supervisor tried to start in vain.
-  refused: number | null;
+  // Distinct undecided instants this supervisor tried to start in vain.
+  refused: readonly number[];
   // The latest due instant that this host queued, kept outside the journal.
   started: number | null;
 }
@@ -183,7 +183,7 @@ export type Action =
   | { act: "END"; reason: string }
   | { act: "SKIP"; due: number; reasons: Record<string, number> }
   | { act: "NOT_STARTED" }
-  | { act: "RUN"; due: number; latest: number; missed: number };
+  | { act: "RUN"; due: number; latest: number; earlier: Record<string, number> };
 
 // Decides the one next step of an active schedule, or null. Past instants are
 // only counted. Nothing here can start more than the latest one.
@@ -211,21 +211,24 @@ export function nextAction(s: Schedule, f: Facts): Action | null {
     return f.now >= Date.parse(s.until) && !open
       ? { act: "END", reason: "EXPIRED" }
       : null;
-  const missed = (due - decided(s)) / (s.everyMinutes * minute) - 1;
+  const cursor = decided(s);
+  const missed = (due - cursor) / (s.everyMinutes * minute) - 1;
   const latest = latestStart(s, due);
-  const earlier: Record<string, number> = missed ? { NOT_SERVED: missed } : {};
+  const refused = f.refused.filter((d) => d > cursor && d < due).length;
+  const earlier: Record<string, number> = {};
+  if (refused) earlier.START_REFUSED = refused;
+  if (missed > refused) earlier.NOT_SERVED = missed - refused;
   if (open)
     return { act: "SKIP", due, reasons: { ...earlier, PREVIOUS_OPEN: 1 } };
-  if (f.now >= latest)
+  if (f.now >= latest) {
+    const reason = f.refused.includes(due) ? "START_REFUSED" : "NOT_SERVED";
     return {
       act: "SKIP",
       due,
-      reasons:
-        f.refused === due
-          ? { ...earlier, START_REFUSED: 1 }
-          : { NOT_SERVED: missed + 1 },
+      reasons: { ...earlier, [reason]: (earlier[reason] ?? 0) + 1 },
     };
-  return { act: "RUN", due, latest, missed };
+  }
+  return { act: "RUN", due, latest, earlier };
 }
 
 export function skip(
