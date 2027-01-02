@@ -207,6 +207,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `MISSION_PAUSED` | Check the stop origin and `resumeRefusal` in mission status before resuming. Earlier builds also used this label for other suspensions. |
 | `MISSION_BLOCKED` | A pause can coincide with a terminal task failure. If `resumeRefusal` is `TASK_BLOCKED`, inspect the affected task and reconcile outstanding effects before planning a new mission ID. A recorded answer cannot reopen the mission. The chat bridge refuses new handovers, renewals, task reads and first returns. Use `agents release` for an open reservation. Earlier return receipts remain available under their existing access checks. |
 | `MISSION_INTERRUPTED` | The last run ended without a result. Follow [Check a mission before resuming](#check-a-mission-before-resuming). |
+| `CHECKPOINT_UNSETTLED` | Check the checkpoint and receipts in `mission status`. A waiting mission cannot advance while the checkpoint prevents resumption. |
 | `INTENT_NOT_APPROVED`, `INTENT_CHANGED` | Read `intent history --mission ID` and decide the request or its change. |
 | `POLICY_CHANGED`, `LOCK_CHANGED` | The mission keeps the policy, agent limits, prompts, skills and plugins of its plan. Consent to other limits does not change that. See [Rules that change during a run](#rules-that-change-during-a-run). |
 | `LOGIN_LEAKED` | The mission stops. Replace the exposed credential outside Squadron. Check `agents usage` and mission status. Settle any outstanding cost separately. Fresh consent cannot reopen the compromised attempt. |
@@ -392,6 +393,8 @@ The report compares recorded results only. It never accepts, retries or stops a 
 `mission status` and most other readings answer while another process records. An answer with a `sequence` is true at that event, and newer events may already exist. A changed or damaged journal is still refused. `keptCopies` has `null` values if the project recorded at each of five attempts to count the copies.
 
 `mission status` also shows `resumeRefusal`. It is `null` when the recorded mission can continue, or names the first obstacle: `MISSION_STATE`, `CHECKPOINT` or `TASK_BLOCKED`. An imported journal can hold an assigned or started task without its attempt. It also counts as `TASK_BLOCKED`, `waiting` shows it as `ATTEMPT_MISSING` without an answer, and the work needs a new mission. A first run of such a mission is refused too. A resume still checks the lease, open receipts, policy, workspace and budget.
+
+A `CHECKPOINT` refusal also suspends new [editor chat work](../adapters/README.md#tasks-for-an-editor-chat). Recorded answers stay pending. Earlier return receipts retain their existing access checks. An `INTERRUPTED` checkpoint alone does not imply refusal.
 
 The supervisor and the Workbench record each request to run, resume or pause a mission as one receipt in the journal. An open receipt blocks other work on that mission. `mission status` counts open receipts as `unresolvedCommands`.
 

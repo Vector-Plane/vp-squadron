@@ -12,7 +12,11 @@ import {
   isChatTask,
   isGuided,
 } from "../domain/chat.js";
-import { exposureRecorded, hasBlockedTask } from "../domain/continuity.js";
+import {
+  continuityView,
+  exposureRecorded,
+  hasBlockedTask,
+} from "../domain/continuity.js";
 import { answerReason } from "./answer-reason.js";
 import { decisionScreen } from "./decision-screen.js";
 import {
@@ -414,7 +418,9 @@ export function decideTask(
     ? "Replace the exposed login at its provider. Review mission status and reconcile unsettled costs before starting new work."
     : hasBlockedTask(db.records, mission)
       ? "Review the blocker in mission status and reconcile outstanding work before starting a new mission ID."
-      : null;
+      : continuityView(db)(mission).resumeRefusal === "CHECKPOINT"
+        ? "Check mission status and reconcile the checkpoint before continuing."
+        : null;
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
     ...(loop ? { loop } : {}),

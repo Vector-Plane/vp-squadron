@@ -8,6 +8,7 @@ import {
   type Screen,
 } from "../domain/confirmation.js";
 import {
+  continuityView,
   hasBlockedTask,
   importedThrough,
   openRuns,
@@ -99,6 +100,7 @@ export interface AutonomyState {
 }
 export type Stop =
   | Limit
+  | "CHECKPOINT_UNSETTLED"
   | "MISSION_PAUSED"
   | "MISSION_INTERRUPTED"
   | "MISSION_BUSY"
@@ -396,6 +398,15 @@ export class MissionAutonomy {
     return { mode: "CONTINUOUS", reason: null, expiresAt: spec.expiresAt };
   }
   next(state: AutonomyState): Next {
+    // Check the journal only for a proposed continuation. The inbox shares
+    // one continuity projection across missions and calls observe() alone.
+    if (
+      state.phase === "WAITING" &&
+      !state.taskBlocked &&
+      !state.limits.length &&
+      continuityView(this.db)(this.mission).resumeRefusal === "CHECKPOINT"
+    )
+      return { step: null, by: null, stop: "CHECKPOINT_UNSETTLED" };
     return nextStep(state, this.effective().mode);
   }
   private busy() {

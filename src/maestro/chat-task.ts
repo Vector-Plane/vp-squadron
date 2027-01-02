@@ -1,6 +1,6 @@
 import { budget, lock } from "../assurance/planning.js";
 import { handovers, isChatTask } from "../domain/chat.js";
-import { exposureRecorded, hasBlockedTask } from "../domain/continuity.js";
+import { continuityView, exposureRecorded } from "../domain/continuity.js";
 import {
   isAgentTask,
   type AgentSupport,
@@ -47,15 +47,16 @@ export function chatTask(
   const givenUp = answerTo(db.records, waits);
   // A terminal sibling can share the pause cut. Release and receipt lookup
   // remain independent of opening, reading or returning new work.
-  if (
-    hasBlockedTask(db.records, mission) ||
-    exposureRecorded(db.records, mission)
-  )
+  const refusal = continuityView(db)(mission).resumeRefusal;
+  if (refusal || exposureRecorded(db.records, mission))
     return {
       refusal: givenUp ? "GIVEN_UP" : "MISSION_NOT_OPEN",
       next:
         (givenUp ? "This task was given up. " : "") +
-        "Review the blocker in mission status. Use agents release for an open hand-over.",
+        (refusal === "CHECKPOINT"
+          ? "Check mission status and reconcile the checkpoint. "
+          : "Review the blocker in mission status. ") +
+        "Use agents release for an open hand-over.",
     };
   if (givenUp) return { refusal: "GIVEN_UP" };
   const pins = motor.get("locks");

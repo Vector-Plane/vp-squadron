@@ -33,7 +33,7 @@ const advice = {
   AGENT_COST_UNRESOLVED:
     "Declare the cost read at the provider with squadron agents settle.",
   CHAT_RUN_OPEN:
-    "The copy of the chat names this release. Return its work first, or end the hand-over. This keeps the copy and declares no cost:",
+    "The chat copy names this release. Check mission status. Return the work only if the mission permits it, or end the hand-over. Ending it keeps the copy and declares no cost:",
   RECEIPT_PENDING:
     "Check mission status. Use squadron mission resume to take over an interrupted run, or restart the supervisor or Workbench that issued it. Use squadron recovery settle for a receipt from an imported copy. A status unknown to this build needs the build that wrote it.",
   QUEUE_CLAIMED:
