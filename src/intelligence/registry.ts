@@ -165,12 +165,21 @@ export function changes(records: ReadonlyMap<string, Entry>) {
   }
   return { batch, add };
 }
-export function commit(db: JournalWriter, batch: Change[], lease?: Lease) {
+export function commit(
+  db: JournalWriter,
+  batch: Change[],
+  lease?: Lease,
+  authorize?: () => void,
+) {
   if (!batch.length) return;
   const next = new Map(db.records);
   for (const c of batch) next.set(c.path, c.record);
   trace([...next.values()]);
-  if (!db.records.has(paths.stack)) installExtension(db.root);
+  if (!db.records.has(paths.stack)) {
+    authorize?.();
+    installExtension(db.root);
+  }
+  authorize?.();
   db.commit(batch, lease);
 }
 export function collect(
@@ -494,7 +503,12 @@ export function packChange(
   );
 }
 
-export async function refresh(db: Journal, c: Collection, options: Options) {
+export async function refresh(
+  db: Journal,
+  c: Collection,
+  options: Options,
+  authorize: () => void,
+) {
   const policy = settings(db.root);
   check(
     policy.network === "explicit-online" && options.technology,
@@ -542,12 +556,18 @@ export async function refresh(db: Journal, c: Collection, options: Options) {
       },
       "DOCUMENTATION_CHECKPOINT",
     );
-    commit(db, [...projections(db.root, db.records, c), progress]);
+    commit(
+      db,
+      [...projections(db.root, db.records, c), progress],
+      undefined,
+      authorize,
+    );
   }
   save();
   for (const tech of target) {
     if (completed.includes(tech.id)) continue;
     const i = c.sources.findIndex((s) => s.id === tech.id);
+    authorize();
     const source = await resolveSource(
       db.root,
       tech,
@@ -555,6 +575,7 @@ export async function refresh(db: Journal, c: Collection, options: Options) {
       true,
       !!options.force,
     );
+    authorize();
     c.sources[i] = source;
     completed.push(tech.id);
     pending.shift();

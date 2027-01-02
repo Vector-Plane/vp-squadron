@@ -2,8 +2,10 @@ import {
   agentMarginMs,
   attemptsLeft,
   isAgentTask,
+  leakedLogin,
   type AgentLimits,
   type AgentSupport,
+  type AgentSupervision,
   type AgentTask,
   type PreparedRun,
   type RunResult,
@@ -45,6 +47,7 @@ export class AgentExecutor implements TaskExecutor {
     if (this.state(t) === "PENDING")
       this.session.write(this.session.step(t, "READY"));
     await this.recover(t);
+    this.run.recheck();
     this.receive(t);
     for (;;) {
       this.present(t);
@@ -208,12 +211,14 @@ export class AgentExecutor implements TaskExecutor {
   ): Promise<boolean> {
     const { session, run, agents } = this;
     if (run.pause.present()) return false;
+    run.recheck();
     const { request, assignment } = this.start.next(t, decision, other);
-    const prepared = await this.supervised((signal) =>
-      this.prepare(request, signal),
+    const prepared = await this.supervised((supervision) =>
+      this.prepare(request, supervision),
     );
     // Nothing is reserved yet, so a pause leaves no trace.
     if (run.pause.present()) return false;
+    run.recheck();
     if (prepared.refusal !== null) {
       const { provider } = request;
       const next = afterRefusal(
@@ -226,7 +231,6 @@ export class AgentExecutor implements TaskExecutor {
         ? this.attempt(t, decision, next.provider)
         : this.refuse(t, prepared.refusal, assignment);
     }
-    run.recheck();
     const remediates = this.state(t) === "REVIEWING";
     if (!remediates && this.state(t) !== "ASSIGNED")
       // Another project can take the balance before the reservation. The hold
@@ -255,18 +259,22 @@ export class AgentExecutor implements TaskExecutor {
         ],
         run.lease,
       );
+      // Both persistence calls yield. Keep an interrupted reservation for
+      // reconciliation if the original authorization no longer applies.
+      run.recheck();
       await agents.book.dispatched(request.run, run.lease);
+      run.recheck();
       await this.record(t, request.run, await this.call(prepared));
     } finally {
       session.calls--;
     }
     return true;
   }
-  private async prepare(request: Unchained, signal: AbortSignal) {
+  private async prepare(request: Unchained, supervision: AgentSupervision) {
     const complete = this.start.complete(request);
     return typeof complete === "string"
       ? { refusal: complete }
-      : this.agents.tasks.prepare(complete, signal);
+      : this.agents.tasks.prepare(complete, supervision);
   }
   // The task keeps its place and the mission can continue without it. Only a
   // policy denial ends the task.
@@ -300,8 +308,8 @@ export class AgentExecutor implements TaskExecutor {
 
   private async call(prepared: PreparedRun): Promise<RunResult> {
     try {
-      return await this.supervised((signal) =>
-        this.agents.tasks.execute(prepared, signal),
+      return await this.supervised((supervision) =>
+        this.agents.tasks.execute(prepared, supervision),
       );
     } catch {
       // The process may have run, so its cost is unknown.
@@ -317,20 +325,73 @@ export class AgentExecutor implements TaskExecutor {
   }
   // Keeps the lease while waiting. An ordinary pause waits for the work. Only
   // an explicit cancellation or a lost lease ends it early.
-  private async supervised<T>(work: (signal: AbortSignal) => Promise<T>) {
+  private async supervised<T>(work: (guard: AgentSupervision) => Promise<T>) {
     const end = new AbortController();
+    const { db, lease, pause } = this.run;
+    const interval = 1000;
+    const reserve = 5000 + interval; // One SQLite busy timeout and one tick.
+    // A reader can delay COMMIT. Observe the fence every tick, but write
+    // only when half the confirmed lease is spent. A read never buys time.
+    const renew = () => {
+      const elapsed = performance.now() + lease.ttl;
+      const utc = Date.now() + lease.ttl;
+      this.session.heartbeat();
+      const confirmed = performance.now() + db.leaseRemaining(lease);
+      return () =>
+        Math.min(Math.min(elapsed, confirmed) - performance.now(), utc - Date.now());
+    };
+    check(!pause.cancelled() && db.leaseRemaining(lease) > 0, "Agent start interrupted");
+    let left = renew();
+    check(left() > reserve && !pause.cancelled(), "Agent start interrupted");
+    // Cancellation stops launches. Only a still-confirmed writer may
+    // reconcile the terminated process and remove sensitive copies.
+    let owned = true;
+    const lost = () => {
+      owned = false;
+      end.abort();
+    };
     const timer = setInterval(() => {
+      if (end.signal.aborted) return;
       try {
-        this.session.heartbeat();
-        if (this.run.pause.cancelled()) end.abort();
+        if (left() <= reserve) return lost();
+        if (pause.cancelled()) return end.abort();
+        const remaining = Math.min(db.leaseRemaining(lease), left());
+        if (remaining <= reserve) return lost();
+        if (remaining <= lease.ttl / 2) left = renew();
+        if (left() <= reserve) return lost();
+        if (pause.cancelled()) end.abort();
       } catch {
-        end.abort();
+        lost();
       }
-    }, 1000);
+    }, interval);
+    const checkOwner = () => {
+      try {
+        check(
+          owned &&
+            left() > reserve &&
+            db.leaseRemaining(lease) > reserve &&
+            left() > reserve,
+          "Agent ownership unconfirmed",
+        );
+      } catch (error) {
+        // A later successful read must not revive a refused attempt.
+        lost();
+        throw error;
+      }
+    };
+    const beforeSpawn = () => {
+      // Setup may have blocked the timer. Never renew to make a late
+      // launch eligible. A normal pause drains an already started process.
+      check(!end.signal.aborted && left() > reserve, "Agent start interrupted");
+      this.run.recheck();
+      checkOwner();
+      check(!pause.present() && left() > reserve, "Agent start interrupted");
+    };
     try {
-      return await work(end.signal);
+      return await work({ signal: end.signal, checkOwner, beforeSpawn });
     } finally {
       clearInterval(timer);
+      lost();
     }
   }
 
@@ -358,8 +419,23 @@ export class AgentExecutor implements TaskExecutor {
   }
   private outcome(t: AgentTask, result: RunResult) {
     const { status } = result;
+    // Preserve the actual receipt and metering. If admission drifted, hold
+    // the task for reconciliation instead of advancing or switching providers.
+    let eligible = true;
+    try {
+      this.run.recheck();
+    } catch {
+      eligible = false;
+    }
+    const receipt = { ...result.observed, ...result };
     const next = following(
-      { ...result.observed, ...result },
+      {
+        ...receipt,
+        ...(!eligible && !leakedLogin(receipt) && {
+          status: "INCONCLUSIVE",
+          reason: "ADMISSION_CHANGED",
+        }),
+      },
       this.session.task(t).provider,
       this.start.choices(t),
       attemptsLeft(this.session.task(t), this.run.loop),

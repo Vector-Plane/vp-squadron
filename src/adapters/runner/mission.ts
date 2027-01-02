@@ -7,6 +7,7 @@ import {
   reachOf,
   withoutText,
   type AgentSupport,
+  type AgentSupervision,
   type AgentTask,
   type AgentTasks,
   type PreparedRun,
@@ -26,10 +27,10 @@ import {
   type Selection,
   type Sources,
 } from "../../knowledge/context.js";
-import { sharePolicy } from "../../governance/index.js";
+import { sharePolicy, SourceDenied } from "../../governance/index.js";
 import { check, digest, safe } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
-import { Authorization, promptSize } from "./authorization.js";
+import { Authorization, gitReadGrant, permission, promptSize } from "./authorization.js";
 import { chatOffer, chatRequest } from "./chat.js";
 import { Consent } from "./consent.js";
 import { execute, prepare } from "./execution.js";
@@ -84,11 +85,36 @@ export class ProjectRuns {
     if (!this.#facts.has(name)) this.#facts.set(name, read());
     return this.#facts.get(name) as T;
   }
-  limits() {
-    return this.#once("limits", () => optIn(this.db.root));
+  private probe<T>(
+    name: string,
+    mission: string | undefined,
+    read: (authorize: () => void) => T,
+  ) {
+    const { binding, authorize } = gitReadGrant(this.db, mission);
+    const key = JSON.stringify([
+      name,
+      mission,
+      binding.project,
+      binding.policyHash,
+    ]);
+    const result = this.#once(key, () => read(authorize));
+    authorize();
+    return result;
   }
-  head() {
-    return this.#once("head", () => Worktree.inspect(this.db.root));
+  limits(mission?: string) {
+    try {
+      return this.probe("limits", mission, (authorize) =>
+        optIn(this.db.root, authorize),
+      );
+    } catch (error) {
+      if (error instanceof SourceDenied) return "POLICY_DENY";
+      throw error;
+    }
+  }
+  head(mission?: string) {
+    return this.probe("head", mission, (authorize) =>
+      Worktree.inspect(this.db.root, authorize),
+    );
   }
   resolve(
     { agent }: AgentTask,
@@ -100,11 +126,17 @@ export class ProjectRuns {
       ? programs[provider as AgentProgram["id"]]
       : null;
     if (!program) return "UNKNOWN_AGENT";
-    const limits = this.limits();
+    const limits = this.limits(mission);
     if (typeof limits === "string") return limits;
     const choice = limits.agents[program.id];
     if (!choice) return "AGENT_NOT_IN_OPT_IN";
-    const authorization = new Authorization(db, limits, consent, ledger);
+    const authorization = new Authorization(
+      db,
+      limits,
+      consent,
+      ledger,
+      mission,
+    );
     const { blockers, launch, text, plan } = authorization.plan({
       ...{ root: db.root, run, directory: this.directory(run) },
       ...{ program, choice },
@@ -121,8 +153,8 @@ export class ProjectRuns {
       plan: { ...plan, wallMs },
     };
   }
-  chat(task: AgentTask) {
-    const limits = this.limits();
+  chat(task: AgentTask, mission?: string) {
+    const limits = this.limits(mission);
     return typeof limits === "string"
       ? limits
       : chatRequest(this.db, limits, this.consent, task);
@@ -151,6 +183,7 @@ export class ProjectRuns {
         request.baseRevision,
         accepted,
         protect,
+        gitReadGrant(db, request.mission).authorize,
       );
       return "refusal" in start
         ? start
@@ -171,21 +204,34 @@ export class ProjectRuns {
   }
   #sources?: { key: string; value: Sources };
   // Null when the task asked for every file.
-  context({ agent, ...task }: AgentTask, base: string, diffs: Buffer[] = []) {
+  context(
+    { agent, ...task }: AgentTask,
+    base: string,
+    diffs: Buffer[],
+    mission: string,
+  ) {
     if (reachOf({ agent, ...task }) === "commit") return null;
-    return selectContext(this.sources(base, diffs), {
+    return selectContext(this.sources(base, diffs, mission), {
       paths: [...agent.paths, ...task.writes],
       files: agent.files ?? [],
     });
   }
-  private sources(base: string, diffs: Buffer[]) {
+  private sources(base: string, diffs: Buffer[], mission: string) {
     const { db, home } = this;
-    const key = [base, ...diffs.map((diff) => digest(diff))].join();
+    const { binding, authorize } = gitReadGrant(db, mission);
+    const key = JSON.stringify([
+      mission,
+      binding.project,
+      binding.policyHash,
+      base,
+      ...diffs.map((diff) => digest(diff)),
+    ]);
     if (this.#sources?.key !== key)
       this.#sources = {
         key,
-        value: sourcesOf(db.root, home.data, base, diffs),
+        value: sourcesOf(db.root, home.data, base, diffs, authorize),
       };
+    authorize();
     return this.#sources.value;
   }
   // The mission holds the journal writer from its preparation to its end, so no
@@ -194,13 +240,19 @@ export class ProjectRuns {
     limits: OptIn,
     context: Selection | null,
     base: string,
-    diffs: Buffer[] = [],
-    reviewed?: string[],
+    diffs: Buffer[],
+    reviewed: string[] | undefined,
+    mission: string,
   ) {
-    return lessonsFor(this.db, limits, () => this.sources(base, diffs), {
-      offered: context?.files.map((f) => f.path),
-      reviewed,
-    });
+    return lessonsFor(
+      this.db,
+      limits,
+      () => this.sources(base, diffs, mission),
+      {
+        offered: context?.files.map((f) => f.path),
+        reviewed,
+      },
+    );
   }
   summary(
     limits: OptIn,
@@ -257,7 +309,20 @@ class ReadyRun implements PreparedRun {
     readonly lessons: LessonOffer | null,
     readonly summary: AgentView | null,
     readonly accepted: Buffer[],
+    readonly authorize: () => void,
   ) {}
+}
+
+// A legacy caller may still supply only an AbortSignal. Refuse before
+// resolving a program, reading a login or opening an egress channel.
+function requireSupervision(guard: AgentSupervision) {
+  check(
+    guard?.signal instanceof AbortSignal &&
+      typeof guard.beforeSpawn === "function" &&
+      typeof guard.checkOwner === "function",
+    "Mission supervision required",
+  );
+  guard.checkOwner();
 }
 
 class RunnerTasks implements AgentTasks {
@@ -273,7 +338,7 @@ class RunnerTasks implements AgentTasks {
     const { runs } = this;
     const { root } = runs.db;
     const resolved = isChatTask(task)
-      ? runs.chat(task)
+      ? runs.chat(task, start.mission)
       : runs.resolve(task, provider, {
           ...{ run: "planned-" + task.id, mission: start.mission },
         });
@@ -295,15 +360,22 @@ class RunnerTasks implements AgentTasks {
       blockers: [...plan.blockers, unmeasured],
     });
     try {
-      const head = runs.head();
+      const head = runs.head(start.mission);
       const base = start.baseRevision ?? head;
       if (base !== head) plan.blockers.push("BASE_REVISION_CHANGED");
       const accepted = runs.accepted({ inputs: start.inputs ?? [] });
       if (typeof accepted === "string") return without(accepted);
       const diffs = accepted.map(({ bytes }) => bytes);
-      const context = runs.context(task, base, diffs);
+      const context = runs.context(task, base, diffs, start.mission);
       const reviewed = start.lessons;
-      const lessons = runs.lessons(limits, context, base, diffs, reviewed);
+      const lessons = runs.lessons(
+        limits,
+        context,
+        base,
+        diffs,
+        reviewed,
+        start.mission,
+      );
       const summary = runs.summary(limits, { ...start, task });
       const input =
         text &&
@@ -321,17 +393,23 @@ class RunnerTasks implements AgentTasks {
       const { files, omitted } = context;
       const bytes = Buffer.byteLength(renderContext(context));
       return { ...shown, offered: { files: files.length, bytes, omitted } };
-    } catch {
-      return without("CONTEXT_UNAVAILABLE");
+    } catch (error) {
+      return without(
+        error instanceof SourceDenied ? "POLICY_DENY" : "CONTEXT_UNAVAILABLE",
+      );
     }
   }
-  optInDigest() {
-    const limits = this.runs.limits();
+  optInDigest(mission?: string) {
+    const limits = this.runs.limits(mission);
     return typeof limits === "string" ? null : limits.digest;
   }
-  consented() {
+  limitDigest() {
+    const { limitMicroUsd, limit } = this.runs.consent.book();
+    return digest(JSON.stringify([limitMicroUsd, limit.quotas]));
+  }
+  consented(mission?: string) {
     const { db, consent } = this.runs;
-    const limits = this.runs.limits();
+    const limits = this.runs.limits(mission);
     return typeof limits === "string" || consent.problem(db, limits.digest)
       ? []
       : Object.keys(limits.agents);
@@ -345,7 +423,7 @@ class RunnerTasks implements AgentTasks {
     if (blockers.length || !launch) return String(blockers[0]);
     const over = runs.exceeded(request, plan.ceilingMicroUsd);
     if (over) return over;
-    return runs.head() === request.baseRevision
+    return runs.head(request.mission) === request.baseRevision
       ? { ...resolved, launch }
       : "BASE_REVISION_CHANGED";
   }
@@ -355,12 +433,14 @@ class RunnerTasks implements AgentTasks {
     const inputs = this.runs.accepted(request);
     return typeof inputs === "string" ? inputs : null;
   }
-  async prepare(request: RunRequest, signal: AbortSignal) {
+  async prepare(request: RunRequest, supervision: AgentSupervision) {
+    requireSupervision(supervision);
     const { runs } = this;
     const { task } = request;
     const resolved = this.#admitted(request);
     if (typeof resolved === "string") return { refusal: resolved };
     const { program, launch, plan, limits } = resolved;
+    const { authorize } = gitReadGrant(runs.db, request.mission);
     const start = runs.start(request, limits.protect);
     if ("refusal" in start) return { refusal: String(start.refusal) };
     const { baseRevision: base } = request;
@@ -368,16 +448,25 @@ class RunnerTasks implements AgentTasks {
     let lessons: LessonOffer | null;
     let summary: AgentView | null;
     try {
-      context = runs.context(task, base, start.diffs);
+      context = runs.context(task, base, start.diffs, request.mission);
       const reviewed = request.lessons;
-      lessons = runs.lessons(limits, context, base, start.diffs, reviewed);
+      lessons = runs.lessons(
+        limits,
+        context,
+        base,
+        start.diffs,
+        reviewed,
+        request.mission,
+      );
       summary = runs.summary(limits, request);
     } catch {
       return { refusal: "CONTEXT_UNAVAILABLE" };
     }
-    const ready = await prepare(program, launch, plan.wallMs);
+    authorize();
+    const ready = await prepare(program, launch, plan.wallMs, supervision);
+    authorize();
     if (ready.refusal !== null) return { refusal: ready.refusal };
-    if (signal.aborted) return { refusal: "CANCELLED" };
+    if (supervision.signal.aborted) return { refusal: "CANCELLED" };
     const pins = {
       ...plan,
       optInDigest: limits.digest,
@@ -401,9 +490,11 @@ class RunnerTasks implements AgentTasks {
       lessons,
       summary,
       start.diffs,
+      authorize,
     );
   }
-  async execute(prepared: PreparedRun, signal: AbortSignal) {
+  async execute(prepared: PreparedRun, supervision: AgentSupervision) {
+    requireSupervision(supervision);
     check(prepared instanceof ReadyRun, "Run was not prepared here");
     const { resolved, login, intent, context, lessons, accepted } = prepared;
     const { summary } = prepared;
@@ -413,7 +504,29 @@ class RunnerTasks implements AgentTasks {
     // The reservation has the last word about what is told.
     const told = this.runs.ledger.find(run)?.context?.summary;
     const { result } = await execute(program, launch!, login, {
-      ...{ run, root, base, accepted, signal, model: choice.model },
+      ...{ run, root, base, accepted, model: choice.model },
+      supervision: {
+        signal: supervision.signal,
+        checkOwner: supervision.checkOwner,
+        beforeSpawn: () => {
+          // The reservation owns its budget already. Recheck consent and
+          // policy without attempting a second reservation or dispatch.
+          prepared.authorize();
+          const current = this.runs.limits(intent.request.mission);
+          check(
+            typeof current !== "string" &&
+              current.digest === limits.digest &&
+              !permission(this.runs.db, current, this.runs.consent, program.id)
+                .some(([blocked]) => blocked),
+            "Agent authorization changed before launch",
+          );
+          supervision.beforeSpawn();
+        },
+      },
+      authorize: () => {
+        prepared.authorize();
+        supervision.checkOwner();
+      },
       ceiling: plan.ceilingMicroUsd,
       wallMs: plan.wallMs,
       maxOutputBytes: limits.maxOutputBytes,

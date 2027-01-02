@@ -3,7 +3,7 @@ import { deliveryAt } from "../domain/delivery.js";
 import { isAgentTask } from "../domain/execution.js";
 import type { DeliveryView } from "../maestro/autonomy.js";
 import type { Journal } from "../storage/journal.js";
-import { find, grantRefusal, imported } from "./commit.js";
+import { find, gitRefusal, grantRefusal, imported } from "./commit.js";
 import { running } from "./index.js";
 import { ownerSettings, type Homes } from "./prepare.js";
 
@@ -22,6 +22,19 @@ function latest(db: Journal, mission: string) {
   return id && delivery ? { id, delivery } : null;
 }
 
+function recordedPhase(db: Journal, id: string, phase: DeliveryView["phase"]) {
+  const revoked =
+    (phase === "PREPARED" || phase === "READY") &&
+    grantRefusal(db, id) === "APPROVAL_REVOKED";
+  return { id, phase: revoked ? ("REVOKED" as const) : phase };
+}
+
+// The recorded phase alone cannot say whether settings permit delivery now.
+export function recordedDelivery(db: Journal, mission: string) {
+  const made = latest(db, mission);
+  return made ? recordedPhase(db, made.id, made.delivery.status) : null;
+}
+
 // Where the delivery of a finished mission is. Null when there is nothing to
 // deliver or the project opt-in names no check.
 export function deliveryProgress(
@@ -32,7 +45,7 @@ export function deliveryProgress(
   const get = (key: string) =>
     db.records.get("missions/" + mission + "/" + key + ".yaml")?.spec;
   if (get("mission")?.state !== "FINISHED") return null;
-  const settings = ownerSettings(db, home);
+  const settings = gitRefusal(db, mission) ?? ownerSettings(db, home, mission);
   const refusal = "status" in settings ? settings.reason : null;
   const made = latest(db, mission);
   if (!made) {
@@ -43,10 +56,7 @@ export function deliveryProgress(
   }
   const { id, delivery } = made;
   // A check has no external effect, so one whose process ended can start again.
-  const ended = delivery.status === "CHECKING" && !running(delivery);
+  const ended = !refusal && delivery.status === "CHECKING" && !running(delivery);
   const phase = ended ? "PREPARED" : delivery.status;
-  const revoked =
-    (phase === "PREPARED" || phase === "READY") &&
-    grantRefusal(db, id) === "APPROVAL_REVOKED";
-  return { id, phase: revoked ? "REVOKED" : phase, refusal };
+  return { ...recordedPhase(db, id, phase), refusal };
 }

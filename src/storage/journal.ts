@@ -10,15 +10,24 @@ import {
   openSync,
   statSync,
   readFileSync,
+  readSync,
   readdirSync,
   mkdirSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { atomic, check, safe, digest } from "../policies/files.js";
+import { ProjectionScope } from "./projection-scope.js";
+import {
+  atomic,
+  check,
+  safe,
+  digest,
+  unchangedFile,
+} from "../policies/files.js";
 import { admitWriter, importCustody, type ImportPermit } from "./quarantine.js";
 import { InterruptedWrite, isInterrupted } from "./interrupted.js";
 import { hideFromGit } from "./private-folder.js";
+import { journalCustody } from "./custody.js";
 import { sideFile } from "./side-file.js";
 import { ProjectionSeals, sealOf } from "./seals.js";
 import { settleInterrupted } from "./undo.js";
@@ -28,6 +37,7 @@ import {
   conforms,
   valid,
   load,
+  loadBytes,
   entry,
   metadataOf,
   yaml,
@@ -64,16 +74,39 @@ export function files(
   base: string,
   prefix = "",
   checked?: ReadonlySet<string>,
+  confirm?: Array<() => void>,
 ): string[] {
-  return readdirSync(safe(base, prefix), { withFileTypes: true })
+  const directory = safe(base, prefix);
+  if (confirm) {
+    // Page identities alone cannot reveal an extra name in an already
+    // enumerated directory. Check each directory after confirming the pages.
+    const before = lstatSync(directory, { bigint: true });
+    check(before.isDirectory() && before.ino > 0n, unsafe);
+    confirm.push(() => {
+      const now = lstatSync(directory, { bigint: true });
+      check(
+        now.isDirectory() &&
+          now.dev === before.dev &&
+          now.ino === before.ino &&
+          now.uid === before.uid &&
+          now.mode === before.mode,
+        "Runbook directory changed",
+      );
+      if (now.mtimeNs !== before.mtimeNs || now.ctimeNs !== before.ctimeNs)
+        throw new ProjectionChange("Runbook membership changed");
+    });
+  }
+  return readdirSync(directory, { withFileTypes: true })
     .sort((a, b) => a.name.localeCompare(b.name))
     .flatMap((d) => {
       const name = prefix + d.name;
-      if (d.isDirectory()) return files(base, name + "/", checked);
+      if (d.isDirectory()) return files(base, name + "/", checked, confirm);
       // Listing this folder has already checked every folder above the file.
       if (!d.isFile() || !checked?.has(name)) {
-        const stat = lstatSync(join(base, name));
-        check(stat.isFile() && stat.nlink === 1, unsafe);
+        const stat = lstatSync(join(base, name), { throwIfNoEntry: false });
+        if (!stat && confirm)
+          throw new ProjectionChange("Runbook membership changed");
+        check(stat?.isFile() && stat.nlink === 1, unsafe);
       }
       return name.endsWith(".yaml") ? [name] : [];
     });
@@ -128,12 +161,37 @@ export function checkRestoreIndex(events: Entry[], receiptPaths: string[]) {
   requireIndexSpace(last, events.length + receiptPaths.length, listBytes);
 }
 const stale = "Stale sequence. Reopen and reconcile";
-// One pass over projected files. It checks each folder once and every file
-// through the handle it reads, so a file cannot change between the two.
+// Only a known publication delay can be retried without a newer commit.
+class ProjectionChange extends Error {
+  constructor(
+    message: string,
+    readonly late = false,
+  ) {
+    super(message);
+  }
+}
+// Read through the checked handle and retain observations for comparison.
 class Pages {
   private readonly folders = new Set<string>();
   readonly checked = new Set<string>();
-  constructor(private readonly base: string) {}
+  // Each put compares and replaces one page before reading another.
+  private last?: { name: string; file: import("node:fs").BigIntStats | null };
+  constructor(
+    private readonly base: string,
+    private readonly reading = false,
+  ) {}
+  targetCheck(name: string) {
+    const seen = this.last;
+    check(seen?.name === name, "Missing projection observation");
+    return () => {
+      const now = lstatSync(safe(this.base, name), {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (seen.file ? !unchangedFile(seen.file, now) : !!now)
+        throw new ProjectionChange("Projection changed after reading " + name);
+    };
+  }
   path(name: string) {
     const folder = dirname(name);
     if (!this.folders.has(folder)) {
@@ -142,7 +200,27 @@ class Pages {
     }
     return this.base + "/" + name;
   }
+  private inspect(fd: number, name: string) {
+    const file = fstatSync(fd, { bigint: true });
+    check(file.isFile() && file.ino > 0n, unsafe);
+    // Atomic publication can retire an open descriptor. Never use those
+    // bytes or grant a grace period without a verified journal advance.
+    if (this.reading && file.nlink === 0n && !name.startsWith("events/")) {
+      const next = lstatSync(safe(this.base, name), { bigint: true });
+      check(
+        next.isFile() &&
+          next.nlink === 1n &&
+          next.ino > 0n &&
+          (file.dev !== next.dev || file.ino !== next.ino),
+        unsafe,
+      );
+      throw new ProjectionChange("Projection replaced while reading " + name);
+    }
+    check(file.nlink === 1n, unsafe);
+    return file;
+  }
   read(name: string) {
+    this.last = undefined;
     let fd: number;
     try {
       fd = openSync(
@@ -151,16 +229,30 @@ class Pages {
       );
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException;
-      if (code === "ENOENT") return null;
+      if (code === "ENOENT") {
+        this.last = { name, file: null };
+        return null;
+      }
       check(code !== "ELOOP" && code !== "ENXIO", unsafe);
       throw error;
     }
     try {
-      const stat = fstatSync(fd);
-      check(stat.isFile() && stat.nlink === 1, unsafe);
-      check(stat.size <= projectionLimit, "Oversized YAML");
+      const file = this.inspect(fd, name);
+      check(file.size <= projectionLimit, "Oversized YAML");
+      const bytes = Buffer.alloc(Number(file.size));
+      let offset = 0;
+      while (offset < bytes.length) {
+        const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+        check(count > 0, "Projection length changed");
+        offset += count;
+      }
+      check(
+        unchangedFile(file, this.inspect(fd, name)),
+        "Projection changed while reading",
+      );
       this.checked.add(name);
-      return readFileSync(fd);
+      this.last = { name, file };
+      return bytes;
     } finally {
       closeSync(fd);
     }
@@ -401,7 +493,8 @@ export function readJournalSnapshot(
 
 export class Journal implements MissionJournal {
   readonly #db: DatabaseSync;
-  book: string;
+  readonly book: string;
+  private readonly projection: ProjectionScope;
   seq = 0;
   records = new Map<string, Entry>();
   events: Entry[] = [];
@@ -421,7 +514,6 @@ export class Journal implements MissionJournal {
     check(!readOnly || !create, "Cannot create in read-only mode");
     // Every writer passes here, before SQLite can create or change a file.
     if (!readOnly) admitWriter(root, permit);
-    this.book = safe(root, "runbook");
     const path = safe(root, ".squadron/state.sqlite");
     for (const suffix of ["-wal", "-shm", "-journal"]) sideFile(path + suffix);
     check(
@@ -430,6 +522,8 @@ export class Journal implements MissionJournal {
         ? "Import incomplete. Review squadron recovery release"
         : "Missing local database. Use init or runbook restore",
     );
+    this.projection = new ProjectionScope(root, create);
+    this.book = this.projection.book;
     // Before the database and before any pairing key.
     if (!readOnly) hideFromGit(root, create);
     this.hot = path + "-journal";
@@ -440,6 +534,7 @@ export class Journal implements MissionJournal {
       enableDoubleQuotedStringLiterals: false,
     });
     try {
+      this.projection.bindDatabase();
       this.#db.exec("PRAGMA trusted_schema=OFF");
       if (!readOnly)
         this.#db.exec(`PRAGMA synchronous=FULL;
@@ -457,18 +552,20 @@ export class Journal implements MissionJournal {
     this.sealWritten();
     if (this.#db.isOpen) this.#db.close();
   }
-  // Without these seals every later reading would parse the same files again.
-  // A seal names the exact bytes, so a file that changed since then still gets
-  // the full comparison.
+  private readonly verifyProjection = () => {
+    this.verifyOwner?.();
+    this.projection.check();
+  };
+  // Seals avoid parsing canonical projections again on later reads.
   private sealWritten() {
     if (!this.written.size) return;
     try {
       // The project can have been replaced or removed since the last commit.
-      this.verifyOwner?.();
+      this.verifyProjection();
       if (existsSync(join(this.root, ".squadron/state.sqlite"))) {
         const seals = new ProjectionSeals(this.root);
         for (const [path, seal] of this.written) seals.keep(path, seal);
-        seals.save();
+        seals.save(this.verifyProjection);
       }
     } catch {
       // The next complete check can rebuild them.
@@ -551,7 +648,6 @@ export class Journal implements MissionJournal {
     custody: string,
   ) {
     const { consult } = await import("./consultations.js");
-    const { journalCustody } = await import("./custody.js");
     const revalidate = () =>
       check(journalCustody(this.root) === custody, "Changed local journal");
     return this.transaction(() => {
@@ -619,6 +715,13 @@ export class Journal implements MissionJournal {
     const remaining = expires - Date.now();
     check(remaining > 0 && remaining <= lease.ttl, "Invalid writer deadline");
     return remaining;
+  }
+  leaseRemaining(lease: Lease) {
+    const custody = journalCustody(this.root);
+    return this.observeWriter(lease, () => {
+      this.verifyProjection();
+      check(journalCustody(this.root) === custody, "Changed local journal");
+    });
   }
   reload() {
     const through = this.lastSequence();
@@ -823,6 +926,18 @@ export class Journal implements MissionJournal {
   follow() {
     this.take(this.lastSequence());
   }
+  // Pin just one tail per retry. Malformed data, unsafe paths, loss of
+  // custody and retreat are never classified as publication delays.
+  followProjection(error: unknown, allowAdvance: boolean) {
+    if (!this.readOnly) return this.follow();
+    if (!(error instanceof ProjectionChange)) throw error;
+    this.projection.check();
+    const through = this.lastSequence();
+    if (through === this.seq && error.late) return;
+    if (!allowAdvance || through <= this.seq) throw error;
+    this.take(through);
+    this.projection.check();
+  }
   private take(through: number) {
     if (through === this.seq) return;
     const rows = this.batches(this.seq, through);
@@ -847,7 +962,7 @@ export class Journal implements MissionJournal {
     lease?: { owner: string; fence: number },
     seal?: Seal,
   ) {
-    this.verifyOwner?.();
+    this.verifyProjection();
     check(changes.length || seal, "Empty operation");
     const correlation = randomUUID();
     const fresh: Entry[] = [];
@@ -862,13 +977,17 @@ export class Journal implements MissionJournal {
           "Maestro lease busy. Retry after completion",
         );
       let previous = this.events.at(-1)?.spec.digest ?? "GENESIS";
+      const pages = new Pages(this.book);
+      // Retain only the targets of this transaction, never the full journal.
+      const validatePages: Array<() => void> = [];
       const append = ({ path, record, action }: Change) => {
         admit(path, record, this.records.values());
-        const filename = safe(this.book, key(path));
-        if (existsSync(filename))
+        const bytes = pages.read(key(path));
+        validatePages.push(pages.targetCheck(path));
+        if (bytes)
           check(
             same(
-              load(filename),
+              loadBytes(bytes),
               this.records.get(path) ?? (this.seq === 0 ? record : undefined),
             ),
             "Projection conflict " + path,
@@ -908,7 +1027,8 @@ export class Journal implements MissionJournal {
           }),
         );
       const result = advance(fresh, this.records, this.events, true);
-      this.verifyOwner?.();
+      this.verifyProjection();
+      for (const validate of validatePages) validate();
       if (lease) this.heartbeat(lease);
       return result;
     });
@@ -928,23 +1048,37 @@ export class Journal implements MissionJournal {
   }
   project(repair = false, batch?: Entry[]) {
     check(!repair || !this.readOnly, "Read-only journal cannot repair files");
+    this.projection.check();
     // A commit projects only its own batch and seals it later with others.
     const seals = batch ? undefined : new ProjectionSeals(this.root);
     const verified = batch ? undefined : verifiedHistory(this.root);
-    this.transaction(() => {
-      this.current();
+    const reading = this.readOnly && !repair && !batch;
+    const compare = () => {
       check(this.seq, "Empty journal");
-      const pages = new Pages(this.book);
+      if (repair) {
+        this.verifyOwner?.();
+        this.projection.prepare();
+      }
+      const pages = new Pages(this.book, reading);
+      const confirm: Array<() => void> = [];
       const write = (p: string, record: Entry, bytes: Buffer) => {
-        atomic(pages.path(p), bytes);
+        const validate = pages.targetCheck(p);
+        atomic(pages.path(p), bytes, () => {
+          this.verifyProjection();
+          validate();
+        });
         if (seals) seals.add(p, record, bytes);
         else this.written.set(p, sealOf(record, bytes));
       };
       // An older file is accepted only where a repair can replace it.
-      const put = (p: string, r: Entry, before: () => Entry | undefined) => {
-        const path = pages.path(p);
+      const put = (
+        p: string,
+        r: Entry,
+        before: (value: Data) => Entry | undefined,
+      ) => {
         const bytes = pages.read(p);
         if (bytes) {
+          if (reading) confirm.push(pages.targetCheck(p));
           // Skip expensive parsing only for byte-identical canonical serializations.
           if (verified?.matches(p, r, bytes)) return;
           if (seals?.matches(p, r, bytes)) return verified?.add(p, r, bytes);
@@ -954,22 +1088,25 @@ export class Journal implements MissionJournal {
           };
           if (bytes.length > 2048 && bytes.equals(Buffer.from(yaml(r))))
             return keep();
-          const v = load(path);
-          if (same(v, r)) {
-            if (readFileSync(path).equals(bytes)) keep();
-            return;
-          }
-          const old = before();
+          const v = loadBytes(bytes);
+          if (same(v, r)) return keep();
+          const old = before(v);
           const behind = old !== undefined && same(v, old);
+          if (reading)
+            throw new ProjectionChange(
+              "Conflicting projection " + p + (behind ? leftBehind : ""),
+              behind,
+            );
           check(
             repair && behind,
             "Conflicting projection " + p + (behind ? leftBehind : ""),
           );
         }
-        check(
-          repair,
-          "Missing projection " + p + ". Use runbook reconcile to restore it",
-        );
+        if (!repair)
+          throw new ProjectionChange(
+            "Missing projection " + p + ". Use runbook reconcile to restore it",
+            true,
+          );
         write(p, r, Buffer.from(yaml(r)));
       };
       for (const e of batch ?? this.events)
@@ -1001,20 +1138,50 @@ export class Journal implements MissionJournal {
       if (text && last && pages.read(name)?.equals(last))
         write(name, next, text);
       else
-        put(name, next, () => {
-          const n = load(pages.path(name))?.spec?.sequence;
+        put(name, next, (observed) => {
+          const n = observed?.spec?.sequence;
           if (Number.isInteger(n) && n > 0 && n < this.seq)
             return this.index(this.events.slice(0, n));
         });
       this.indexed = text;
-      if (!batch)
-        check(
-          files(this.book, "", pages.checked).length ===
-            this.seq + this.records.size + 1,
-          "Unregistered YAML in runbook",
+      if (!batch) {
+        const names = files(
+          this.book,
+          "",
+          pages.checked,
+          reading ? confirm : undefined,
         );
-    });
-    if (!this.readOnly) seals?.save();
+        if (
+          names.length !== this.seq + this.records.size + 1 ||
+          (reading &&
+            (pages.checked.size !== names.length ||
+              names.some((p) => !pages.checked.has(p))))
+        )
+          throw new ProjectionChange("Unregistered YAML in runbook");
+        for (const validate of confirm) validate();
+      }
+    };
+    if (reading) {
+      // The journal is append-only. Bracket the file walk with short reads
+      // of the same cut, never pin the SQLite reader lock during file I/O.
+      const confirmHead = () =>
+        this.transaction(() => {
+          const through = this.lastSequence();
+          if (through > this.seq) throw new ProjectionChange(stale);
+          check(through === this.seq, stale);
+          this.current();
+        });
+      confirmHead();
+      compare();
+      confirmHead();
+    } else {
+      this.transaction(() => {
+        this.current();
+        compare();
+      });
+    }
+    this.projection.check();
+    if (!this.readOnly) seals?.save(this.verifyProjection);
   }
   restore(events: Entry[]) {
     check(
@@ -1033,12 +1200,14 @@ export class Journal implements MissionJournal {
     );
     this.transaction(() => {
       this.current();
+      this.verifyProjection();
       this.counted = undefined;
       for (const ev of events)
         this.prepare("INSERT INTO events VALUES(?,?)").run(
           ev.spec.sequence,
           JSON.stringify(ev),
         );
+      this.verifyProjection();
     });
     this.reload();
     this.project(true);

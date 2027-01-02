@@ -9,6 +9,7 @@ import { escaped } from "./execution.js";
 import { active, type RunLedger } from "./ledger.js";
 import { scopeState } from "./sandbox.js";
 import { startingFiles } from "./sources.js";
+import { SourceDenied } from "../../maestro/source.js";
 import type { Entry } from "./usage.js";
 import {
   files,
@@ -171,6 +172,7 @@ export function uncommitted(
   data: string,
   directory: (run: string) => string,
   spec: Data | undefined,
+  authorize?: () => void,
 ) {
   try {
     check(spec?.context && spec.baseRevision, "No recorded starting point");
@@ -185,6 +187,7 @@ export function uncommitted(
     const before = startingFiles(
       ...([project, data, spec.baseRevision, accepted] as const),
       reach === "commit" ? undefined : offered.map((f: Data) => f.path),
+      authorize,
     );
     const path = join(directory(spec.run), "workspace");
     // Incomplete, so no chat ever saw it.
@@ -210,7 +213,8 @@ export function uncommitted(
     );
     const changes = compare(before, after);
     return { changes, digest: digest(JSON.stringify(changes)) };
-  } catch {
+  } catch (error) {
+    if (error instanceof SourceDenied) throw error;
     return null;
   }
 }

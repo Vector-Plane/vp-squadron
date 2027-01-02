@@ -39,7 +39,7 @@ function exclusion(project: string, directory: string) {
 
 // The exclusions that hold in the project now, committed or not. They can only
 // take files away. One that cannot be read refuses the selection.
-function excludedNow(project: string, paths: string[]) {
+function excludedNow(project: string, paths: string[], authorize?: () => void) {
   const above = (path: string) =>
     [...path.matchAll(/\//g)].map(({ index }) => path.slice(0, index + 1));
   const directories = new Set(["", ...paths.flatMap(above)]);
@@ -50,7 +50,7 @@ function excludedNow(project: string, paths: string[]) {
   const byRules = paths.filter((path) =>
     rules.some((r) => path.startsWith(r.directory) && r.excludes(path)),
   );
-  return new Set([...ignored(project, paths), ...byRules]);
+  return new Set([...ignored(project, paths, authorize), ...byRules]);
 }
 
 // Works on a private copy that is removed before returning.
@@ -59,13 +59,17 @@ function inCopy<T>(
   data: string,
   base: string,
   work: (repository: PrivateRepository, copy: string) => T,
+  authorize?: () => void,
 ): T {
   privateDirectory(data, true);
   removeLeftovers(data);
   const owner = `${process.pid}-${started(process.pid) ?? 0}-`;
   const copy = mkdtempSync(join(data, "agent-context-" + owner));
   try {
-    return work(new PrivateRepository(project, copy, base), copy);
+    return work(
+      new PrivateRepository(project, copy, base, copy, authorize),
+      copy,
+    );
   } finally {
     rmSync(copy, { recursive: true, force: true });
   }
@@ -79,18 +83,25 @@ export function composed(
   base: string,
   accepted: { run: string; bytes: Buffer }[],
   protect: string[],
+  authorize?: () => void,
 ): { tree: string } | { refusal: string } {
-  return inCopy(project, data, base, (repository) => {
-    let tree = "";
-    for (const { run, bytes } of accepted) {
-      const step = repository.add(bytes);
-      if (!step) return { refusal: "INPUT_CONFLICT:" + run };
-      if (step.paths.some((path) => isProtectedFile(path, protect)))
-        return { refusal: "INPUT_PROTECTED_PATH:" + run };
-      tree = step.tree;
-    }
-    return { tree };
-  });
+  return inCopy(
+    project,
+    data,
+    base,
+    (repository) => {
+      let tree = "";
+      for (const { run, bytes } of accepted) {
+        const step = repository.add(bytes);
+        if (!step) return { refusal: "INPUT_CONFLICT:" + run };
+        if (step.paths.some((path) => isProtectedFile(path, protect)))
+          return { refusal: "INPUT_PROTECTED_PATH:" + run };
+        tree = step.tree;
+      }
+      return { tree };
+    },
+    authorize,
+  );
 }
 
 // The files that a copy held before its agent started.
@@ -100,13 +111,20 @@ export function startingFiles(
   base: string,
   accepted: Buffer[],
   selected?: string[],
+  authorize?: () => void,
 ) {
-  return inCopy(project, data, base, (repository, copy) => {
-    for (const diff of accepted)
-      check(repository.add(diff), "Accepted diff does not apply");
-    repository.checkout(selected);
-    return files(copy);
-  });
+  return inCopy(
+    project,
+    data,
+    base,
+    (repository, copy) => {
+      for (const diff of accepted)
+        check(repository.add(diff), "Accepted diff does not apply");
+      repository.checkout(selected);
+      return files(copy);
+    },
+    authorize,
+  );
 }
 
 // Reads the committed revision with the accepted diffs, never the content of the
@@ -117,34 +135,43 @@ export function sourcesOf(
   data: string,
   base: string,
   accepted: Buffer[] = [],
+  authorize?: () => void,
 ): Sources {
-  return inCopy(project, data, base, (repository, copy) => {
-    for (const diff of accepted)
-      check(repository.add(diff), "Accepted diff does not apply");
-    const tree = repository.tree();
-    const bytes = [...tree.values()].reduce((a, b) => a + b, 0);
-    check(
-      tree.size <= maxFiles && bytes <= maxTreeBytes,
-      "Revision exceeds the context limit",
-    );
-    repository.checkout();
-    const { files, architecture } = discover(copy, undefined, {
-      skipNestedProjects: true,
-    });
-    const now = excludedNow(
-      project,
-      files.map(({ path }) => path),
-    );
-    const offered = files.filter(({ path }) => !now.has(path));
-    const readable = new Set(offered.map(({ path }) => path));
-    return {
-      files: offered.map(({ path, sha256 }) => ({ path, sha256 })),
-      imports: architecture.edges.filter(
-        ({ from, to }) => readable.has(from) && readable.has(to),
-      ),
-      excluded: [...tree.keys()].filter((path) => !readable.has(path)),
-    };
-  });
+  return inCopy(
+    project,
+    data,
+    base,
+    (repository, copy) => {
+      for (const diff of accepted)
+        check(repository.add(diff), "Accepted diff does not apply");
+      const tree = repository.tree();
+      const bytes = [...tree.values()].reduce((a, b) => a + b, 0);
+      check(
+        tree.size <= maxFiles && bytes <= maxTreeBytes,
+        "Revision exceeds the context limit",
+      );
+      repository.checkout();
+      const { files, architecture } = discover(copy, undefined, {
+        skipNestedProjects: true,
+        beforeGit: authorize,
+      });
+      const now = excludedNow(
+        project,
+        files.map(({ path }) => path),
+        authorize,
+      );
+      const offered = files.filter(({ path }) => !now.has(path));
+      const readable = new Set(offered.map(({ path }) => path));
+      return {
+        files: offered.map(({ path, sha256 }) => ({ path, sha256 })),
+        imports: architecture.edges.filter(
+          ({ from, to }) => readable.has(from) && readable.has(to),
+        ),
+        excluded: [...tree.keys()].filter((path) => !readable.has(path)),
+      };
+    },
+    authorize,
+  );
 }
 
 // Exactly the files that the operator named, without their imports.

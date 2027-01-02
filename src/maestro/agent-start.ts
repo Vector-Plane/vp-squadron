@@ -33,7 +33,7 @@ export const runId = (attemptId: string, leg: number) =>
   "run-" + digest(attemptId + "/" + leg).slice(0, 24);
 
 // A running mission waits for these by itself.
-const passing = ["UNCAPPED_RUN_OPEN", "UNCAPPED_RUN_NEEDS_EXCLUSIVITY"];
+export const passing = ["UNCAPPED_RUN_OPEN", "UNCAPPED_RUN_NEEDS_EXCLUSIVITY"];
 
 export type Startable = Pick<
   Admitted,

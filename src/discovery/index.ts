@@ -15,7 +15,10 @@ import { delimiter, isAbsolute, join, posix, resolve } from "node:path";
 import ignore from "ignore";
 import { boundaries } from "./lifecycle.js";
 import { analyze, safeLabel } from "./analyze.js";
+import type { ScanBoundary } from "./scan-boundary.js";
+import { comparisonRemaining, type CacheTime } from "./cache-age.js";
 import { compilerVersion } from "./compiler.js";
+import { withoutLongBlanks } from "../policies/condense.js";
 
 const engine = "3.0.0/ast4/ts-" + compilerVersion;
 const hash = (data: string | Buffer) =>
@@ -38,15 +41,23 @@ interface Snapshot {
 }
 type Rule = { prefix: string; matcher: ignore.Ignore };
 
-function git(root: string, args: string[]) {
-  return spawnSync(
+function git(
+  root: string,
+  args: string[],
+  beforeGit?: () => void,
+  remaining?: () => number,
+) {
+  remaining?.();
+  beforeGit?.();
+  const result = spawnSync(
     "git",
     ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args],
     {
       cwd: root,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", beforeGit ? "pipe" : "ignore"],
       env: {
+        ...(beforeGit && { LC_ALL: "C" }),
         PATH: (process.env.PATH ?? "")
           .split(delimiter)
           .filter(isAbsolute)
@@ -57,10 +68,17 @@ function git(root: string, args: string[]) {
         GIT_NO_LAZY_FETCH: "1",
         GIT_TERMINAL_PROMPT: "0",
       },
-      timeout: 4000,
+      timeout: Math.min(4000, remaining?.() ?? 4000),
       maxBuffer: 4_000_000,
     },
   );
+  // The grant can change while Git is running. Do not consume a result
+  // or take the unversioned path on an interrupted protected comparison.
+  beforeGit?.();
+  remaining?.();
+  if (beforeGit && (result.error || result.signal || result.status === null))
+    throw new Error("Git comparison unavailable");
+  return result;
 }
 
 // Never recurse into nested products with separate VCS authority or follow links.
@@ -121,19 +139,99 @@ export function hasProjectMarker(dir: string) {
   );
 }
 
+export type ProjectState = Pick<
+  ReturnType<typeof discover>,
+  "revision" | "fingerprint"
+>;
+
+function repositoryState(
+  probe: (args: string[]) => ReturnType<typeof git>,
+  protectedRead: boolean,
+  trackBranch: boolean,
+) {
+  const repo = probe(["rev-parse", "--show-toplevel"]);
+  const inRepo = repo.status === 0;
+  if (
+    protectedRead &&
+    !inRepo &&
+    (repo.status !== 128 ||
+      repo.stderr.trim() !==
+        "fatal: not a git repository (or any of the parent directories): .git")
+  )
+    throw new Error("Git repository unavailable");
+  const head = inRepo
+    ? probe([
+        "rev-parse",
+        "--verify",
+        ...(protectedRead ? ["--quiet"] : []),
+        "HEAD",
+      ])
+    : null;
+  const revision = head?.stdout?.trim() ?? "";
+  let branch = "";
+  if (protectedRead && head) {
+    // A newly initialized repository has a symbolic HEAD but no commit.
+    if (head.status === 1) {
+      const symbolic = probe(["symbolic-ref", "--quiet", "HEAD"]);
+      const ref = symbolic.stdout.trim();
+      branch = ref;
+      if (
+        revision ||
+        symbolic.status !== 0 ||
+        !/^refs\/heads\/[^\s]+$/.test(ref) ||
+        probe(["show-ref", "--verify", "--quiet", ref]).status !== 1
+      )
+        throw new Error("Git revision unavailable");
+    } else if (
+      head.status !== 0 ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision)
+    ) {
+      throw new Error("Git revision unavailable");
+    }
+  }
+  if (trackBranch && inRepo && revision) {
+    const symbolic = probe(["symbolic-ref", "--quiet", "HEAD"]);
+    branch = symbolic.stdout.trim();
+    if (symbolic.status !== (branch ? 0 : 1))
+      throw new Error("Git branch unavailable");
+  }
+  return { inRepo, revision, branch, top: inRepo ? repo.stdout : "" };
+}
+
 export function discover(
   root: string,
   previous?: Snapshot,
-  options: { skipNestedProjects?: boolean } = {},
+  options: {
+    skipNestedProjects?: boolean;
+    beforeGit?: () => void;
+    boundary?: ScanBoundary;
+    /** @internal Only for a worker comparison. */
+    started?: CacheTime;
+  } = {},
 ) {
+  const { boundary, started } = options;
+  const remaining =
+    boundary && started ? () => comparisonRemaining(started) : undefined;
+  remaining?.();
   root = resolve(root);
   if (realpathSync(root) !== root)
     throw new Error("Discovery root must be canonical");
-  const repo = git(root, ["rev-parse", "--show-toplevel"]);
-  const inRepo = repo.status === 0;
-  const revision = inRepo
-    ? git(root, ["rev-parse", "--verify", "HEAD"]).stdout?.trim()
-    : "";
+  const probe = (args: string[]) => git(root, args, options.beforeGit, remaining);
+  // Git can consult exclusions outside the scanned tree. Keep only the
+  // original batches and their decisions, bounded by the entry budget.
+  const exclusions: { paths: string[]; ignored: string }[] = [];
+  function checkIgnore(paths: string[]) {
+    const result = probe(["check-ignore", "--no-index", "--", ...paths]);
+    if (
+      result.error ||
+      (result.status !== 0 && result.status !== 1) ||
+      (boundary && result.stderr)
+    )
+      throw new Error("Unable to verify Git exclusions");
+    return result.stdout;
+  }
+  const initial = repositoryState(probe, !!options.beforeGit, !!boundary);
+  const { inRepo, revision } = initial;
   const old = previous?.engine === engine ? previous : undefined;
   const cache = new Map(old?.files.map((f) => [f.path, f]));
   const excluded: { path: string; reason: string }[] = [];
@@ -148,9 +246,11 @@ export function discover(
     });
   }
   function walk(prefix: string, parents: Rule[]) {
+    remaining?.();
     const dir = resolve(root, prefix);
     if (realpathSync(dir) !== dir)
       throw new Error("Workspace changed during recognition");
+    boundary?.directory(dir);
     if (prefix && options.skipNestedProjects && hasProjectMarker(dir))
       return skip(prefix, "nested-project");
     const items = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
@@ -164,8 +264,11 @@ export function discover(
       throw new Error("Recognition budget exceeded; narrow target");
     const rules = parents.slice();
     for (const name of [".gitignore", ".squadronignore"]) {
+      remaining?.();
       if (items.some((item) => item.name === name)) {
-        const raw = read(root, prefix + name);
+        const raw = boundary
+          ? boundary.read(join(dir, name))
+          : read(root, prefix + name);
         if (!isUtf8(raw)) throw new Error("Invalid ignore file encoding");
         rules.push({ prefix, matcher: ignore().add(raw.toString()) });
       }
@@ -199,19 +302,15 @@ export function discover(
     });
     const ignored = new Set<string>();
     for (let start = 0; inRepo && start < candidates.length; start += 128) {
-      const result = git(root, [
-        "check-ignore",
-        "--no-index",
-        "--",
-        ...candidates
-          .slice(start, start + 128)
-          .map((item) => prefix + item.name),
-      ]);
-      if (result.error || (result.status !== 0 && result.status !== 1))
-        throw new Error("Unable to verify Git exclusions");
-      result.stdout.split(/\r?\n/).forEach((p) => ignored.add(p));
+      const paths = candidates
+        .slice(start, start + 128)
+        .map((item) => prefix + item.name);
+      const output = checkIgnore(paths);
+      if (boundary) exclusions.push({ paths, ignored: output });
+      output.split(/\r?\n/).forEach((p) => ignored.add(p));
     }
     for (const item of candidates) {
+      remaining?.();
       const path = prefix + item.name;
       const key = path + (item.isDirectory() ? "/" : "");
       if (
@@ -237,12 +336,15 @@ export function discover(
       }
       let raw: Buffer;
       try {
-        if (lstatSync(join(root, path)).size > 1_048_576) {
+        const absolute = join(root, path);
+        const expected = boundary?.file(absolute);
+        if ((expected ?? lstatSync(absolute)).size > 1_048_576) {
           skip(path, "oversized");
           continue;
         }
-        raw = read(root, path);
-      } catch {
+        raw = boundary ? boundary.read(absolute, expected) : read(root, path);
+      } catch (error) {
+        if (boundary) throw error;
         skip(path, "unreadable-or-linked");
         continue;
       }
@@ -253,7 +355,7 @@ export function discover(
         continue;
       }
       const text = raw.toString();
-      if (contentSensitive.test(text)) {
+      if (contentSensitive.test(withoutLongBlanks(text))) {
         skip(path, "sensitive-pattern");
         continue;
       }
@@ -289,13 +391,29 @@ export function discover(
     .map((f) => f.path);
   const count = (what: "symbols" | "routes" | "contracts") =>
     files.reduce((sum, f) => sum + f[what].length, 0);
+  if (boundary) {
+    for (const batch of exclusions)
+      if (checkIgnore(batch.paths) !== batch.ignored)
+        throw new Error("Git exclusions changed during recognition");
+    const current = repositoryState(probe, !!options.beforeGit, true);
+    if (
+      current.inRepo !== inRepo ||
+      current.top !== initial.top ||
+      current.revision !== revision ||
+      current.branch !== initial.branch
+    )
+      throw new Error("Repository changed during recognition");
+    remaining?.();
+    boundary.confirm();
+    remaining?.();
+  }
   return {
     engine,
     revision:
       revision && /^[a-f0-9]{40,64}$/.test(revision) ? revision : "UNVERSIONED",
     fingerprint: hash(JSON.stringify(files.map((f) => [f.path, f.sha256]))),
     repository: inRepo
-      ? repo.stdout.trim() === root
+      ? initial.top.trim() === root
         ? "ROOT"
         : "SUBTREE"
       : "NO_GIT",

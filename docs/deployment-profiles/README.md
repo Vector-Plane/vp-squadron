@@ -37,6 +37,8 @@ Wide characters and combining marks keep their position. Joined emoji and charac
 
 The wizard uses plain text and accepts keyboard input without color codes. A second bare invocation opens the console. Run `squadron setup` to reconfigure. A pending checkpoint offers resume, review or confirmed restart. A crash during APPLYING requires reconciliation. An unchanged baseline allows the approved write, a matching installed digest finalizes the receipt and a divergent file blocks recovery. Restart never discards the journal. Manual editing during setup is unsupported.
 
+Changing profiles in Advanced setup can lower the draft's worker limit and switch documentation to offline. Review the resulting values before applying. Returning to a more permissive profile keeps the tighter settings. While a draft is paused, `config show` still describes the installed settings. During APPLYING, reconcile the interrupted write before starting over.
+
 ## Declarative path
 
 Run these commands from the reviewed checkout, adjusting the executable path. They change operator settings only on execution.
@@ -56,6 +58,8 @@ squadron doctor --json
 ```
 
 Use `config apply --config FILE.yaml --execute` for a reviewed change. Preview `config restore` before adding `--execute` to return to the previous validated settings when available. Keep a protected external copy. If settings are malformed, inspect `doctor`, preserve the original and restore a known good file manually. Recovery of project history uses [a separate backup](../data-governance/README.md). Config validation rejects unknown keys, invalid aliases, duplicate keys, unsafe tags and unsupported profiles. Never enter a secret.
+
+Supply each option once. Use the wizard or a reviewed settings file to select Offline. Use `--target` with the bare console for project selection. Restore accepts no replacement configuration file and requires a READY checkpoint whose digest still matches the installed file. If it refuses after an external edit, preserve that edit and review a new plan.
 
 | Profile | Effective scope |
 | --- | --- |

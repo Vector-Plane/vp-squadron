@@ -43,9 +43,11 @@ export function decisionScreen(
         : {}),
       ...(view.notice ? { "how it was made": view.notice } : {}),
       ...(view.returnedLate ? { returned: "After its time had ended" } : {}),
-      ...(view.projectChanged
-        ? { project: "Changed since the plan. Only reject is possible" }
-        : {}),
+      ...(view.projectChanged === null
+        ? { project: "Comparison unavailable. Only reject is possible" }
+        : view.projectChanged
+          ? { project: "Changed since the plan. Only reject is possible" }
+          : {}),
       ...(view.copyRemoved
         ? { "kept copy": "None left to read, " + view.copyRemoved }
         : {}),

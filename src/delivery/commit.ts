@@ -28,7 +28,7 @@ import {
   type DeliverySubject,
 } from "../domain/delivery.js";
 import type { Data } from "../domain/record.js";
-import { audit, decide } from "../governance/index.js";
+import { audit, decide, readsGit } from "../governance/index.js";
 import { digest, id } from "../policies/files.js";
 import { validateMessage } from "../skills/git.js";
 import { localPolicy } from "../skills/registry.js";
@@ -43,6 +43,7 @@ import { CheckCopy, remove } from "./check-copy.js";
 import { landingDirectory, OwnerRepository, type FileStatus } from "./owner.js";
 import {
   CandidateRepository,
+  GitDenied,
   GitFailure,
   GitInterrupted,
 } from "./repository.js";
@@ -75,16 +76,29 @@ export interface Reconciliation {
 const leaseMs = 30000;
 const lockWaitMs = 10000;
 
+// A reserved grant survives a loss of visibility. Only a later observation
+// may establish what reached the owner.
+const pending = (reason = "GIT_READ_DENIED"): CommitResult => ({
+  status: "NEEDS_DECISION",
+  reason,
+  files: [],
+});
+
 // The prepared files. They are MISSING when they are lost, damaged or made for
 // another path of the project, and UNREADABLE when nothing can be said now. What
 // the owner already has never depends on them.
-function prepared(directory: string, { base, commit }: Delivery) {
+function prepared(
+  directory: string,
+  { base, commit }: Delivery,
+  allowed: () => boolean,
+) {
   const path = candidateRepository(directory);
   try {
     accessSync(join(path, ".git/objects"), constants.R_OK | constants.X_OK);
-    const candidate = CandidateRepository.open(path);
+    const candidate = CandidateRepository.open(path, allowed);
     return { candidate, files: candidate.touchedFiles(base, commit) };
   } catch (error) {
+    if (error instanceof GitDenied) throw error;
     if (error instanceof GitInterrupted) return "UNREADABLE";
     if (error instanceof GitFailure) return "MISSING";
     const { code } = error as NodeJS.ErrnoException;
@@ -94,6 +108,7 @@ function prepared(directory: string, { base, commit }: Delivery) {
 
 // One delivery on its way into the branch of the owner.
 class Landing {
+  #applying = false;
   readonly owner: OwnerRepository;
   // Null when the prepared files cannot be used. The reason says why.
   readonly source: Exclude<ReturnType<typeof prepared>, string> | null;
@@ -105,8 +120,12 @@ class Landing {
     public delivery: Delivery,
     readonly lease?: ReturnType<Journal["lease"]>,
   ) {
-    this.owner = new OwnerRepository(db.root, landingDirectory(directory));
-    const found = prepared(directory, delivery);
+    const allowed = () =>
+      this.#applying
+        ? canLand(db, this.delivery)
+        : !gitRefusal(db, this.delivery.mission);
+    this.owner = new OwnerRepository(db.root, landingDirectory(directory), allowed);
+    const found = prepared(directory, delivery, allowed);
     this.source = typeof found === "string" ? null : found;
     this.unusable =
       found === "UNREADABLE" ? "ARTIFACT_UNREADABLE" : "ARTIFACT_MISSING";
@@ -172,12 +191,21 @@ class Landing {
     return { status: "COMMITTED", commit, recovered };
   }
   undecided(reason: string): CommitResult {
+    if (gitRefusal(this.db, this.delivery.mission)) return pending();
+    let files: FileStatus[];
+    try {
+      files = this.report();
+    } catch (error) {
+      if (error instanceof GitDenied) return pending();
+      throw error;
+    }
+    if (gitRefusal(this.db, this.delivery.mission)) return pending();
     if (this.delivery.status === "COMMITTING") {
       const fence = this.lease!.fence;
       const next = advance(this.delivery, "NEEDS_DECISION", { fence });
       this.#record(next, "RESERVED", { reason });
     }
-    return { status: "NEEDS_DECISION", reason, files: this.report() };
+    return { status: "NEEDS_DECISION", reason, files };
   }
   abandoned(): { status: "DISCARDED" } {
     const fence = this.lease!.fence;
@@ -193,7 +221,13 @@ class Landing {
   // For the operator. Empty when the repository cannot be read safely now. A
   // failure here must not hide what the record already says.
   report(): FileStatus[] {
-    if (inspectProject(this.db.root).status === "BLOCKED") return [];
+    const allowed = () => !gitRefusal(this.db, this.delivery.mission);
+    if (!allowed()) throw new GitDenied();
+    const project = inspectProject(this.db.root, allowed);
+    if (project.status === "BLOCKED") {
+      if (project.reason === "POLICY_DENIED" || !allowed()) throw new GitDenied();
+      return [];
+    }
     try {
       return this.fileStates();
     } catch (error) {
@@ -210,7 +244,7 @@ class Landing {
   obstacle(resuming: boolean): { reason: string; stale: boolean } | null {
     if (!this.source) return { reason: this.unusable, stale: false };
     const { base, branchDigest } = this.delivery;
-    const project = inspectProject(this.db.root);
+    const project = inspectProject(this.db.root, () => !gitRefusal(this.db, this.delivery.mission));
     if (project.status === "BLOCKED")
       return { reason: project.reason, stale: false };
     const branch = this.owner.branch();
@@ -231,34 +265,51 @@ class Landing {
 
   // Each step can repeat. The result is always the same commit.
   finish(resuming: boolean): CommitResult {
+    this.#applying = true;
     const { base, commit, branchDigest } = this.delivery;
     const { db, owner, source } = this;
+    const unresolved = () =>
+      pending(
+        gitRefusal(db, this.delivery.mission)
+          ? "GIT_READ_DENIED"
+          : "AUTHORIZATION_UNCONFIRMED",
+      );
+    const denied = () => {
+      db.heartbeat(this.lease!);
+      return !canLand(db, this.delivery);
+    };
+    if (denied()) return unresolved();
     if (!source) return this.undecided(this.unusable);
     const { candidate, files } = source;
     try {
-      owner.receive(candidate.pack(base, commit));
-      db.heartbeat(this.lease!);
+      const pack = candidate.pack(base, commit);
+      if (denied()) return unresolved();
+      owner.receive(pack);
+      if (denied()) return unresolved();
       const obstacle = this.obstacle(resuming);
+      if (denied()) return unresolved();
       if (obstacle) return this.undecided(obstacle.reason);
-      db.heartbeat(this.lease!);
       if (!owner.land(base, commit, files))
         return this.undecided(
           owner.locked() ? "INDEX_LOCKED" : "OWNER_CHANGES",
         );
-      db.heartbeat(this.lease!);
+      if (denied()) return unresolved();
       // Read as the owner reads it, before the branch says that all is done.
       if (this.fileStates().some(({ index }) => index !== "CANDIDATE"))
         return this.undecided("INDEX_NOT_OBSERVED");
       const branch = owner.branch();
       if (!branch || digest(branch.name) !== branchDigest)
         return this.undecided("BRANCH_CHANGED");
+      if (denied()) return unresolved();
       if (!owner.advance(branch.name, base, commit) && !this.landed())
         return this.undecided(
           owner.branch()?.commit === base ? "BRANCH_LOCKED" : "BASE_MOVED",
         );
-      db.heartbeat(this.lease!);
+      if (denied()) return unresolved();
       if (!this.landed()) return this.undecided("COMMIT_NOT_OBSERVED");
     } catch (error) {
+      if (error instanceof GitDenied || !canLand(db, this.delivery))
+        return unresolved();
       if (error instanceof GitFailure) return this.undecided("GIT_FAILED");
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(
@@ -266,7 +317,7 @@ class Landing {
         { cause: error },
       );
     }
-    return this.committed(resuming);
+    return denied() ? unresolved() : this.committed(resuming);
   }
 }
 
@@ -289,15 +340,39 @@ export function grantRefusal(db: Journal, name: string) {
 export const projectOf = (db: Journal) =>
   String(db.records.get("manifest.yaml")?.spec.project);
 
+export const gitRefusal = (db: Journal, mission: string) =>
+  readsGit(db, mission)
+    ? null
+    : refuse("POLICY_DENIED", { detail: "The policy denies git.read" });
+
 // A policy can forbid the commit. It can never replace the typed code.
 export function authority(db: Journal, { mission }: { mission: string }) {
-  const decision = decide(db, "git.commit", "repository", { mission });
+  const view = { root: db.root, records: db.records };
+  const decision = decide(view, "git.commit", "repository", { mission });
   const policy = localPolicy(db, { mission });
   const permitted =
     decision.decision === "REQUIRE_APPROVAL" &&
     !policy.deny.has("git.commit") &&
     !policy.git.attributionConflict;
   return { decision, policy, permitted };
+}
+
+// The reservation consumes the typed grant. Its original binding remains
+// authoritative throughout landing and recovery.
+function canLand(db: Journal, delivery: Delivery) {
+  try {
+    db.current();
+    const { decision, policy, permitted } = authority(db, delivery);
+    return (
+      permitted &&
+      decision.policyHash === delivery.policyHash &&
+      policy.hash === delivery.skillsPolicyDigest &&
+      delivery.confirm === confirmationCode(decision.project, delivery) &&
+      !gitRefusal(db, delivery.mission)
+    );
+  } catch {
+    return false;
+  }
 }
 
 // Compares the record with the commit and with the settings of this moment.
@@ -336,6 +411,8 @@ function begin(
 ): CommitResult | Unconfirmed {
   const delivery = find(db, request.id);
   if (!delivery) return refuse("DELIVERY_MISSING");
+  const denied = () => gitRefusal(db, delivery.mission);
+  if (denied()) return refuse("POLICY_DENIED");
   if (delivery.status !== "READY")
     return refuse("DELIVERY_NOT_READY", { detail: String(delivery.status) });
   if (imported(db, request.id)) return refuse("IMPORTED_DELIVERY");
@@ -349,17 +426,21 @@ function begin(
   if ("status" in screen) return screen;
   db.heartbeat(lease);
   const { decision, permitted } = authority(db, delivery);
-  if (!permitted) return refuse("POLICY_DENIED");
+  if (!permitted || denied()) return refuse("POLICY_DENIED");
   const { id: name, directory } = request;
   const landing = new Landing(db, name, directory, delivery, lease);
+  if (denied()) return refuse("POLICY_DENIED");
   if (!landing.source) return refuse(landing.unusable);
   const changed = changedBinding(landing, landing.source.candidate, request);
+  if (denied()) return refuse("POLICY_DENIED");
   const obstacle = changed
     ? { reason: changed, stale: true }
     : landing.obstacle(false);
+  if (denied()) return refuse("POLICY_DENIED");
   if (!obstacle) {
     const open = unconfirmed(screen, request.confirmation);
     if (open) return open;
+    if (!canLand(db, delivery)) return refuse("POLICY_DENIED");
     landing.reserve(audit(db, decision));
     return landing.finish(false);
   }
@@ -370,6 +451,7 @@ function begin(
         .filter((f) => f.disk !== "BASE" || f.index !== "BASE")
         .map((f) => f.path),
     });
+  if (!canLand(db, delivery)) return refuse("POLICY_CHANGED");
   const next = advance(delivery, "STALE", { fence: lease.fence });
   const path = deliveryPath(request.id);
   const key = "delivery-" + request.id;
@@ -399,6 +481,9 @@ export function commitDelivery(
   id(request.id);
   // Without a code there is no lease and no record, only the screen.
   if (!request.confirmation) {
+    const delivery = find(db, request.id);
+    if (delivery && gitRefusal(db, delivery.mission))
+      return refuse("POLICY_DENIED");
     const screen = request.screen();
     return "status" in screen ? screen : new Unconfirmed(screen);
   }
@@ -406,6 +491,7 @@ export function commitDelivery(
     return leased(db, (lease) => begin(db, request, lease));
   } catch (error) {
     // Only before the reservation. Later failures are recorded.
+    if (error instanceof GitDenied) return refuse("POLICY_DENIED");
     if (!(error instanceof GitFailure)) throw error;
     return refuse("GIT_FAILED", { detail: error.message });
   }
@@ -420,6 +506,8 @@ function observe(
     observed: Reconciliation["observed"],
     reason: string | null,
   ): Reconciliation => ({ status: "PREVIEW", observed, reason, files });
+  if (gitRefusal(landing.db, landing.delivery.mission))
+    return result("UNDECIDED", "POLICY_DENIED");
   if (landing.landed()) return result("COMMITTED", null);
   // Git may still be running. The lock is never removed here.
   if (landing.owner.locked()) return result("UNDECIDED", "INDEX_LOCKED");
@@ -429,6 +517,8 @@ function observe(
   // The typed code covered these. Another request or policy needs a new one.
   const changed = changedBinding(landing, landing.source.candidate, request);
   if (changed) return result("UNDECIDED", changed);
+  if (gitRefusal(landing.db, landing.delivery.mission))
+    return result("UNDECIDED", "POLICY_DENIED");
   const obstacle = landing.obstacle(true);
   return obstacle
     ? result("UNDECIDED", obstacle.reason)
@@ -444,6 +534,8 @@ function open(
   if (!delivery) return refuse("DELIVERY_MISSING");
   if (!unsettled(delivery))
     return refuse("NOTHING_TO_RECONCILE", { detail: delivery.status });
+  const denied = gitRefusal(db, delivery.mission);
+  if (denied) return denied;
   if (imported(db, name)) return refuse("IMPORTED_DELIVERY");
   const { runner, confirm } = delivery;
   if (runner && runner.pid !== process.pid)
@@ -467,23 +559,50 @@ export async function reconcileDelivery(
     execute: boolean;
   },
 ): Promise<CommitResult | Reconciliation> {
+  try {
+    return await reconcile(db, request);
+  } catch (error) {
+    if (error instanceof GitDenied) return pending();
+    throw error;
+  }
+}
+
+async function reconcile(
+  db: Journal,
+  request: Pick<CommitRequest, "id" | "directory" | "current"> & {
+    execute: boolean;
+  },
+): Promise<CommitResult | Reconciliation> {
   const preview = open(db, request);
-  if (!(preview instanceof Landing)) return preview;
-  for (let i = 0; i < lockWaitMs / 500 && preview.owner.locked(); i++)
+  if (!(preview instanceof Landing))
+    return preview.reason === "POLICY_DENIED" ? pending() : preview;
+  const denied = () => gitRefusal(db, preview.delivery.mission);
+  for (
+    let i = 0;
+    i < lockWaitMs / 500 && !denied() && preview.owner.locked();
+    i++
+  )
     await wait(500);
+  if (denied()) return pending();
   const first = observe(preview, request);
   await wait(200);
+  if (denied()) return pending();
   const settled =
     JSON.stringify(first) === JSON.stringify(observe(preview, request));
+  if (denied()) return pending();
   if (!request.execute || !settled)
     return settled
       ? first
       : { ...first, observed: "UNDECIDED", reason: "REPOSITORY_CHANGING" };
   return leased(db, (lease) => {
     const landing = open(db, request, lease);
-    if (!(landing instanceof Landing)) return landing;
+    if (!(landing instanceof Landing))
+      return landing.reason === "POLICY_DENIED" ? pending() : landing;
     const { observed, reason } = observe(landing, request);
+    if (gitRefusal(db, landing.delivery.mission)) return pending();
     if (observed === "COMMITTED") return landing.committed(true);
+    if (reason === "POLICY_DENIED" || reason === "POLICY_CHANGED")
+      return pending("AUTHORIZATION_UNCONFIRMED");
     // The next attempt can still find the files, so nothing is recorded.
     if (reason === "ARTIFACT_UNREADABLE") return refuse(reason);
     return observed === "RESUMABLE"
@@ -498,17 +617,23 @@ export function abandonDelivery(
   db: Journal,
   request: { id: string; directory: string },
 ): Refusal | { status: "DISCARDED" } {
-  return leased(db, (lease) => {
-    const landing = open(db, request, lease);
-    if (!(landing instanceof Landing)) return landing;
-    if (landing.delivery.status !== "NEEDS_DECISION")
-      return refuse("RECONCILE_FIRST");
-    if (landing.owner.locked()) return refuse("INDEX_LOCKED");
-    if (landing.landed()) return refuse("ALREADY_COMMITTED");
-    return !landing.source && landing.unusable === "ARTIFACT_UNREADABLE"
-      ? refuse(landing.unusable)
-      : landing.abandoned();
-  });
+  try {
+    return leased(db, (lease) => {
+      const landing = open(db, request, lease);
+      if (!(landing instanceof Landing)) return landing;
+      if (landing.delivery.status !== "NEEDS_DECISION")
+        return refuse("RECONCILE_FIRST");
+      if (landing.owner.locked()) return refuse("INDEX_LOCKED");
+      if (landing.landed()) return refuse("ALREADY_COMMITTED");
+      if (gitRefusal(db, landing.delivery.mission)) return refuse("POLICY_DENIED");
+      return !landing.source && landing.unusable === "ARTIFACT_UNREADABLE"
+        ? refuse(landing.unusable)
+        : landing.abandoned();
+    });
+  } catch (error) {
+    if (error instanceof GitDenied) return refuse("POLICY_DENIED");
+    throw error;
+  }
 }
 
 const closed = new Set(["COMMITTED", "STALE", "CHECKS_FAILED", "DISCARDED"]);
@@ -520,6 +645,8 @@ export function removeArtifacts(
   return leased(db, () => {
     const delivery = find(db, id(name));
     if (!delivery) return refuse("DELIVERY_MISSING");
+    const denied = gitRefusal(db, delivery.mission);
+    if (denied) return denied;
     if (!closed.has(delivery.status))
       return refuse("DELIVERY_OPEN", { detail: delivery.status });
     const stat = lstatSync(directory, { throwIfNoEntry: false });

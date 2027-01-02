@@ -19,7 +19,9 @@ export function Drawer({ title, close, pt, children, trigger }: Props) {
   const id = useId(),
     panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    const returnTo = trigger ?? document.activeElement;
+    // Weak, so that a page that closed does not stay in memory behind it.
+    const opener = trigger ?? document.activeElement,
+      weak = opener && new WeakRef(opener);
     const el = panel.current!;
     (
       el.querySelector<HTMLElement>(
@@ -27,6 +29,7 @@ export function Drawer({ title, close, pt, children, trigger }: Props) {
       ) ?? el
     ).focus({ preventScroll: true });
     return () => {
+      const returnTo = weak?.deref();
       if (
         returnTo instanceof HTMLElement &&
         returnTo.isConnected &&

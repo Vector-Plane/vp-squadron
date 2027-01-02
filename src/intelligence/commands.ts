@@ -1,4 +1,5 @@
 import { project } from "./public.js";
+import { enforce } from "../governance/index.js";
 import { existsSync } from "node:fs";
 import { blueprints } from "../foundry/index.js";
 import { check, atomic, id, safe } from "../policies/files.js";
@@ -19,6 +20,7 @@ import {
   type Options,
 } from "./registry.js";
 import { generate } from "./generation.js";
+import { missionSource, requireSource, SourceDenied } from "../maestro/source.js";
 
 export function blueprint(command: string, key: string, version?: string) {
   const catalog = blueprints();
@@ -85,14 +87,57 @@ export async function intelligence(
   o: Options,
   input?: Data,
 ) {
-  const c = collect(db.root, db.records, undefined, o);
+  const binding = requireSource(db, {});
+  const initial = db.seq;
+  const guarded = <T>(read: () => T) => {
+    try {
+      return read();
+    } catch (error) {
+      if (db.seq !== initial && error instanceof SourceDenied)
+        throw new SourceDenied(
+          "Source access changed after a journal write. Review the recorded operation before continuing.",
+        );
+      throw error;
+    }
+  };
+  const authorize = () => guarded(() => requireSource(db, {}, binding));
+  const scan = () => {
+    const prior = db.records.get(paths.inventory)?.spec;
+    return guarded(() =>
+      missionSource(
+        db,
+        {},
+        prior as ReturnType<typeof missionSource> | undefined,
+        binding,
+      ),
+    );
+  };
+  const c = collect(db.root, db.records, scan(), o);
+  authorize();
   const stack = c.stack;
-  if (command === "docs project")
-    return project(db, c, input, !!o.execute && !o.dry);
+  if (command === "docs project") {
+    const execute = !!o.execute && !o.dry;
+    const authorizeProjection = () => {
+      authorize();
+      const view = { root: db.root, records: db.records };
+      const read = enforce(view, "docs.read", "documentation");
+      const publish = execute
+        ? enforce(view, "docs.project", "public-summaries")
+        : read;
+      for (const decision of [read, publish])
+        check(
+          decision.project === binding.project &&
+            decision.policyHash === binding.policyHash,
+          "Documentation projection policy changed",
+        );
+    };
+    return project(db, c, input, execute, authorizeProjection);
+  }
   if (
     ["foundry plan", "foundry scaffold", "foundry reconcile"].includes(command)
-  )
-    return generate(db, c, command, input, o);
+  ) {
+    return generate(db, c, command, input, o, { authorize, scan });
+  }
   const items = select(c, o),
     ids = new Set(items.map((t) => t.id));
   const selected = () => c.sources.filter((s) => ids.has(s.id));
@@ -101,7 +146,8 @@ export async function intelligence(
       !o.dry && ["docs refresh", "docs resolve"].includes(command),
       "Online mode is restricted to explicit docs resolve or refresh",
     );
-    await refresh(db, c, o);
+    await refresh(db, c, o, authorize);
+    authorize();
   }
   const sources = selected();
   const statistics = metrics(sources, items);
@@ -205,7 +251,8 @@ export async function intelligence(
           ".squadron/docs-" + id(o.task ?? String(db.seq)) + ".yaml",
         );
         check(!existsSync(path), "Choose a new task ID");
-        commit(db, batch);
+        commit(db, batch, undefined, authorize);
+        authorize();
         atomic(path, yaml(pack));
         return { path, status: pack.status };
       }
@@ -216,7 +263,8 @@ export async function intelligence(
     default:
       throw Error("Unknown registry command");
   }
+  authorize();
   if (!o.dry && !["stack inspect", "docs status"].includes(command))
-    commit(db, batch);
+    commit(db, batch, undefined, authorize);
   return result;
 }

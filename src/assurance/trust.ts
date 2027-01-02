@@ -3,6 +3,7 @@ import { valid as semver } from "semver";
 import type { Data } from "../domain/record.js";
 import { id, digest, check } from "../policies/files.js";
 import { allowedInput, enforce, audit } from "../governance/index.js";
+import { missionSource, requireSource } from "../maestro/source.js";
 import type { Journal } from "../storage/journal.js";
 import { collect, commit, projections } from "../intelligence/registry.js";
 export function trust(db: Journal, command: string, o: Data) {
@@ -11,8 +12,26 @@ export function trust(db: Journal, command: string, o: Data) {
     command.startsWith("release") ? "release.propose" : "artifact.verify",
     "project",
   );
-  enforce(db, "inventory", "project");
-  const c = collect(db.root, db.records);
+  const binding = requireSource(db, {}, approval);
+  const authorize = () => requireSource(db, {}, binding);
+  const prior = db.records.get("discovery/inventory.yaml")?.spec;
+  const snapshot = missionSource(
+    db,
+    {},
+    prior as ReturnType<typeof missionSource> | undefined,
+    binding,
+  );
+  const c = collect(db.root, db.records, snapshot);
+  authorize();
+  const response = (result: Data, recorded: boolean) => {
+    try {
+      authorize();
+      return result;
+    } catch (error) {
+      if (!recorded) throw error;
+      return { status: "RECORDED", sequence: db.seq, withheld: true };
+    }
+  };
   const revision = c.current.revision,
     fingerprint = c.current.fingerprint;
   if (command.startsWith("trust ")) {
@@ -70,8 +89,8 @@ export function trust(db: Journal, command: string, o: Data) {
           "supply-inventory",
           inventory,
         ),
-      ]);
-    return command === "trust sbom"
+      ], undefined, authorize);
+    const result = command === "trust sbom"
       ? {
           bomFormat: "CycloneDX",
           specVersion: "1.6",
@@ -81,6 +100,7 @@ export function trust(db: Journal, command: string, o: Data) {
           compositions: [{ aggregate: "incomplete" }],
         }
       : inventory;
+    return response(result, !!o.execute);
   }
   const key = id(o.id ?? "candidate"),
     path = "supply-chain/artifacts/" + key + ".yaml";
@@ -120,8 +140,8 @@ export function trust(db: Journal, command: string, o: Data) {
         ...projections(db.root, db.records, c),
         audit(db, approval),
         db.change(path, "Artifact", "artifact-" + key, record),
-      ]);
-    return { ...record, status: o.execute ? "RECORDED" : "PREVIEW" };
+      ], undefined, authorize);
+    return response({ ...record, status: o.execute ? "RECORDED" : "PREVIEW" }, !!o.execute);
   }
   check(old, "Record the original artifact before verification");
   const integrity = old.sha256 === sha256 ? "MATCH" : "MISMATCH";
@@ -129,7 +149,8 @@ export function trust(db: Journal, command: string, o: Data) {
     old.fingerprint === fingerprint &&
     old.revision === revision &&
     old.configurationDigest === digest(JSON.stringify(c.stack.fingerprint));
-  if (command === "provenance verify")
+  if (command === "provenance verify") {
+    authorize();
     return {
       integrity,
       fresh,
@@ -137,6 +158,7 @@ export function trust(db: Journal, command: string, o: Data) {
       status: integrity === "MATCH" ? "VERIFIED" : "VIOLATED",
       scope: "SHA-256 bytes only. Producer and build identity unverified.",
     };
+  }
   const proposal = "releases/proposals/" + key + ".yaml";
   const last = db.records.get(proposal)?.spec;
   if (command === "release readiness")
@@ -199,10 +221,11 @@ export function trust(db: Journal, command: string, o: Data) {
     ],
     deployment: "NOT_EXECUTED",
   };
-  if (command === "release propose" && o.execute)
+  const recorded = command === "release propose" && o.execute;
+  if (recorded)
     commit(db, [
       audit(db, approval),
       db.change(proposal, "Release", "release-" + key, result),
-    ]);
-  return result;
+    ], undefined, authorize);
+  return response(result, !!recorded);
 }

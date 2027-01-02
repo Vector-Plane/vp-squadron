@@ -7,22 +7,32 @@ import type { Journal } from "./journal.js";
 // late only if the last event was recent. Nothing of the command has run yet,
 // so nothing is repeated.
 const lateMs = 2000;
-export async function caughtUp(db: Journal) {
+export async function caughtUp(db: Journal, compare = () => db.project()) {
   const end = performance.now() + 10000;
   const last = Date.parse(db.events.at(-1)?.metadata.createdAt ?? "");
   const recent = Math.abs(Date.now() - last) < lateMs;
   let until: number | undefined;
+  let changedCuts = 0;
   for (;;) {
     try {
-      return db.project();
+      return compare();
     } catch (error) {
       const { seq } = db;
-      db.follow();
+      if (db.readOnly && performance.now() >= end) throw error;
+      db.followProjection(error, changedCuts < 4);
       const now = performance.now();
-      if (db.seq > seq) until = now + lateMs;
+      if (db.seq > seq) {
+        // A hot writer must not make a reader chase an unbounded tail.
+        // Late publication at the same cut keeps its normal grace period.
+        changedCuts++;
+        until = now + lateMs;
+      }
       until ??= recent ? now + lateMs : now;
-      if (now >= Math.min(until, end)) throw error;
+      const deadline = Math.min(until, end);
+      if (now >= deadline) throw error;
       await wait(25);
+      // A suspended reader must not start another walk after its budget.
+      if (db.readOnly && performance.now() >= deadline) throw error;
     }
   }
 }

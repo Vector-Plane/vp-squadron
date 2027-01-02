@@ -861,12 +861,27 @@ td .opener {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.project-data {
-  display: contents;
-}
-.project-data[hidden],
 .outcome[hidden] {
   display: none;
+}
+/* A page that comes back shows nothing old until the service answers. */
+html[data-covered] :is(body, :fullscreen) {
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-covered]::after {
+  content: attr(data-covered);
+  position: fixed;
+  top: 40%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  animation: appear 0.5s step-end;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }
 .service p,
 .outcome {

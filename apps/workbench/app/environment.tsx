@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { SignOutAll, Televisions } from "./access";
 import { title as actionTitle } from "./actions";
 import { SquadForm } from "./squad-form";
+import { useTyped } from "./typed";
 import type { PageProps, Row } from "./types";
 import { Table, values } from "./views";
 
@@ -17,7 +18,10 @@ function Part({
   filtered: boolean;
   children: ReactNode;
 }) {
-  const [open, turn] = useState(start);
+  const kept = useTyped("part/" + title, (): boolean | undefined =>
+    open === start ? undefined : open,
+  );
+  const [open, turn] = useState(kept ?? start);
   const shown = open || filtered;
   return (
     <details

@@ -43,6 +43,7 @@ export class OwnerRepository {
     readonly root: string,
     // Private directory. Each landing gets its own HEAD in it.
     private readonly landing: string,
+    private readonly allowed: () => boolean,
   ) {}
   #git(args: string[], input?: string | Buffer, env = {}) {
     return runGit(
@@ -51,6 +52,8 @@ export class OwnerRepository {
       args,
       input,
       stepMs,
+      undefined,
+      this.allowed,
     );
   }
   #read(args: string[]) {
@@ -141,7 +144,9 @@ export class OwnerRepository {
       PWD: this.#opened(),
     };
     const command = ["config", ...args];
-    const { status, stdout } = runGit(this.root, env, command, "", stepMs, []);
+    const { status, stdout } = runGit(
+      this.root, env, command, "", stepMs, [], this.allowed,
+    );
     if (status === 1) return null;
     return status === 0 ? line(stdout) : "INVALID";
   }

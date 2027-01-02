@@ -124,6 +124,11 @@ const outcomes = {
     "AWAIT_OPERATOR_RESUME",
     "The mission was paused on request. It stays paused until you resume it.",
   ],
+  MISSION_STOPPED_BY_SERVICE: [
+    "PAUSED",
+    "AWAIT_OPERATOR_RESUME",
+    "The supervisor was stopped while this mission ran. It waits until you resume it, unless maestro autoresume is on and the computer or your session restarted.",
+  ],
   MISSION_WAITING: [
     "PAUSED",
     "REVIEW_WAITING_TASKS",
@@ -264,6 +269,11 @@ const outcomes = {
     "REVIEW_MISSED_OCCURRENCE",
     "A scheduled start was missed. It will not run late. Review it and submit again if it is still wanted.",
   ],
+  REQUEST_SET_ASIDE: [
+    "REVIEW_REQUIRED",
+    "REVIEW_SET_ASIDE_REQUEST",
+    "A request left the queue without a result, for example because it expired. It will not run by itself and the other requests go on. Maestro status shows the reason and the next command.",
+  ],
   NO_REPLY: [
     "SUPERVISOR_UNRESPONSIVE",
     "INSPECT_SUPERVISOR",
@@ -317,7 +327,7 @@ const outcomes = {
   MISSION_UNREADABLE: [
     "UNKNOWN",
     "REVIEW_MISSION",
-    "The mission has incomplete limits or an unknown state. Review mission status.",
+    "The mission has incomplete limits, inconsistent records or an unknown state. Review mission status.",
   ],
   QUEUE_UNREADABLE: [
     "UNKNOWN",
@@ -383,6 +393,7 @@ const calm = new Set<string>([
 const settleBeforeAdvice = new Set<string>([
   "MISSION_PAUSED",
   "MISSION_WAITING",
+  "MISSION_STOPPED_BY_SERVICE",
   "TASK_BLOCKED",
   "LOGIN_LEAKED",
   "PLAN_RULES_CHANGED",
@@ -593,6 +604,7 @@ type Queue = {
   status: "OBSERVED" | "NONE_RECORDED" | "UNREADABLE" | "UNKNOWN";
   jobs: Job[];
   held: boolean;
+  aside: { mission: string; reason: string; session: string | null }[];
 };
 
 const queueFile = (
@@ -608,6 +620,7 @@ const queueFile = (
 
 // Mirror the persisted shapes without loading the supervisor or admitting
 // work. Only the supervisor can decide whether consent is still current.
+const scheduleId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,16}$/;
 const queueDigest = (value: unknown) =>
   typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const queueSession = (value: unknown) =>
@@ -615,8 +628,21 @@ const queueSession = (value: unknown) =>
   (typeof value === "string" && /^[0-9a-f-]{36}$/.test(value));
 const queueLifetime = 16 * 60 * 60 * 1000;
 
+function validOffer(offer: Spec) {
+  return (
+    queueDigest(offer.binding) &&
+    queueDigest(offer.rules) &&
+    Number.isSafeInteger(offer.expires) &&
+    typeof offer.recovered === "boolean" &&
+    typeof offer.ending === "boolean" &&
+    [offer.host?.boot, offer.host?.session].every(
+      (part) => part === null || queueDigest(part),
+    )
+  );
+}
+
 function validQueueJob(job: Spec, version: number) {
-  const { window, binding, expires, claimed, recovered } = job;
+  const { window, automatic, binding, expires, claimed, recovered } = job;
   const requiresWindow = version >= 2;
   if (
     typeof job.mission !== "string" ||
@@ -629,7 +655,7 @@ function validQueueJob(job: Spec, version: number) {
     !queueSession(claimed) ||
     typeof recovered !== "boolean" ||
     Object.hasOwn(job, "window") !== requiresWindow ||
-    Object.hasOwn(job, "automatic") ||
+    Object.hasOwn(job, "automatic") !== (version === 3) ||
     (job.schedule !== undefined &&
       (typeof job.schedule !== "string" || !window))
   )
@@ -648,24 +674,34 @@ function validQueueJob(job: Spec, version: number) {
     )
       return false;
   }
-  return true;
+  if (version !== 3 || automatic === null) return true;
+  return (
+    job.action === "resume" &&
+    job.session !== null &&
+    window === null &&
+    validOffer(automatic) &&
+    automatic.binding === binding &&
+    automatic.expires === expires &&
+    (automatic.recovered === recovered || (claimed !== null && recovered))
+  );
 }
 
-export function readQueue(file: string): Queue {
+export function readQueue(file: string, forUpgrade = false): Queue {
   try {
     const text = privateText(file, "queue");
     if (text === null)
-      return { status: "NONE_RECORDED", jobs: [], held: false };
+      return { status: "NONE_RECORDED", jobs: [], held: false, aside: [] };
     const value = JSON.parse(text);
     if (
-      ![1, 2].includes(value.version) ||
-      Object.hasOwn(value, "setAside") ||
+      ![1, 2, 3].includes(value.version) ||
+      (forUpgrade && (value.version === 3 || value.setAside !== undefined)) ||
       typeof value.stalled !== "boolean" ||
       !Array.isArray(value.jobs) ||
       value.jobs.length > 16 ||
       new Set(value.jobs.map((j: Spec) => j.mission)).size !==
         value.jobs.length ||
-      value.jobs.filter((j: Spec) => j.claimed !== null).length > 1
+      value.jobs.filter((j: Spec) => j.claimed !== null).length > 1 ||
+      (value.version === 3 && !value.jobs.some((j: Spec) => j.automatic))
     )
       throw Error();
     const jobs = value.jobs.map((job: Spec) => {
@@ -681,10 +717,48 @@ export function readQueue(file: string): Queue {
           (window.missed || Date.now() >= window.latest),
       };
     });
-    return { status: "OBSERVED", jobs, held: value.stalled };
+    const aside = parkedRequests(value.setAside);
+    return { status: "OBSERVED", jobs, held: value.stalled, aside };
   } catch {
-    return { status: "UNREADABLE", jobs: [], held: false };
+    return { status: "UNREADABLE", jobs: [], held: false, aside: [] };
   }
+}
+
+// Keep the standalone reader aligned with the supervisor's retained requests.
+function parkedRequests(value: unknown): Queue["aside"] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 64) throw Error();
+  const reasons = [
+    "SERVICE_STOPPED",
+    "REQUEST_EXPIRED",
+    "PLAN_CHANGED",
+    "AGENT_CALL_UNSETTLED",
+    "OPERATOR_PAUSED",
+    "NOT_STARTED",
+    "NOT_ADMITTED",
+  ];
+  return value.map(
+    ({ mission, reason, session, at, origin, by, waits, return: offer }: Spec) => {
+      if (
+        typeof mission !== "string" ||
+        !missionId.test(mission) ||
+        !reasons.includes(reason) ||
+        !queueSession(session) ||
+        !Number.isSafeInteger(at) ||
+        (origin !== undefined &&
+          !["OWNER", "SERVICE", "EMERGENCY", "CRASH"].includes(origin)) ||
+        ![by, waits].every(
+          (text) =>
+            text === undefined ||
+            text === null ||
+            (typeof text === "string" && /^[A-Za-z_ -]{1,40}$/.test(text)),
+        ) ||
+        (offer !== undefined && !validOffer(offer))
+      )
+        throw Error();
+      return { mission, reason, session };
+    },
+  );
 }
 
 // For the schedule list. HELD means that nothing is dispatched until a review.
@@ -729,10 +803,27 @@ export function orphanedQueues(
               ? stateOf(mission) !== "FINISHED"
               : ["PLANNING", "SUSPENDED"].includes(String(stateOf(mission)))),
         );
+      // Only a bound queue can identify requests parked by this project.
+      if (value.root !== undefined && [1, 2, 3].includes(value.version)) {
+        let parked: Queue["aside"] = [];
+        try {
+          parked = parkedRequests(value.setAside);
+        } catch {
+          // A damaged collection identifies no parked mission. Keep the
+          // separately readable jobs and schedules in this historical file.
+        }
+        for (const { mission } of parked)
+          if (stateOf(mission) !== "FINISHED" && !missions.includes(mission))
+            missions.push(mission);
+      }
       // A replaced journal also leaves behind the schedules it was serving.
-      if (Array.isArray(value.schedules))
+      // Legacy queues without a root can establish a waiting mission
+      // above, but cannot attribute arbitrary schedule names to this project.
+      if (value.root !== undefined && Array.isArray(value.schedules))
         missions.push(
-          ...value.schedules.filter((s: unknown) => missionId.test(String(s))),
+          ...value.schedules.filter(
+            (s: unknown) => typeof s === "string" && scheduleId.test(s),
+          ),
         );
       return missions.length ? [{ name, missions }] : [];
     } catch {
@@ -1254,9 +1345,11 @@ function assessMissions(
           blocker ??
             (reason === "PLAN_RULES_CHANGED"
               ? reason
-              : lastCheckpoint(journal, name)?.suspension === "WAITING"
-                ? "MISSION_WAITING"
-                : "MISSION_PAUSED"),
+              : reason === "SERVICE_STOPPED"
+                ? "MISSION_STOPPED_BY_SERVICE"
+                : lastCheckpoint(journal, name)?.suspension === "WAITING"
+                  ? "MISSION_WAITING"
+                  : "MISSION_PAUSED"),
         );
       } else if (claimed && held) add("ADMISSION");
       else add("RECOVERY_INTERRUPTED");
@@ -1289,6 +1382,18 @@ function assessMissions(
       if (!journal.failures.current(name)?.seen) add("MISSION_BLOCKED");
     } else if (!["PLANNING", "FINISHED"].includes(state))
       add("MISSION_UNREADABLE");
+  }
+  // A mission that the service stopped is already reported above. The same rule
+  // as `stands` in maestro/set-aside.
+  for (const { mission, reason, session } of queue.aside) {
+    const plan = missions.find((m) => m.name === mission);
+    if (
+      reason !== "SERVICE_STOPPED" &&
+      plan &&
+      plan.state !== "FINISHED" &&
+      (plan.session ?? null) === session
+    )
+      findings.push({ reason: "REQUEST_SET_ASIDE", mission });
   }
   return findings;
 }
@@ -1448,7 +1553,7 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   const file = checked && queueFile(root, checked);
   const queue: Queue = file
     ? readQueue(file)
-    : { status: "UNKNOWN", jobs: [], held: false };
+    : { status: "UNKNOWN", jobs: [], held: false, aside: [] };
   // An imported mission belongs to the source, so its lease says nothing here.
   const custody = importCustody(".")?.status;
   const orphaned =

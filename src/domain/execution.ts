@@ -163,6 +163,14 @@ export interface SummaryOmitted {
   reasonsLeftOut?: undefined;
   reasonFits?: boolean;
 }
+// A timer alone cannot interrupt synchronous setup. Mission adapters must
+// recheck authority at the process boundary, including offline probes.
+export interface AgentSupervision {
+  readonly signal: AbortSignal;
+  readonly checkOwner: () => void;
+  readonly beforeSpawn: () => void;
+}
+
 export interface AgentTasks {
   // One synchronous reading of many tasks. They share the settings, the policy
   // and the revision that it finds first. It must not start or record anything.
@@ -209,14 +217,16 @@ export interface AgentTasks {
   refusal(run: RunRequest): string | null;
   prepare(
     run: RunRequest,
-    signal: AbortSignal,
+    supervision: AgentSupervision,
   ): Promise<PreparedRun | RunRefusal>;
   // Null without valid agent limits in the project.
-  optInDigest(): string | null;
+  optInDigest(mission?: string): string | null;
+  // Changes with the total limit and the quotas of the operator.
+  limitDigest(): string;
   // Providers of the opt-in, while the operator consent is current.
-  consented(): string[];
-  // Does not touch the journal.
-  execute(run: PreparedRun, signal: AbortSignal): Promise<RunResult>;
+  consented(mission?: string): string[];
+  // The supervisor may observe the lease. Settlement stays with the run book.
+  execute(run: PreparedRun, supervision: AgentSupervision): Promise<RunResult>;
   // The exact reviewed bytes, or null when they are missing or different.
   diff(run: string, diffDigest: string): { file: string; bytes: Buffer } | null;
 }

@@ -1,3 +1,4 @@
+import { missionRegistry, requireSource } from "./source.js";
 import { route } from "../agents/index.js";
 import { budget, lock } from "../assurance/planning.js";
 import { continuityView, unresolvedCommands } from "../domain/continuity.js";
@@ -12,7 +13,7 @@ import type { Data, Entry } from "../domain/record.js";
 import { audit, enforce } from "../governance/index.js";
 import type { Graph } from "../graph/index.js";
 import {
-  collect,
+  type collect,
   commit,
   projections,
   settings,
@@ -42,6 +43,7 @@ export interface Execution {
 
 export interface Admitted extends Execution {
   // The mission as it was when this execution was admitted.
+  readonly sourceBinding: ReturnType<typeof requireSource>;
   readonly mission: Data;
   readonly graph: Graph;
   readonly loop: Loop;
@@ -72,7 +74,7 @@ function permit({ db, records: { name }, resume }: Subject, mission: Data) {
     name,
     scope,
   );
-  enforce(db, "inventory", name, scope);
+  requireSource(db, scope, decision);
   enforce(db, "docs.read", name, scope);
   return decision;
 }
@@ -171,7 +173,6 @@ function pinCheck(
   pins: Data,
 ) {
   return () => {
-    enforce(db, "inventory", name, { mission: name });
     enforce(db, "docs.read", name, { mission: name });
     checkPins(pins, lock(db, graph, name));
   };
@@ -193,9 +194,13 @@ function checkWorkspace(
 }
 
 // Reads the workspace again and compares it with the plan and the inventory.
-function observeWorkspace({ db, lease }: Execution, mission: Data) {
+function observeWorkspace(
+  { db, lease, records }: Execution,
+  mission: Data,
+  binding: ReturnType<typeof requireSource>,
+) {
   const prior = db.records.get(inventory)?.spec;
-  const registry = collect(db.root, db.records);
+  const registry = missionRegistry(db, records.name, binding);
   const maxPackItems = settings(db.root).maxPackItems;
   db.heartbeat(lease, 30000);
   checkWorkspace(mission, prior, registry);
@@ -246,7 +251,7 @@ export function examine(
   // A denied inventory also denies reading the source.
   const registry = probe("WORKSPACE", () => {
     enforce(db, "inventory", records.name, { mission: records.name });
-    return collect(db.root, db.records);
+    return missionRegistry(db, records.name);
   });
   const prior = db.records.get(inventory)?.spec;
   if (registry)
@@ -261,8 +266,9 @@ export function examine(
 // contract.
 export function admit(
   execution: Execution,
-  onLease?: (lease: Lease) => void,
-  receipt?: Entry,
+  onLease: ((lease: Lease) => void) | undefined,
+  receipt: Entry | undefined,
+  sourceBinding: ReturnType<typeof requireSource>,
 ): Admitted {
   const { db, records, lease, funds, pause, resume } = execution;
   db.current();
@@ -270,6 +276,7 @@ export function admit(
     graph = records.get("dag") as Graph,
     loop = records.get("loop") as Loop;
   const decision = permit(execution, mission);
+  requireSource(db, { mission: records.name }, sourceBinding, decision);
   checkProgress(execution);
   checkPause(execution, pause);
   checkDeliveries(execution);
@@ -278,9 +285,13 @@ export function admit(
   checkAgents(execution, graph);
   checkFunds(funds);
   const pins = records.get("locks");
-  const recheck = pinCheck(execution, graph, pins);
+  const checkLock = pinCheck(execution, graph, pins);
+  const recheck = () => {
+    checkLock();
+    requireSource(db, { mission: records.name }, decision);
+  };
   recheck();
-  const workspace = observeWorkspace(execution, mission);
+  const workspace = observeWorkspace(execution, mission, sourceBinding);
   check(
     !pause.pending() && funds.remaining() > 0,
     "Admission expired or paused. Nothing ran. Check mission status before mission resume",
@@ -291,12 +302,15 @@ export function admit(
   // An interrupted admission must not start the clock.
   const resumed =
     funds.current().status === "SUSPENDED" ? "SUSPENDED" : "RECOVERING";
+  requireSource(db, { mission: records.name }, decision);
   db.commit(
     [audit(db, decision), funds.update(resume ? resumed : "PREFLIGHT")],
     lease,
   );
   pause.dropSuperseded();
-  commit(db, projections(db.root, db.records, workspace.registry), lease);
+  const changes = projections(db.root, db.records, workspace.registry);
+  requireSource(db, { mission: records.name }, decision);
+  commit(db, changes, lease);
   const routing = route({ role: "discovery", effort: "LOW" });
   check(
     routing.selected === "local-ast",
@@ -305,6 +319,7 @@ export function admit(
   return {
     ...execution,
     ...workspace,
+    sourceBinding,
     mission,
     graph,
     loop,

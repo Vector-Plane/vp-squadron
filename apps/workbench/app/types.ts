@@ -2,6 +2,8 @@ import type { Actions } from "./actions";
 import type { Service } from "./service";
 import type { Surface } from "../../../src/control-api/contracts";
 export type RequestPort = (path: string, payload?: unknown) => Promise<any>;
+export const validRevision = (value: unknown) =>
+  typeof value === "string" && /^[a-f0-9]{24}$/.test(value);
 export type Row = Record<string, unknown>;
 export interface Task {
   id: string;
@@ -81,6 +83,7 @@ export type Checkpoint = {
   id: string;
 };
 export interface View {
+  accessRevision?: string;
   sequence: number;
   at: string;
   project: {
@@ -133,6 +136,23 @@ export interface View {
     expiresAt: string;
   }[];
 }
+// The same view with nothing of the project in it.
+export const without = ({ sequence, at, modules, sharing }: View): View => ({
+  ...{ sequence, at, modules, sharing },
+  project: {
+    id: "",
+    revision: "",
+    records: 0,
+    files: null,
+    classification: "",
+  },
+  federation: { workspace: "", members: [] },
+  ...{ setup: {}, platform: {}, budgets: {}, knowledge: {}, permissions: {} },
+  ...{ missions: [], checkpoints: [], events: [], runtimes: [], harnesses: [] },
+  ...{ agents: [], sessions: [], sources: [], quality: [], decisions: [] },
+  ...{ extensions: [], evidence: [], approvals: [], specs: [], adrs: [] },
+  ...{ releases: [], builds: [], acceptance: "" },
+});
 export type PageProps = {
   pt: boolean;
   query: string;

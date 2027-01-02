@@ -33,6 +33,12 @@ export interface TreeChange {
 
 // Git refused or could not finish. The message names no path or content.
 export class GitFailure extends Error {}
+// A withdrawn grant is neither a missing object nor a failed Git command.
+export class GitDenied extends Error {
+  constructor() {
+    super("POLICY_DENIED");
+  }
+}
 // Git gave no answer, so it says nothing about the repository.
 export class GitInterrupted extends GitFailure {}
 export function ensure(ok: unknown, message: string): asserts ok {
@@ -63,8 +69,10 @@ export function runGit(
   input: string | Buffer = "",
   timeout = 60000,
   settings = protective,
+  allowed?: () => boolean,
 ) {
   check(gitAvailable(), "Approved Git unavailable");
+  if (allowed && !allowed()) throw new GitDenied();
   const result = spawnSync(
     "/usr/bin/git",
     ["--no-pager", ...settings.flatMap((s) => ["-c", s]), ...args],
@@ -90,6 +98,7 @@ export function runGit(
       maxBuffer: 32 * 1024 * 1024,
     },
   );
+  if (allowed && !allowed()) throw new GitDenied();
   if (result.error || result.signal)
     throw new GitInterrupted("Git operation interrupted");
   return { status: result.status, stdout: result.stdout };
@@ -134,17 +143,20 @@ class Unfit extends Error {
 // hooks. Its work tree stays empty: every change happens in the index.
 export class CandidateRepository {
   readonly #git: string;
-  private constructor(readonly path: string) {
+  private constructor(
+    readonly path: string,
+    private readonly allowed: () => boolean,
+  ) {
     this.#git = join(path, ".git");
   }
-  static create(path: string, projectObjects: string) {
+  static create(path: string, projectObjects: string, allowed: () => boolean) {
     // One line of the file. A leading quote or # has a meaning for Git.
     check(
       isAbsolute(projectObjects) && !/[\r\n]/.test(projectObjects),
       "Unsupported project path",
     );
     mkdirSync(path, { mode: 0o700 });
-    const repository = new CandidateRepository(path);
+    const repository = new CandidateRepository(path, allowed);
     // An empty template keeps the hooks installed on this machine out.
     repository.#run(["init", "--quiet", "--template=", "--", path]);
     const info = join(repository.#git, "objects/info");
@@ -153,15 +165,17 @@ export class CandidateRepository {
     return repository;
   }
 
-  static open(path: string) {
+  static open(path: string, allowed: () => boolean) {
     const git = lstatSync(join(path, ".git"), { throwIfNoEntry: false });
     ensure(git?.isDirectory(), "Candidate repository missing");
-    return new CandidateRepository(path);
+    return new CandidateRepository(path, allowed);
   }
 
   #attempt(args: string[], input?: string | Buffer, env = {}) {
     const own = { GIT_DIR: this.#git, GIT_WORK_TREE: this.path, ...env };
-    const { status, stdout } = runGit(this.path, own, args, input);
+    const { status, stdout } = runGit(
+      this.path, own, args, input, undefined, undefined, this.allowed,
+    );
     return status === 0 ? stdout : null;
   }
   #run(args: string[], input?: string | Buffer, env = {}) {

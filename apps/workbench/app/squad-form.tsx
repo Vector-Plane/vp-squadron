@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { areaName, areas } from "./squad";
 import { RequestError } from "./service";
+import { useTyped } from "./typed";
 import type { RequestPort, Squad } from "./types";
 
 type Row = {
@@ -31,12 +32,57 @@ const refusals: Record<number, [string, string]> = {
     "Não foi salvo. A squad mudou em outro lugar, ou outro programa executa uma missão agora. O que você digitou continua aqui.",
   ],
 };
-const draftOf = ({ version, name, operator, members }: Squad): Draft => ({
-  ...{ version, name, title: operator.title },
-  rows: members
-    .filter((m) => !m.former)
-    .map(({ id, name, area, title }, key) => ({ key, id, name, area, title })),
-});
+// Record edits at the input. A later board can change untouched defaults.
+type Edit = Partial<Pick<Row, "name" | "area" | "title">>;
+type Member = Pick<Row, "key" | "id"> & Edit;
+interface Choices {
+  version: number;
+  name?: string;
+  title?: string;
+  rows: Member[];
+}
+// Draws come from the service and last only while the form is on screen.
+interface Form extends Choices {
+  drawn?: string;
+  rows: (Member & { drawn?: string })[];
+}
+function activeRows(form: Form, squad: Squad) {
+  return form.rows.filter(
+    (r) =>
+      r.id === undefined || squad.members.some((m) => m.id === r.id && !m.former),
+  );
+}
+function choicesOf(form: Form, squad: Squad): Choices {
+  return {
+    version: form.version,
+    name: form.name,
+    title: form.title,
+    rows: activeRows(form, squad).map(({ key, id, name, area, title }) => ({
+      key,
+      id,
+      name,
+      area,
+      title,
+    })),
+  };
+}
+function draftWith(choices: Form, squad: Squad): Draft {
+  return {
+    version: choices.version,
+    name: choices.name ?? choices.drawn ?? squad.name,
+    title: choices.title ?? squad.operator.title,
+    rows: choices.rows.map((row) => {
+      const member = squad.members.find((m) => m.id === row.id && !m.former);
+      return {
+        key: row.key,
+        id: row.id,
+        name: row.name ?? row.drawn ?? member?.name ?? "",
+        area: row.area ?? member?.area ?? "GENERALIST",
+        title: row.title ?? member?.title ?? "",
+      };
+    }),
+  };
+}
 
 // The form keeps what was typed until it is saved or discarded, also while the
 // page reads the project again.
@@ -56,7 +102,12 @@ export function SquadForm({
   request: RequestPort;
   refresh: () => void;
 }) {
-  const [draft, edit] = useState<Draft | null>(null),
+  const kept = useTyped("squad", (): Choices | undefined =>
+    draft ? choicesOf(draft, squad) : undefined,
+  );
+  const [draft, edit] = useState<Form | null>(() =>
+      kept ? choicesOf(kept, squad) : null,
+    ),
     [busy, wait] = useState(false),
     [outcome, report] = useState({ text: "", failed: false });
   const t = (en: string, br: string) => (pt ? br : en);
@@ -64,14 +115,24 @@ export function SquadForm({
     "The service did not confirm. What you typed is still here.",
     "O serviço não confirmou. O que você digitou continua aqui.",
   );
-  const shown = draft ?? draftOf(squad);
+  const choices: Form = draft
+    ? { ...draft, rows: activeRows(draft, squad) }
+    : {
+        version: squad.version,
+        rows: squad.members
+          .filter((m) => !m.former)
+          .map(({ id }, key) => ({ id, key })),
+      };
+  const shown = draftWith(choices, squad);
   const { rows } = shown;
-  const change = (more: Partial<Draft>) => {
-    edit({ ...shown, ...more });
+  const change = (more: Partial<Form>) => {
+    edit({ ...choices, ...more });
     report({ text: "", failed: false });
   };
-  const alter = (key: number, more: Partial<Row>) =>
-    change({ rows: rows.map((r) => (r.key === key ? { ...r, ...more } : r)) });
+  const alter = (key: number, more: Edit) =>
+    change({
+      rows: choices.rows.map((r) => (r.key === key ? { ...r, ...more } : r)),
+    });
   const failure = (error: unknown) => {
     const status = error instanceof RequestError ? (error.status ?? 0) : 0;
     report({ text: refusals[status]?.[pt ? 1 : 0] ?? unclear, failed: true });
@@ -82,8 +143,14 @@ export function SquadForm({
       const { name, people } = await request("/api/squad", { action: "draw" });
       change(
         everyone
-          ? { rows: rows.map((r, i) => ({ ...r, name: people[i] })) }
-          : { name },
+          ? {
+              rows: choices.rows.map((r, i) => ({
+                ...r,
+                name: undefined,
+                drawn: people[i],
+              })),
+            }
+          : { name: undefined, drawn: name },
       );
     } catch (error) {
       failure(error);
@@ -92,6 +159,7 @@ export function SquadForm({
   }
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (off || !draft || !rows.length) return;
     wait(true);
     try {
       await request("/api/squad", {
@@ -115,7 +183,7 @@ export function SquadForm({
     wait(false);
   }
   const off = busy || !canSave;
-  const changed = draft && draft.version !== squad.version;
+  const changed = !!draft && draft.version !== squad.version;
   return (
     <form id="squad-form" onSubmit={save}>
       <p>
@@ -190,7 +258,7 @@ export function SquadForm({
                 disabled={rows.length === 1}
                 aria-label={t("Remove ", "Remover ") + who}
                 onClick={() =>
-                  change({ rows: rows.filter((x) => x.key !== r.key) })
+                  change({ rows: choices.rows.filter((x) => x.key !== r.key) })
                 }
               >
                 {t("Remove", "Remover")}
@@ -214,11 +282,8 @@ export function SquadForm({
           onClick={() =>
             change({
               rows: [
-                ...rows,
-                {
-                  key: Math.max(...rows.map((r) => r.key)) + 1,
-                  ...{ name: "", area: "GENERALIST", title: "" },
-                },
+                ...choices.rows,
+                { key: Math.max(-1, ...rows.map((r) => r.key)) + 1 },
               ],
             })
           }
@@ -238,7 +303,7 @@ export function SquadForm({
         </p>
       )}
       <div className="row tools">
-        <button className="primary" disabled={off || !draft}>
+        <button className="primary" disabled={off || !draft || !rows.length}>
           {t("Save", "Salvar")}
         </button>
         <button

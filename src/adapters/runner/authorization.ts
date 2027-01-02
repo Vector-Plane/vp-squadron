@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import type { Data } from "../../domain/record.js";
-import { audit, decide, policy } from "../../governance/index.js";
+import { audit, decide, policy, SourceDenied } from "../../governance/index.js";
 import { maxPromptBytes } from "../../knowledge/context.js";
 import { check, digest, safe } from "../../policies/files.js";
 import { isProtected } from "../../policies/protected.js";
@@ -12,6 +12,44 @@ import type { RunLedger } from "./ledger.js";
 import { inScope, micro, optIn, type OptIn } from "./opt-in.js";
 import { effectiveContainment, type AgentProgram } from "./programs.js";
 import { inspectHost, locate } from "./sandbox.js";
+
+export function gitReadGrant(db: Journal, mission?: string) {
+  const scope = mission ? { mission } : {};
+  const grant = () => {
+    // A grouped task reading may still hold the previous policy.
+    const view = { root: db.root, records: db.records };
+    try {
+      db.current();
+      const decision = decide(view, "git.read", "repository", scope);
+      if (decision.decision === "ALLOW") return decision;
+    } catch {
+      throw new SourceDenied("Git policy unavailable");
+    }
+    throw new SourceDenied("Git access denied");
+  };
+  const binding = grant();
+  const authorize = () => {
+    const current = grant();
+    if (
+      current.project !== binding.project ||
+      current.policyHash !== binding.policyHash
+    )
+      throw new SourceDenied("Git policy changed");
+  };
+  return { binding, authorize };
+}
+
+export function readOptIn(db: Journal, mission?: string) {
+  try {
+    const { authorize } = gitReadGrant(db, mission);
+    const limits = optIn(db.root, authorize);
+    authorize();
+    return limits;
+  } catch (error) {
+    if (error instanceof SourceDenied) return "POLICY_DENY";
+    throw error;
+  }
+}
 
 // The base policy denies outbound access by default. The project opt-in lifts
 // only that default. An explicit denial or an invalid boundary always remains.
@@ -97,6 +135,7 @@ export class Authorization {
     private readonly limits: OptIn,
     private readonly consent: Consent,
     private readonly ledger: RunLedger,
+    private readonly mission?: string,
   ) {}
   // Collects every reason to refuse. It starts and writes nothing.
   plan(request: Request) {
@@ -182,7 +221,8 @@ export class Authorization {
     const { db, limits, consent, ledger } = this;
     const decision = authorize(db, program.id, limits);
     const now = ledger.spending();
-    const again = optIn(root);
+    check(root === db.root, "Agent project changed");
+    const again = readOptIn(db, this.mission);
     check(
       decision.decision === "ALLOW" &&
         typeof again !== "string" &&

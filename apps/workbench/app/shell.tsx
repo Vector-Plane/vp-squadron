@@ -14,9 +14,12 @@ import type { View, RequestPort } from "./types";
 import { when } from "./types";
 import { Records } from "./views";
 import { Missions } from "./mission";
+import { useInbox } from "./use-inbox";
 import { human } from "./labels";
 import { entries, entryOf, surfaceOf, pageOf, topics } from "./entries";
 import { useActions } from "./actions";
+import type { Desk } from "./desk";
+import { useTyped } from "./typed";
 import { fresh, serviceName, ServiceNotice, type Service } from "./service";
 const Planning = dynamic(() => import("../planning"), { ssr: false });
 const Board = dynamic(() => import("./board"), { ssr: false });
@@ -33,6 +36,7 @@ type Props = {
   service: Service;
   // The project data may no longer be shown.
   withheld: boolean;
+  desk: Desk;
   request: RequestPort;
   logout: () => void;
   logoutAll: () => Promise<boolean>;
@@ -45,6 +49,7 @@ export default function Shell({
   state: s,
   service,
   withheld,
+  desk,
   request,
   logout,
   logoutAll,
@@ -52,14 +57,28 @@ export default function Shell({
 }: Props) {
   const stale = !fresh(service),
     online = service.status === "READY";
-  const [route, go] = useState(""),
+  // What the person chose, from before the page was made again.
+  type ShellChoices = { mode: string; compact: boolean; query: string };
+  const before: ShellChoices | undefined = useTyped("shell", (): ShellChoices => ({
+    mode,
+    compact,
+    query: named.current ? "" : query,
+  }));
+  const [locationRoute, go] = useState<string | null>(null),
+    route = locationRoute ?? "",
     [visit, revisit] = useState(0),
-    [query, filter] = useState(""),
+    [query, filter] = useState(before?.query ?? ""),
     [drawer, toggle] = useState(false),
-    [compact, shrink] = useState(false);
-  const [mode, choose] = useState("operator"),
+    [compact, shrink] = useState(before?.compact ?? false);
+  const [mode, choose] = useState(before?.mode ?? "operator"),
     [panel, openPanel] = useState(""),
     [search, find] = useState("");
+  // Whether the filter holds a name from the project and not typed text.
+  const named = useRef(false);
+  function filterBy(name: string) {
+    named.current = !!name;
+    filter(name);
+  }
   const navToggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!drawer) return;
@@ -90,11 +109,6 @@ export default function Shell({
     document.addEventListener("focusin", outside);
     return () => document.removeEventListener("focusin", outside);
   }, [panel]);
-  // The pages stay mounted while hidden, so nothing typed in them is lost.
-  useEffect(() => {
-    if (withheld && document.fullscreenElement)
-      document.exitFullscreen().catch(() => {});
-  }, [withheld]);
   const presentation = mode === "presentation",
     readOnly = mode !== "operator" || !online;
   const surfaces = s.modules.filter(
@@ -129,7 +143,7 @@ export default function Shell({
   useEffect(() => {
     function change() {
       go(location.hash.slice(1));
-      filter("");
+      filterBy("");
       toggle(false);
       open("");
       leavePage.current();
@@ -157,22 +171,24 @@ export default function Shell({
         field.focus();
       }
     }
-    change();
+    go(location.hash.slice(1));
+    if (!before) window.scrollTo(0, 0);
     window.addEventListener("hashchange", change);
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("hashchange", change);
       window.removeEventListener("keydown", key);
     };
-  }, []);
+  }, [before]);
   useEffect(() => {
-    title.current?.focus({ preventScroll: true });
+    if (!document.querySelector(".content [data-drawer]"))
+      title.current?.focus({ preventScroll: true });
   }, [route, visit]);
   // A new snapshot can remove or disable the control in use. Keep the keyboard
   // in the page then, and leave it alone after a click elsewhere.
-  const held = useRef<Element | null>(null);
+  const held = useRef<WeakRef<Element> | null>(null);
   const keep = useCallback(() => {
-    const el = held.current;
+    const el = held.current?.deref();
     if (el && document.activeElement === document.body)
       if (!el.isConnected || el.matches(":disabled"))
         title.current?.focus({ preventScroll: true });
@@ -180,7 +196,7 @@ export default function Shell({
   }, []);
   useEffect(() => {
     const take = (e: FocusEvent) => {
-      held.current = e.target as Element;
+      held.current = new WeakRef(e.target as Element);
     };
     // The browser reports a removed control before it leaves the page.
     const leave = () => window.setTimeout(keep);
@@ -218,6 +234,7 @@ export default function Shell({
     readOnly,
     lost: stale && service.status !== "CHECKING",
     withheld,
+    desk,
     request,
     refresh,
   });
@@ -249,15 +266,44 @@ export default function Shell({
       </button>
     </div>
   );
+  // Keep one request slot across routes, but never fetch on the provisional
+  // overview before the browser has supplied the initial fragment.
+  const showInbox =
+    locationRoute !== null &&
+    active &&
+    page === "overview" &&
+    mode === "operator" &&
+    online &&
+    !withheld;
+  // A policy change can alter the shell's grants without a journal event.
+  // These values invalidate a reading. Only the inbox can assess each task.
+  const inboxGrants = JSON.stringify([
+    s.permissions.resume,
+    s.missions.map(({ id, resumeAllowed }) => [id, resumeAllowed]),
+  ]);
+  const inbox = useInbox(
+    s.sequence,
+    showInbox,
+    request,
+    inboxGrants,
+    s.accessRevision,
+  );
   const pages: Record<string, () => ReactNode> = {
-    overview: () => <Missions {...props} summary={mode === "operator"} />,
+    overview: () => (
+      <Missions
+        {...props}
+        summary={mode === "operator"}
+        inbox={showInbox ? inbox : null}
+        clearFilter={() => filterBy("")}
+      />
+    ),
     pipeline: () => <Planning {...props} sequence={s.sequence} agile={false} />,
     tasks: () => (
       <Board
         {...props}
         see={(mission) => {
           location.hash = "overview";
-          setTimeout(() => filter(mission), 50);
+          setTimeout(() => filterBy(mission), 50);
         }}
       />
     ),
@@ -511,7 +557,11 @@ export default function Shell({
                   aria-label={t("Filter page", "Filtrar página")}
                   placeholder={t("Filter…", "Filtrar…")}
                   value={query}
-                  onChange={(e) => filter(e.target.value)}
+                  onChange={(e) => {
+                    // An edit can still contain the project-supplied name.
+                    if (!e.target.value) named.current = false;
+                    filter(e.target.value);
+                  }}
                 />
               </label>
             )}
@@ -523,24 +573,22 @@ export default function Shell({
               {t("Read only", "Somente leitura")} · {mode}
             </p>
           )}
-          <div className="project-data" hidden={withheld}>
-            {!active ? (
-              <>
-                {refused && <p>{human("NOT_ALLOWED", pt)}</p>}
-                <a href="#overview">
-                  {t("Return to missions", "Voltar às missões")}
-                </a>
-              </>
-            ) : pages[page] ? (
-              page === "squad-room" ? (
-                <div className="room-frame">{pages[page]()}</div>
-              ) : (
-                pages[page]()
-              )
+          {withheld ? null : !active ? (
+            <>
+              {refused && <p>{human("NOT_ALLOWED", pt)}</p>}
+              <a href="#overview">
+                {t("Return to missions", "Voltar às missões")}
+              </a>
+            </>
+          ) : pages[page] ? (
+            page === "squad-room" ? (
+              <div className="room-frame">{pages[page]()}</div>
             ) : (
-              <Records key={page} route={page} {...props} />
-            )}
-          </div>
+              pages[page]()
+            )
+          ) : (
+            <Records key={page} route={page} {...props} />
+          )}
         </main>
       </div>
       {panel && !withheld && (
@@ -569,10 +617,10 @@ export default function Shell({
                   open("");
                   // The browser reports no change for the address in use.
                   if (r.url === location.hash) {
-                    filter("");
+                    filterBy("");
                     revisit((n) => n + 1);
                   }
-                  if (r.filter) setTimeout(() => filter(r.filter), 50);
+                  if (r.filter) setTimeout(() => filterBy(r.filter), 50);
                 }}
               >
                 {r.name}

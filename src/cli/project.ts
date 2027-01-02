@@ -1,3 +1,4 @@
+import { requireSource } from "../maestro/source.js";
 import { withoutCommits } from "../governance/commits.js";
 import { installExtension } from "../intelligence/registry.js";
 import { replay } from "../control-api/state.js";
@@ -53,6 +54,7 @@ const queries = new Set([
   "mission status",
   "mission summary",
   "mission context",
+  "mission inbox",
   "mission handoff",
   "checkpoint list",
   "quality status",
@@ -147,6 +149,7 @@ export async function projectCommand({
     ) &&
       !execute) ||
     (command.startsWith("schedule ") && !execute) ||
+    (command === "maestro autoresume" && !execute) ||
     (command === "mission drift" && !execute) ||
     (isExchange && !execute) ||
     (diagnostics.has(command) && held);
@@ -184,10 +187,19 @@ export async function projectCommand({
     if (command === "runbook reconcile") {
       removeUndoCopies(root);
       db.project(true);
+      // Repair is complete even when the caller cannot list historical paths.
+      try {
+        enforce(db, "mission.inspect", "journal");
+      } catch {
+        return { status: "RECONCILED", index: "WITHHELD" };
+      }
       return db.index();
     }
     if (command === "mission pause")
       return new Maestro(db, mission).pause(!!v["cancel-agents"]);
+    // Refuse the listing before projection checks can report a path.
+    const aggregateRead = command === "runbook index" || command === "runbook status";
+    if (aggregateRead) enforce(db, "mission.inspect", "journal");
     // These check the files themselves, once they know that no mission runs.
     if (!/^mission (run|resume|autonomy|advance)$/.test(command))
       try {
@@ -196,6 +208,9 @@ export async function projectCommand({
         if (revoking) throw await unrevoked(error);
         if (!command.startsWith("schedule ")) throw error;
         throw (await import("../maestro/schedules.js")).overtaken(error);
+      } finally {
+        // A reader may have advanced to a different policy during comparison.
+        if (aggregateRead) enforce(db, "mission.inspect", "journal");
       }
     // Before the reference check, so a missing link shows as a gap.
     if (command === "intent history") {
@@ -222,6 +237,16 @@ export async function projectCommand({
       return await (
         await import("./delivery.js")
       ).deliveryCommand(db, homes(), command, v, owner);
+    if (command === "maestro autoresume") {
+      const { autoresumeCommand } = await import("../maestro/autoresume.js");
+      return await owner((confirmation) =>
+        autoresumeCommand(db, {
+          mode: v.mode as string | undefined,
+          execute,
+          confirmation,
+        }),
+      );
+    }
     if (command.startsWith("squad "))
       return (await import("./squad.js")).squadCommand(db, command, {
         execute: !!execute,
@@ -229,13 +254,26 @@ export async function projectCommand({
       });
     const agents = agentSupport(db, homes());
     const runMission = async (resume: boolean) => {
-      enforce(db, resume ? "mission.resume" : "mission.run", mission, {
+      const decision = enforce(
+        db,
+        resume ? "mission.resume" : "mission.run",
         mission,
-      });
+        {
+          mission,
+        },
+      );
+      requireSource(db, { mission }, decision);
       // An explicit resume takes over an execution that ended without a
       // result. Nothing settles while a writer lease is live.
       settleCommands(db, { mission, takeover: () => resume });
-      return await new Maestro(db, mission, agents).run(resume);
+      requireSource(db, { mission }, decision);
+      return await new Maestro(db, mission, agents).run(
+        resume,
+        undefined,
+        undefined,
+        undefined,
+        decision,
+      );
     };
     const records = [...db.records.values()];
     const summary = trace(records);
@@ -252,9 +290,7 @@ export async function projectCommand({
             agents.tasks,
           ),
         );
-        return command === "approval status"
-          ? withoutCommits(db, answer)
-          : answer;
+        return withoutCommits(db, answer);
       } catch (error) {
         throw revoking ? await unrevoked(error) : error;
       }
@@ -270,9 +306,8 @@ export async function projectCommand({
             readProposal(runDirectory(homes().data, db.root, run), expected),
         ),
       );
-      if (command === "lesson list") return withoutCommits(db, result);
-      if (command !== "lesson evidence") return result;
-      if (v["run-id"]) return withoutCommits(db, result);
+      if (command !== "lesson evidence" || v["run-id"])
+        return withoutCommits(db, result);
       const { lessonCandidates } = await import("../distillation/index.js");
       const { sensitive } = await import("../adapters/ask.js");
       const withhold = (text: string) => sensitive.test(text);
@@ -305,6 +340,8 @@ export async function projectCommand({
       const { limits, missionSummary } =
         await import("../distillation/index.js");
       const { sensitive } = await import("../adapters/ask.js");
+      const { projectInbox } = await import("./inbox.js");
+      const { comparesProject } = await import("../maestro/inbox.js");
       const result = await startCenter(
         db,
         port,
@@ -313,6 +350,14 @@ export async function projectCommand({
           missionSummary(db, mission, (text) => sensitive.test(text), {
             limit: limits[size],
           }),
+        (db) => {
+          const home = homes();
+          const support = agentSupport(db, home);
+          return {
+            read: (current) => projectInbox(db, support, home, current),
+            comparesProject: () => comparesProject(db.records),
+          };
+        },
       );
       keep = true;
       return raw === "ui"
@@ -349,11 +394,9 @@ export async function projectCommand({
           ? { migration: { legacy: opt("legacy"), target: opt("destination") } }
           : {}),
       };
-      return await intelligence(
+      return withoutCommits(
         db,
-        command,
-        options,
-        v.file ? input() : undefined,
+        await intelligence(db, command, options, v.file ? input() : undefined),
       );
     }
     switch (command) {
@@ -362,9 +405,12 @@ export async function projectCommand({
         return load(safe(sibling, "config/catalog.yaml"));
       case "discover":
         enforce(db, "inventory", "project");
-        return (await import("../knowledge/index.js")).recognize(
+        return withoutCommits(
           db,
-          !!v.incremental,
+          (await import("../knowledge/index.js")).recognize(
+            db,
+            !!v.incremental,
+          ),
         );
       case "knowledge query": {
         const { find, recall } = await import("../knowledge/index.js");
@@ -376,7 +422,7 @@ export async function projectCommand({
             find(db, opt("text"), v.kind as string | undefined),
           );
         }
-        return recall(db, opt("scope", "project"));
+        return withoutCommits(db, recall(db, opt("scope", "project")));
       }
       case "capabilities evaluate":
       case "route explain": {
@@ -548,6 +594,15 @@ export async function projectCommand({
           "reason" in current && current.reason === "POLICY_UNREADABLE";
         return { ...result, ...(unread ? {} : notice()) };
       }
+      case "mission inbox": {
+        const { inboxText, scopedInbox } = await import("./inbox.js");
+        const { listed } = await import("../domain/inbox.js");
+        const view = listed(scopedInbox(db, agents, homes()));
+        settled();
+        if (v.json) return view;
+        console.log(inboxText(view));
+        return;
+      }
       case "mission context": {
         const { contextUse } = await import("../maestro/context-use.js");
         const inspect = () =>
@@ -630,7 +685,7 @@ export async function projectCommand({
         const { missionDrift } = await import("../maestro/drift.js");
         const result = missionDrift(db, mission, execute, agents);
         if (result.alerts.length) process.exitCode = 2;
-        return result;
+        return withoutCommits(db, result, mission);
       }
       case "checkpoint list":
         enforce(db, "mission.inspect", mission, { mission });
@@ -673,6 +728,7 @@ export async function projectCommand({
       case "runbook validate":
         return { ...summary, sequence: db.seq };
       case "runbook index":
+        enforce(db, "mission.inspect", "journal");
         return db.index();
       case "runbook status":
         enforce(db, "mission.inspect", "journal");

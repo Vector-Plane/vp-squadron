@@ -10,6 +10,9 @@ import type {
   ProjectView as Snapshot,
   ChangeBuilder,
 } from "../domain/journal.js";
+
+export class SourceDenied extends Error {}
+
 const read = [
   "data.read",
   "workspace.read",
@@ -103,6 +106,24 @@ export function policyFile(root: string) {
 function readPolicy(db: Snapshot) {
   return validatePolicy(load(policyFile(db.root)));
 }
+// A comparison worker has no journal. Check the unscoped pair against a
+// fresh policy, even when the parent is inside a grouped read.
+export function checkComparison(
+  root: string,
+  project: string,
+  policyHash: string,
+) {
+  const current = readPolicy({ root, records: new Map() });
+  const git = decideFromPolicy(current, project, "git.read", "repository");
+  const inventory = decideFromPolicy(current, project, "inventory", "project");
+  check(
+    git.decision === "ALLOW" &&
+      inventory.decision === "ALLOW" &&
+      git.policyHash === policyHash,
+    "Project comparison unavailable",
+  );
+}
+
 export function validatePolicy(config: unknown) {
   check(
     schema(config),

@@ -48,6 +48,8 @@ export interface MissionJournal extends JournalWriter {
   current(): void;
   lease(owner: string, ttl?: number, admission?: LeaseAdmission): Lease;
   writerStatus(): { owner: unknown; expires: number } | undefined;
+  // Supervision only. Checks the caller's fence without renewing it.
+  leaseRemaining(lease: Lease): number;
   heartbeat(lease: Lease, ttl?: number): void;
   release(lease: Lease): void;
 }

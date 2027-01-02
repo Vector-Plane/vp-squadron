@@ -23,7 +23,7 @@ import {
 import { blocksWork } from "../domain/chat.js";
 import type { Change, MissionJournal } from "../domain/journal.js";
 import type { Data } from "../domain/record.js";
-import { audit, enforce, policy } from "../governance/index.js";
+import { audit, decide, enforce, policy } from "../governance/index.js";
 import { dispatchPlan, type Graph } from "../graph/index.js";
 import { check, digest } from "../policies/files.js";
 import { AgentStart } from "./agent-start.js";
@@ -220,7 +220,13 @@ export interface AutonomySources {
 }
 // There is no step that accepts a diff or confirms a commit. Without
 // PREPARE_DELIVERY the operator gave no commit message.
-export type Steps = Partial<Record<Step, () => Promise<unknown>>>;
+export type DeliverySelection = Pick<DeliveryView, "id" | "phase"> & {
+  sequence: number;
+  verifyConsent: () => void;
+};
+export type Steps = Partial<
+  Record<Step, (selection: DeliverySelection | null) => Promise<unknown>>
+>;
 interface StepRefusal {
   step: Step;
   reason: string;
@@ -591,6 +597,38 @@ export class MissionAutonomy {
       sequence: db.seq,
     };
   }
+  // A null refusal list means start eligibility was not assessed.
+  recordedObstacles() {
+    this.db.follow();
+    const graph = this.spec("dag") as Graph;
+    const limits = this.recordedLimits(graph);
+    if (
+      graph.tasks.some(({ id }) =>
+        exposureStop(
+          pending(this.db.records, this.mission, id),
+          this.spec("tasks/" + id),
+        ),
+      )
+    )
+      limits.push("LOGIN_LEAKED");
+    const grant = decide(this.db, "mission.plan", this.mission);
+    if (this.spec("locks").policyHash !== grant.policyHash)
+      limits.push("POLICY_CHANGED");
+    if (budget(this.db, this.mission).remaining() <= 0) limits.push("DEADLINE");
+    return { limits, refused: null };
+  }
+  private recordedLimits(graph: Graph) {
+    const { db, mission } = this;
+    const limits = this.intentLimit(graph);
+    if (this.advancing.requested()) limits.unshift("PAUSE_REQUESTED");
+    if (
+      openRuns(db.records, mission).some((run) =>
+        blocksWork(db.records.get(runPath(run))!.spec),
+      )
+    )
+      limits.push("UNRESOLVED_COST");
+    return limits;
+  }
   // The state between two runs. Whether an agent task is held, needs a call or
   // may start comes from the reading that the executor itself uses.
   observe(): AutonomyState & {
@@ -630,14 +668,7 @@ export class MissionAutonomy {
     });
     const holds: Hold[] = [],
       barred: Limit[] = [];
-    const limits = this.intentLimit(graph);
-    if (this.advancing.requested()) limits.unshift("PAUSE_REQUESTED");
-    if (
-      openRuns(db.records, mission).some((run) =>
-        blocksWork(db.records.get(runPath(run))!.spec),
-      )
-    )
-      limits.push("UNRESOLVED_COST");
+    const limits = this.recordedLimits(graph);
     if (phase !== "FINISHED") {
       limits.push(...this.missionLimits());
       limits.push(...refused.flatMap((r) => r.reasons.flatMap(wide)));
@@ -855,6 +886,8 @@ export class MissionAutonomy {
     const taken: Step[] = [];
     let refusals: unknown;
     let state = this.observe();
+    // next() and continuing() can follow a newer journal than the observation.
+    let sequence = this.db.seq;
     let next = this.next(state);
     let refusal: StepRefusal | null = null;
     while (next.step && (commanded || this.continuing(consent))) {
@@ -866,9 +899,36 @@ export class MissionAutonomy {
       check(take, "This build cannot take the step " + next.step);
       const before = this.progress();
       const seen = this.db.seq;
+      const explicit = commanded && taken.length === 0;
+      const original = consent ?? this.latest()?.spec.digest;
+      const verifyConsent = () => {
+        if (!explicit) {
+          check(
+            original && this.continuing(original),
+            "Continuous consent changed. Review mission autonomy",
+          );
+          const grant = this.latest()!.spec.record.spec;
+          const now = Date.now();
+          check(
+            now >= Date.parse(grant.grantedAt) &&
+              now < Date.parse(grant.expiresAt),
+            "Continuous consent expired. Review mission autonomy",
+          );
+        }
+        check(!this.advancing.requested(), "Advance paused or cancelled");
+      };
       let result: unknown;
       try {
-        result = await take();
+        result = await take(
+          state.view
+            ? {
+                sequence,
+                id: state.view.id,
+                phase: state.view.phase,
+                verifyConsent,
+              }
+            : null,
+        );
       } catch (error) {
         // Read before the events of other processes are added.
         const recorded = this.db.seq !== seen;
@@ -903,6 +963,7 @@ export class MissionAutonomy {
       const stopped = (result as Data).status === "INTERRUPTED";
       if (!refusal && !stopped) taken.push(next.step);
       state = this.observe();
+      sequence = this.db.seq;
       next = this.next(state);
       if (refusal && next.step) {
         const conflict = refusal.reason === "CONFLICT";

@@ -139,6 +139,7 @@ export function inspection(
   find: (run: string) => Data | undefined,
   directory: (run: string) => string,
   run: string,
+  authorize?: () => void,
 ): Inspection | { refusal: string } {
   const spec = find(run);
   if (!spec) return { refusal: "UNKNOWN_RUN" };
@@ -169,7 +170,7 @@ export function inspection(
     return { refusal: "PROTECTED_PATH" };
   const base = String(spec.baseRevision);
   try {
-    const sources = sourcesOf(project, data, base, accepted);
+    const sources = sourcesOf(project, data, base, accepted, authorize);
     if (
       sources.excluded.includes(findingsFile) ||
       sources.files.some(({ path }) => path === findingsFile)
@@ -177,7 +178,13 @@ export function inspection(
       return { refusal: "FINDINGS_FILE_EXISTS" };
     // The diff quotes the removed lines too, so the files of the starting point
     // follow the same rule as the files that the reviewer receives.
-    const earlier = sourcesOf(project, data, base, accepted.slice(0, -1));
+    const earlier = sourcesOf(
+      project,
+      data,
+      base,
+      accepted.slice(0, -1),
+      authorize,
+    );
     const selection = namedFiles(sources, changed);
     const offered = (from: Sources) => new Set(from.files.map((f) => f.path));
     const before = offered(earlier),

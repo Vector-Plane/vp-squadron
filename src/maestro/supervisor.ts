@@ -14,7 +14,7 @@ import type { Journal } from "../storage/journal.js";
 import { journalCustody } from "../storage/custody.js";
 import { atomic, check, digest, safe } from "../policies/files.js";
 import { privateText } from "../recovery/inspect.js";
-import { diagnose } from "./schedule.js";
+import { diagnose, observationTimeout } from "./schedule.js";
 import type { MissionQueue } from "./queue.js";
 
 const denied = {
@@ -114,6 +114,87 @@ function endpoint(locator: string) {
   );
   return { path, info };
 }
+function counter(value: unknown) {
+  check(
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
+    "Invalid counter",
+  );
+  return value;
+}
+
+function publishedStatus(
+  value: Record<string, unknown>,
+  report: ReturnType<typeof diagnose>,
+) {
+  const { started, heldByPause, rulesChanged, last, refill } = value;
+  check(
+    typeof started === "string" &&
+      new Date(started).toISOString() === started &&
+      Date.parse(started) <= Date.parse(report.observedAt) &&
+      typeof heldByPause === "boolean" &&
+      typeof rulesChanged === "boolean" &&
+      value.executor === "native-local" &&
+      value.agents === "UNKNOWN",
+    "Invalid status",
+  );
+  check(
+    last === null ||
+      (typeof last === "object" &&
+        "state" in last &&
+        typeof last.state === "string" &&
+        ["SUSPENDED", "FINISHED", "BLOCKED"].includes(last.state) &&
+        "sequence" in last),
+    "Invalid receipt",
+  );
+  check(
+    refill &&
+      typeof refill === "object" &&
+      "status" in refill &&
+      (refill.status === "MEASURED" || refill.status === "INSUFFICIENT_SAMPLE"),
+    "Invalid refill",
+  );
+  const metrics = refill as Record<string, unknown>;
+  return {
+    status: "OBSERVED",
+    observedAt: report.observedAt,
+    writerRefusals: counter(report.writerRefusals),
+    refill: {
+      status: refill.status,
+      samples: counter(metrics.samples),
+      p95Ms: metrics.p95Ms === null ? null : counter(metrics.p95Ms),
+      maxMs: counter(metrics.maxMs),
+      idleMs: counter(metrics.idleMs),
+      explainedMs: counter(metrics.explainedMs),
+      overTarget: counter(metrics.overTarget),
+      gaps: counter(metrics.gaps),
+    },
+    nextWriterCheck: report.nextWriterCheck,
+    windows: report.windows.map(
+      ({ occurrence, dueAt, latestStart, state }) => ({
+        occurrence,
+        dueAt,
+        latestStart,
+        state,
+      }),
+    ),
+    instance: report.instance,
+    started,
+    phase: report.phase,
+    queueDepth: report.queueDepth,
+    heldByPause,
+    setAside: report.setAside ?? [],
+    orphanedQueues: counter(value.orphanedQueues),
+    rulesChanged,
+    activeTasks: counter(value.activeTasks),
+    executor: "native-local",
+    agents: "UNKNOWN",
+    last:
+      last === null
+        ? null
+        : { state: last.state, sequence: counter(last.sequence) },
+  };
+}
+
 function client(
   locator: string,
   command: string,
@@ -121,14 +202,14 @@ function client(
   custody: string,
 ) {
   const { path, info: peer } = endpoint(locator);
-  const probing = command === "doctor";
-  const observing = probing || command === "status";
+  const observing = command === "doctor" || command === "status";
+  const timeout = observing ? observationTimeout(command) : 60000;
   const sentAt = Date.now();
   return new Promise<unknown>((resolve) => {
     const socket = createConnection(path, () => socket.write(command + "\n"));
     socket.on("error", () => socket.destroy());
     socket.on("close", () => resolve({ ...denied, outcome: "UNKNOWN" }));
-    frame(socket, 8192, probing ? 5000 : 60000, (line) => {
+    frame(socket, 16384, timeout, (line) => {
       try {
         const value: unknown = JSON.parse(line);
         if (observing) {
@@ -141,7 +222,12 @@ function client(
               journalCustody(root) === custody,
             "Changed owner",
           );
-          resolve(probing ? diagnose(value, sentAt) : value);
+          const diagnosis = diagnose(value, sentAt, command);
+          resolve(
+            command === "doctor"
+              ? diagnosis
+              : publishedStatus(value as Record<string, unknown>, diagnosis),
+          );
         } else resolve(value);
       } catch {
         resolve(denied);
@@ -247,21 +333,24 @@ async function runQueue(
     });
   });
   server.maxConnections = 16;
-  const drain = () => queue.stop();
+  // A signal ends the service and keeps the queue. Only `maestro stop` cancels
+  // requests. A repeated signal asks for the same again, so it never ends the
+  // process between two writes.
+  const leave = () => queue.leave("signal");
   try {
     queue = new Queue(root, state, resolve, agents);
     await listen(server, path);
     atomic(locator, key);
-    process.once("SIGINT", drain);
-    process.once("SIGTERM", drain);
+    process.on("SIGINT", leave);
+    process.on("SIGTERM", leave);
     queue.start();
     await promise;
     return { status: "STOPPED" };
   } finally {
-    process.off("SIGTERM", drain);
-    process.off("SIGINT", drain);
     if (server.listening)
       await new Promise<void>((done) => server.close(() => done()));
+    process.off("SIGTERM", leave);
+    process.off("SIGINT", leave);
   }
 }
 export async function supervise(

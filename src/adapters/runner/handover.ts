@@ -14,11 +14,11 @@ import {
 } from "../../domain/chat.js";
 import type { AgentTask, RunRequest } from "../../domain/execution.js";
 import type { Data } from "../../domain/record.js";
-import { audit } from "../../governance/index.js";
+import { audit, SourceDenied } from "../../governance/index.js";
 import { contextRecord, lessonsRecord } from "../../knowledge/context.js";
 import { digest } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
-import { authorize } from "./authorization.js";
+import { authorize, gitReadGrant } from "./authorization.js";
 import type { chatRequest } from "./chat.js";
 import {
   buildCopy,
@@ -61,9 +61,16 @@ export function assembled(
   const start = runs.start(request, limits.protect);
   if ("refusal" in start) return String(start.refusal);
   const { baseRevision: base } = request;
-  const context = runs.context(task, base, start.diffs)!;
+  const context = runs.context(task, base, start.diffs, request.mission)!;
   const lessons = runs.lessons(
-    ...([limits, context, base, start.diffs, request.lessons] as const),
+    ...([
+      limits,
+      context,
+      base,
+      start.diffs,
+      request.lessons,
+      request.mission,
+    ] as const),
   );
   const input = assemblePrompt(
     ...([limits, by.text!, context, lessons?.sent] as const),
@@ -78,6 +85,7 @@ const keyWarning =
 
 // What one command would do now. Nothing is written to find out.
 interface Plan extends Work {
+  authorizeSource: () => void;
   allowed: Allowed;
   client: ChatClient;
   run: string;
@@ -119,12 +127,22 @@ class Handover {
       : blocked("CHAT_CLIENT_NOT_IN_OPT_IN", choices);
   }
   plan(): Plan | Refused {
+    try {
+      return this.#plan();
+    } catch (error) {
+      if (error instanceof SourceDenied) return blocked("POLICY_DENY");
+      throw error;
+    }
+  }
+  #plan(): Plan | Refused {
     const { db } = this;
     const work = this.find();
     if ("refusal" in work)
       return blocked(work.refusal, work.next ? { next: work.next } : {});
     const { request, task, runs } = work;
-    const allowed = this.#runs.chat(task);
+    if (!request.mission) return blocked("POLICY_DENY");
+    const { authorize: authorizeSource } = gitReadGrant(db, request.mission);
+    const allowed = this.#runs.chat(task, request.mission);
     if (typeof allowed === "string") return blocked(allowed);
     const [refusal] = allowed.blockers;
     if (refusal) return blocked(refusal, { blockers: allowed.blockers });
@@ -140,12 +158,13 @@ class Handover {
       });
     const base = request.baseRevision;
     if (!open) {
-      if (this.#runs.head() !== base) return blocked("BASE_REVISION_CHANGED");
+      if (this.#runs.head(request.mission) !== base)
+        return blocked("BASE_REVISION_CHANGED");
       const copies = this.#copies(runs);
       if (copies.length >= maxCopies)
         return blocked("COPIES_TO_CLEAN", { copies });
     }
-    if (occupied(db.root, base, chatConfig[client]))
+    if (occupied(db.root, base, chatConfig[client], authorizeSource))
       return blocked("MCP_CONFIG_EXISTS", { path: chatConfig[client] });
     const turn = runs.length + 1;
     // The same name in the preview and in the hand-over that follows it.
@@ -163,7 +182,18 @@ class Handover {
         run,
         next: `agents release --id ${run} --execute`,
       });
-    const next = { ...work, allowed, client, run, open, tools, text, reads };
+    authorizeSource();
+    const next = {
+      ...work,
+      allowed,
+      client,
+      run,
+      open,
+      tools,
+      text,
+      reads,
+      authorizeSource,
+    };
     return this.#conflict(next) ?? next;
   }
   // A file that the chat changed, or that is in the way, stops the command
@@ -204,6 +234,24 @@ class Handover {
       undo: `agents release --id ${run} --execute, then agents clean --id ${run}`,
     };
   }
+  // Re-read both the private consent and the project opt-in after any
+  // contention. A still valid Git permission does not imply chat consent.
+  #admit(plan: Plan) {
+    plan.authorizeSource();
+    try {
+      const current = this.#runs.chat(plan.task, plan.request.mission);
+      if (
+        typeof current !== "string" &&
+        !current.blockers.length &&
+        current.limits.digest === plan.allowed.limits.digest &&
+        current.text === plan.allowed.text
+      )
+        return;
+    } catch {
+      // A missing or unverifiable consent cannot authorize a transition.
+    }
+    throw new SourceDenied("Chat authorization unavailable");
+  }
   // Recorded before anything is created. A crash at any later point leaves a run
   // that this command, agents release and agents clean can find.
   async #reserve(plan: Plan, lease: Lease) {
@@ -212,45 +260,50 @@ class Handover {
     const { limits, chat } = allowed;
     const { start, context, lessons, input } = plan.reads;
     const { baseRevision: base, attemptId, mission } = request;
-    const decision = authorize(db, "chat", limits);
     const change: ChatChange = { from: null, to: tools };
     await this.#runs.ledger.reserve(
       run,
-      () => ({
-        with: [audit(db, decision)],
-        spec: {
-          ...{ agent: "chat", execution: guided.execution, reason: chatWork },
-          ...{ mission, task: task.id, attemptId, handover: runs.length + 1 },
-          ...{ baseRevision: base, fingerprint, optInDigest: limits.digest },
-          paths: task.agent.paths,
-          promptDigest: digest(allowed.text!),
-          // Of the whole text that the chat reads. The text is not kept.
-          inputDigest: digest(input),
-          context: {
-            ...contextRecord(context, base),
-            ...(lessons ? { lessons: lessonsRecord(lessons) } : {}),
+      () => {
+        this.#admit(plan);
+        const decision = authorize(db, "chat", limits);
+        return {
+          with: [audit(db, decision)],
+          spec: {
+            ...{ agent: "chat", execution: guided.execution, reason: chatWork },
+            ...{ mission, task: task.id, attemptId, handover: runs.length + 1 },
+            ...{ baseRevision: base, fingerprint, optInDigest: limits.digest },
+            paths: task.agent.paths,
+            promptDigest: digest(allowed.text!),
+            // Of the whole text that the chat reads. The text is not kept.
+            inputDigest: digest(input),
+            context: {
+              ...contextRecord(context, base),
+              ...(lessons ? { lessons: lessonsRecord(lessons) } : {}),
+            },
+            ...(start.tree
+              ? { inputs: request.inputs, startTree: start.tree }
+              : {}),
+            expiresAt: new Date(
+              Date.now() + chat.maxMinutes * 60_000,
+            ).toISOString(),
+            ...{ tools: null, change, keyDigest: null },
+            containment: { spend: "NONE" },
+            ...{ reservedMicroUsd: 0, costMicroUsd: null },
+            costBasis: guided.costBasis,
+            ...{ action: "agent.chat", decision: decision.id, elapsedMs: 0 },
+            status: "RESERVED",
           },
-          ...(start.tree
-            ? { inputs: request.inputs, startTree: start.tree }
-            : {}),
-          expiresAt: new Date(
-            Date.now() + chat.maxMinutes * 60_000,
-          ).toISOString(),
-          ...{ tools: null, change, keyDigest: null },
-          containment: { spend: "NONE" },
-          ...{ reservedMicroUsd: 0, costMicroUsd: null },
-          costBasis: guided.costBasis,
-          ...{ action: "agent.chat", decision: decision.id, elapsedMs: 0 },
-          status: "RESERVED",
-        },
-      }),
+        };
+      },
       lease,
     );
   }
   // Ends a recorded change. Each file is absent or exactly as recorded, so it
   // does not matter where an earlier command stopped.
-  #finish(run: string, text: string): Refused | null {
+  #finish({ run, text, request, authorizeSource }: Plan): Refused | null {
     const spec = this.#runs.ledger.find(run)!;
+    if (spec.mission !== request.mission) return blocked("RUN_CLOSED", { run });
+    authorizeSource();
     const change = spec.change as ChatChange;
     const directory = this.#runs.directory(run);
     if (!change.from && !Worktree.copied(directory)) {
@@ -263,44 +316,83 @@ class Handover {
         spec.context.files.map(({ path }: Data) => String(path)),
         change.to,
         text,
+        authorizeSource,
       );
       return null;
     }
     const path = moveTools(directory, change, text);
     return path === null ? null : blocked("MCP_CONFIG_CHANGED", { run, path });
   }
-  #update(run: string, action: string, change: Data, lease: Lease) {
-    return this.#runs.ledger.update(run, action, () => change, lease);
+  #update(plan: Plan, action: string, change: Data, lease: Lease) {
+    return this.#runs.ledger.update(
+      plan.run,
+      action,
+      () => {
+        // Consent may have been held by a different project while we waited.
+        this.#admit(plan);
+        return change;
+      },
+      lease,
+    );
   }
   async execute(plan: Plan, lease: Lease) {
-    const { run, text, tools } = plan;
+    try {
+      return await this.#issue(plan, lease);
+    } catch (error) {
+      if (!(error instanceof SourceDenied)) throw error;
+      if (!this.#runs.ledger.find(plan.run)) return blocked("POLICY_DENY");
+      return blocked("CHAT_HANDOVER_INTERRUPTED", {
+        run: plan.run,
+        next: "Review the existing reservation and current access before releasing this run",
+      });
+    }
+  }
+  async #issue(plan: Plan, lease: Lease) {
+    const { run, tools } = plan;
+    plan.authorizeSource();
     if (!plan.open) {
       await this.#reserve(plan, lease);
     } else {
       let from = plan.open.tools as ChatTools;
       const pending = plan.open.change as ChatChange | null;
       if (pending) {
-        const refused = this.#finish(run, text);
+        const refused = this.#finish(plan);
         if (refused) return refused;
         from = pending.to;
       }
       // The key in use ends here, before the first file changes.
       const change: ChatChange = { from, to: tools };
+      plan.authorizeSource();
       await this.#update(
-        ...([run, "AGENT_RUN_CHANGING"] as const),
+        plan,
+        "AGENT_RUN_CHANGING",
         { tools: null, change, keyDigest: null },
         lease,
       );
     }
     this.db.heartbeat(lease);
-    const refused = this.#finish(run, text);
+    const refused = this.#finish(plan);
     if (refused) return refused;
     const key = randomBytes(16).toString("hex");
+    plan.authorizeSource();
     await this.#update(
-      ...([run, "AGENT_RUN_HANDED_OVER"] as const),
+      plan,
+      "AGENT_RUN_HANDED_OVER",
       { tools, change: null, keyDigest: digest(key) },
       lease,
     );
+    // This fact is already durable. Never return the key on an unconfirmed
+    // grant, or suggest that the reservation was rolled back.
+    try {
+      this.#admit(plan);
+    } catch (error) {
+      if (!(error instanceof SourceDenied)) throw error;
+      return blocked("CHAT_KEY_WITHHELD", {
+        run,
+        recorded: "AGENT_RUN_HANDED_OVER",
+        next: "Review the recorded hand-over and current access before releasing this run",
+      });
+    }
     const { expiresAt } = this.#runs.ledger.find(run)!;
     return {
       ...{ version: 1, status: "HANDED_OVER" },
@@ -322,14 +414,19 @@ export async function handOver(
   const handover = new Handover(db, home, find, client);
   if (!execute) {
     const plan = handover.plan();
-    return isRefused(plan)
-      ? plan
-      : {
-          ...{ version: 1, status: "PREVIEW", ...handover.view(plan) },
-          // Exactly what the chat gets from task_take, besides the folder and
-          // the time. It names files of the project.
-          text: plan.reads.input,
-        };
+    if (isRefused(plan)) return plan;
+    try {
+      plan.authorizeSource();
+    } catch (error) {
+      if (error instanceof SourceDenied) return blocked("POLICY_DENY");
+      throw error;
+    }
+    return {
+      ...{ version: 1, status: "PREVIEW", ...handover.view(plan) },
+      // Exactly what the chat gets from task_take, besides the folder and
+      // the time. It names files of the project.
+      text: plan.reads.input,
+    };
   }
   let lease: Lease;
   try {

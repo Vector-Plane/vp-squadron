@@ -28,8 +28,13 @@ export function safe(root: string, name: string) {
   }
   return dest;
 }
-export function atomic(path: string, data: string | Buffer) {
+export function atomic(
+  path: string,
+  data: string | Buffer,
+  validate?: () => void,
+) {
   const directory = dirname(path);
+  validate?.();
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const tmp = path + "." + randomUUID() + ".tmp";
   const parent = fs.lstatSync(directory, { bigint: true });
@@ -53,7 +58,7 @@ export function atomic(path: string, data: string | Buffer) {
     } catch {}
   };
   // An exclusive open that fails never gives us ownership of the name.
-  const fd = fs.openSync(tmp, "wx", 0o600);
+  const fd = fs.openSync(tmp, validate ? "wx+" : "wx", 0o600);
   try {
     try {
       fs.writeFileSync(fd, data);
@@ -64,6 +69,15 @@ export function atomic(path: string, data: string | Buffer) {
         staged.size === BigInt(Buffer.byteLength(data)),
         "Staged file changed during write",
       );
+      if (validate) {
+        const expected = typeof data === "string" ? Buffer.from(data) : data;
+        const bytes = Buffer.alloc(expected.length);
+        check(
+          fs.readSync(fd, bytes, 0, bytes.length, 0) === bytes.length &&
+            bytes.equals(expected),
+          "Staged file contents changed",
+        );
+      }
     } catch (error) {
       // Capture a partial write from the open descriptor, never by name.
       try {
@@ -75,6 +89,7 @@ export function atomic(path: string, data: string | Buffer) {
       throw error;
     }
     fs.closeSync(fd);
+    validate?.();
   } catch (error) {
     discardStage();
     throw error;

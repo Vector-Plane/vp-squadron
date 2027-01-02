@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, lstatSync } from "node:fs";
 import semver from "semver";
+import { condensed } from "../policies/condense.js";
 import { knownFormat } from "../policies/disclosure.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
 import { load, type Data } from "../domain/record.js";
@@ -72,6 +73,10 @@ export function projectPath(db: ProjectView, source: string) {
   );
   return safe(db.root, source);
 }
+const reduced = (raw: Buffer) =>
+  Buffer.from(
+    condensed(new TextDecoder("utf-8", { fatal: true }).decode(raw)).text,
+  );
 function files(dir: string) {
   const children = readdirSync(dir);
   check(
@@ -86,7 +91,9 @@ function files(dir: string) {
       st.isFile() && st.size > 0 && st.size <= 65536,
       "Asset too large or missing",
     );
-    const bytes = readFileSync(path);
+    const raw = readFileSync(path);
+    // The search reads a reduced text. The digest is that of the file.
+    const bytes = name.endsWith(".md") ? reduced(raw) : raw;
     if (name.endsWith(".md")) {
       const doc = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       check(
@@ -96,7 +103,7 @@ function files(dir: string) {
         "Suspicious package text",
       );
     }
-    return [name, digest(bytes)];
+    return [name, digest(raw)];
   });
 }
 export function inspect(

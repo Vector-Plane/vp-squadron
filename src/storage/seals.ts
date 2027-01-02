@@ -49,10 +49,14 @@ export class ProjectionSeals {
     this.seals.set(path, seal);
     this.changed = true;
   }
-  save() {
+  save(validate?: () => void) {
     if (!this.changed) return;
     try {
-      atomic(this.file, JSON.stringify({ version: 1, seals: [...this.seals] }));
+      atomic(
+        this.file,
+        JSON.stringify({ version: 1, seals: [...this.seals] }),
+        validate,
+      );
       this.changed = false;
     } catch {
       // The next complete check can rebuild it. Never fail a verified journal.

@@ -4,11 +4,12 @@ import {
   approvalStatus,
   decide,
   audit,
+  SourceDenied,
   type Approval,
 } from "../governance/index.js";
 import type { Journal } from "../storage/journal.js";
 import type { Data } from "../domain/record.js";
-import { inspectGit, messageFile, postCommit } from "./git.js";
+import { gitAccess, inspectGit, messageFile, postCommit } from "./git.js";
 import { localPolicy, resolve } from "./registry.js";
 
 /** Only the trusted embedding host supplies these bindings. No portable inputs,
@@ -39,6 +40,24 @@ export function authorizedCommit(
     db.current();
     const policy = localPolicy(db, { task });
     const pin = resolve(db, "commit", { task });
+    const binding = { project: grant.project, policyHash: grant.policyHash };
+    const expiresAt = Date.parse(grant.expiresAt);
+    const permitted = gitAccess(db, "git commit-message", binding);
+    const allowed = () => {
+      if (!permitted()) return false;
+      try {
+        const current = localPolicy(
+          { root: db.root, records: db.records },
+          { task },
+        );
+        return current.hash === policy.hash && current.hash === pin.policyHash;
+      } catch {
+        return false;
+      }
+    };
+    const authorize = () => {
+      if (!allowed()) throw new SourceDenied("Git access changed");
+    };
     check(
       pin.status === "RESOLVED" &&
         !policy.deny.has("git.commit") &&
@@ -54,18 +73,31 @@ export function authorizedCommit(
         receipt.task === task,
       "A matching prepared plan is required",
     );
-    const checkScope = () => {
-      const d = decide(db, "git.commit", "repository");
+    const commitAuthority = () => {
+      authorize();
+      const d = decide(
+        { root: db.root, records: db.records },
+        "git.commit",
+        "repository",
+      );
       check(
-        d.decision === "REQUIRE_APPROVAL",
+        d.decision === "REQUIRE_APPROVAL" &&
+          d.project === binding.project &&
+          d.policyHash === binding.policyHash &&
+          expiresAt > Date.now(),
         "No authority to issue a commit",
       );
+      return d;
+    };
+    const checkScope = () => {
+      const d = commitAuthority();
       const message = messageFile(db.root, file);
       const current: Data = inspectGit(
         db,
         "git commit-message",
         { task, file },
         policy.git,
+        allowed,
       );
       check(
         current.status === "PREPARED" &&
@@ -123,14 +155,11 @@ export function authorizedCommit(
         },
         "COMMIT_" + status,
       );
+    commitAuthority();
     db.commit([audit(db, d), record("RESERVED")], lease);
     const final = checkScope();
-    check(
-      final.d.policyHash === d.policyHash &&
-        Date.parse(grant.expiresAt) > Date.now(),
-      "Authorization expired or policy changed",
-    );
     db.heartbeat(lease);
+    commitAuthority();
     // Deliberately leave RESERVED on host interruption. Never retry an unknown effect.
     host.commitWithCurrentHooksAndIdentity({
       root: db.root,
@@ -138,14 +167,29 @@ export function authorizedCommit(
       stagedDigest: current.stagedDigest,
       deadlineMs: Date.now() + 15000,
     });
-    const result = postCommit(
-      db.root,
-      current.messageDigest,
-      current.head,
-      policy.git,
-      current.treeDigest,
-    );
+    let result: ReturnType<typeof postCommit>;
+    try {
+      result = postCommit(
+        db.root,
+        current.messageDigest,
+        current.head,
+        policy.git,
+        current.treeDigest,
+        allowed,
+      );
+      authorize();
+    } catch (error) {
+      if (!(error instanceof SourceDenied)) throw error;
+      return {
+        status: "RESERVED",
+        effect: "UNKNOWN",
+        reason:
+          "Git access changed after host dispatch. Reconcile the reserved approval.",
+      };
+    }
     db.commit([record(result.status, result)], lease);
+    if (!allowed())
+      return { status: result.status, sequence: db.seq, withheld: true };
     return result;
   } finally {
     db.release(lease);

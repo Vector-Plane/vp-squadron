@@ -1,5 +1,7 @@
 import { human } from "./labels";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Waiting } from "./waiting";
+import type { InboxReading } from "./use-inbox";
 import { SummaryView, useSummary } from "./mission-summary";
 import { areaName, personOf } from "./squad";
 import type { Mission, PageProps, Squad } from "./types";
@@ -17,6 +19,7 @@ export function MissionView({
   mission: Mission;
   squad?: Squad;
   sequence: number;
+  accessRevision?: string | undefined;
   // The other presentations do not read operator text.
   summary: boolean;
 }) {
@@ -78,16 +81,25 @@ function Summary({
   mission,
   sequence,
   request,
+  accessRevision,
   ...view
 }: Pick<PageProps, "pt" | "online" | "request"> & {
   mission: string;
   sequence: number;
+  accessRevision?: string | undefined;
   next: ReactNode;
   resume: ReactNode;
   resumeAllowed: boolean;
   muted: ReactNode;
 }) {
-  const summary = useSummary(mission, sequence, view.online, request);
+  const summary = useSummary(
+    mission,
+    sequence,
+    view.online,
+    request,
+    accessRevision,
+    view.resumeAllowed,
+  );
   return <SummaryView {...view} summary={summary} />;
 }
 function Tasks({
@@ -183,8 +195,24 @@ export function Missions({
   request,
   actions,
   summary,
-}: PageProps & { summary: boolean }) {
+  inbox,
+  clearFilter,
+}: PageProps & {
+  summary: boolean;
+  inbox: InboxReading | null;
+  clearFilter: () => void;
+}) {
   const [opened, open] = useState("");
+  const [selection, select] = useState({ id: "", visit: 0 });
+  const table = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selection.id)
+      table.current
+        ?.querySelector<HTMLButtonElement>(
+          'button.opener[aria-expanded="true"]',
+        )
+        ?.focus();
+  }, [selection]);
   const t = (en: string, br: string) => (pt ? br : en);
   const find = (id: unknown) => s.missions.find((m) => m.id === id)!;
   return (
@@ -195,36 +223,58 @@ export function Missions({
           {actions.offer("handoff")}
         </div>
       )}
-      {s.missions.length ? (
-        <Table
+      {inbox && (
+        <Waiting
           pt={pt}
-          query={query}
-          name={t("Missions", "Missões")}
-          rows={s.missions
-            .toSorted((a, b) => urgency(a) - urgency(b))
-            .map((m) => ({
-              ...m,
-              completed:
-                m.tasks.filter((x) => x.state === "COMPLETED").length +
-                "/" +
-                m.tasks.length,
-            }))}
-          cols={["id", "state", "completed"]}
-          open={{
-            id: opened,
-            toggle: (id) => open(id === opened ? "" : id),
-            content: (id) => (
-              <MissionView
-                {...{ pt, online, request, summary }}
-                key={id}
-                mission={find(id)}
-                squad={s.squad}
-                sequence={s.sequence}
-              />
-            ),
+          reading={inbox}
+          names={s.missions.map((m) => m.id)}
+          open={(id) => {
+            clearFilter();
+            open(id);
+            select(({ visit }) => ({ id, visit: visit + 1 }));
           }}
-          action={readOnly ? undefined : (r) => actions.forMission(find(r.id))}
         />
+      )}
+      {s.missions.length ? (
+        <div ref={table}>
+          <Table
+            key={selection.visit}
+            pt={pt}
+            query={query}
+            name={t("Missions", "Missões")}
+            rows={s.missions
+              .toSorted(
+                (a, b) =>
+                  Number(b.id === selection.id) -
+                    Number(a.id === selection.id) || urgency(a) - urgency(b),
+              )
+              .map((m) => ({
+                ...m,
+                completed:
+                  m.tasks.filter((x) => x.state === "COMPLETED").length +
+                  "/" +
+                  m.tasks.length,
+              }))}
+            cols={["id", "state", "completed"]}
+            open={{
+              id: opened,
+              toggle: (id) => open(id === opened ? "" : id),
+              content: (id) => (
+                <MissionView
+                  {...{ pt, online, request, summary }}
+                  key={id}
+                  mission={find(id)}
+                  squad={s.squad}
+                  sequence={s.sequence}
+                  accessRevision={s.accessRevision}
+                />
+              ),
+            }}
+            action={
+              readOnly ? undefined : (r) => actions.forMission(find(r.id))
+            }
+          />
+        </div>
       ) : (
         <p>
           {t(

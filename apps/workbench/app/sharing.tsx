@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Drawer } from "./drawer";
 import { Pagination, usePagination } from "./pagination";
+import { refusal } from "./refusals";
+import { RequestError } from "./service";
+import { useTyped } from "./typed";
 import type { PageProps } from "./types";
 type Room = {
   status: string;
@@ -13,13 +16,26 @@ type Room = {
   participants?: { id: string; state: string }[];
   preview?: Record<string, number>;
 };
+// Why a request did not work. The page translates it.
+type Failure = { why: string; code?: number };
+const failure = (e: unknown): Failure =>
+  e instanceof RequestError
+    ? { why: e.message, code: e.status }
+    : { why: "Unreadable answer." };
 export default function Sharing({ pt, request, readOnly }: PageProps) {
-  const [scope, select] = useState("pipeline"),
-    [duration, durationOf] = useState(300),
-    [maximum, limit] = useState(1);
+  const kept = useTyped("sharing", (): [string, number, number] | undefined =>
+    scope === "pipeline" && duration === 300 && maximum === 1
+      ? undefined
+      : [scope, duration, maximum],
+  );
+  const [scope, select] = useState(kept?.[0] ?? "pipeline"),
+    [duration, durationOf] = useState(kept?.[1] ?? 300),
+    [maximum, limit] = useState(kept?.[2] ?? 1);
   const [room, set] = useState<Room>(),
     [busy, wait] = useState(false),
-    [error, fail] = useState(false),
+    [error, fail] = useState<Failure | null>(null),
+    // Stays until the next action, although the status can be read again.
+    [refused, refuse] = useState<Failure | null>(null),
     [link, invite] = useState(""),
     [otp, code] = useState<{ participant: string; value: string }>();
   const t = (a: string, b: string) => (pt ? b : a);
@@ -32,7 +48,7 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
         const r: Room = await request("/api/live", { action: "status" });
         if (!current) return;
         set(r);
-        fail(false);
+        fail(null);
         if (r.status !== "ACTIVE") {
           invite("");
           code(undefined);
@@ -45,9 +61,9 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
             ? previous
             : undefined,
         );
-      } catch {
+      } catch (e) {
         if (current) {
-          fail(true);
+          fail(failure(e));
           invite("");
           code(undefined);
         }
@@ -103,7 +119,8 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
     if (confirmed && decision?.binding !== binding) return;
     review(undefined);
     wait(true);
-    fail(false);
+    fail(null);
+    refuse(null);
     code(undefined);
     try {
       const result: Room = await request("/api/live", {
@@ -116,13 +133,14 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
       if (issued) invite(issued);
       if (oneTime && participant) code({ participant, value: oneTime });
       if (action === "stop") invite("");
-    } catch {
-      fail(true);
+    } catch (e) {
+      refuse(failure(e));
       set(undefined);
     } finally {
       wait(false);
     }
   }
+  const problem = refused ?? error;
   return (
     <section className="sheet">
       {decision && (
@@ -157,7 +175,7 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
             disabled={
               busy ||
               decision.binding !== binding ||
-              ((readOnly || !complete || error) && decision.action !== "stop")
+              ((readOnly || !complete || !!error) && decision.action !== "stop")
             }
             onClick={() => send(decision.action, decision.participant, true)}
           >
@@ -175,12 +193,10 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
           "Somente dados descartáveis. A pessoa convidada vê contagens até expirar, sair ou desconectar. A prévia roda neste dispositivo na porta 8789.",
         )}
       </p>
-      {error && (
+      {problem && (
         <p role="alert">
-          {t(
-            "Check the local relay and initiating session.",
-            "Verifique o relay local e a sessão de origem.",
-          )}
+          {refused && t("The service refused. ", "O serviço recusou. ")}
+          {refusal(problem.why, pt, problem.code)}
         </p>
       )}
       {!active ? (
@@ -270,7 +286,7 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
               </span>
               {(p.state === "PENDING" || p.state === "CHALLENGE") && (
                 <button
-                  disabled={busy || readOnly || error || !complete}
+                  disabled={busy || readOnly || !!error || !complete}
                   onClick={() =>
                     send(p.state === "PENDING" ? "approve" : "resend", p.id)
                   }
@@ -281,7 +297,7 @@ export default function Sharing({ pt, request, readOnly }: PageProps) {
                 </button>
               )}
               <button
-                disabled={busy || readOnly || error || !complete}
+                disabled={busy || readOnly || !!error || !complete}
                 onClick={() => send("revoke", p.id)}
               >
                 {t("Revoke", "Revogar")}

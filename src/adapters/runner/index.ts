@@ -15,7 +15,12 @@ import {
 import { InterruptedWrite } from "../../storage/interrupted.js";
 import { caughtUp } from "../../storage/caught-up.js";
 import { Journal } from "../../storage/journal.js";
-import { amount, Authorization } from "./authorization.js";
+import {
+  amount,
+  Authorization,
+  gitReadGrant,
+  readOptIn,
+} from "./authorization.js";
 import { chatOffer } from "./chat.js";
 import { Consent, runName } from "./consent.js";
 import {
@@ -38,7 +43,7 @@ import {
   usageReport,
 } from "./operator.js";
 import { lessonsFor } from "./lessons.js";
-import { noJournalText, optIn, type OptIn } from "./opt-in.js";
+import { noJournalText, type OptIn } from "./opt-in.js";
 import { programs, type AgentProgram } from "./programs.js";
 import { assemblePrompt } from "./prompt.js";
 import { started } from "./sandbox.js";
@@ -89,21 +94,26 @@ async function withJournal<T>(
 
 // What the agent would be offered. Outside a mission no task states it, so the
 // operator has to. Every named file is offered, or the run is refused.
-function offer(root: string, data: string, options: Data) {
+function offer(
+  root: string,
+  data: string,
+  options: Data,
+  authorize: () => void,
+) {
   const { reach, files } = options;
   const refuse = (refusal: string, omitted?: Data) => ({ refusal, omitted });
   if (!reach === !files || (reach && reach !== "commit"))
     return refuse("REACH_REQUIRED");
-  const base = Worktree.inspect(root);
+  const base = Worktree.inspect(root, authorize);
   if (options.base !== undefined && options.base !== base)
     return refuse("BASE_REVISION_CHANGED");
   if (reach) {
     const context: Data = { version: 1, base, reach };
-    context.fileCount = countFiles(root, base);
+    context.fileCount = countFiles(root, base, authorize);
     return { context, selection: null };
   }
   try {
-    const sources = sourcesOf(root, data, base);
+    const sources = sourcesOf(root, data, base, [], authorize);
     const selection = namedFiles(sources, String(files).split(","));
     return Object.keys(selection.omitted).length
       ? refuse("FILES_NOT_OFFERED", selection.omitted)
@@ -121,9 +131,13 @@ function adviceFor(
   data: string,
   base: string,
   selection: Selection | null,
+  authorize: () => void,
 ) {
   let read: Sources | undefined;
-  const sources = () => (read ??= sourcesOf(db.root, data, base));
+  const sources = () => {
+    authorize();
+    return (read ??= sourcesOf(db.root, data, base, [], authorize));
+  };
   const offered = selection?.files.map((f) => f.path);
   return () => lessonsFor(db, limits, sources, { offered });
 }
@@ -164,18 +178,20 @@ async function callAgent(
     : null;
   if (!program) return blocked("UNKNOWN_AGENT");
   if (options.offline) return blocked("OFFLINE");
-  const stated = optIn(root);
-  if (typeof stated === "string") return blocked(stated);
-  // A reviewer gets the change and nothing else that could steer it.
-  const limits =
-    inspects === undefined ? stated : { ...stated, context: noJournalText };
-  const choice = limits.agents[program.id];
-  if (!choice) return blocked("AGENT_NOT_IN_OPT_IN");
-
   const consent = new Consent(home.config, root);
   const kind = inspects === undefined ? "run-" : "inspect-";
   const run = id(String(options.id ?? kind + randomUUID().slice(0, 8)));
   return withJournal(root, options.execute === true, caughtUp, async (db) => {
+    const stated = readOptIn(db);
+    if (stated === "POLICY_DENY")
+      return blocked(stated, { blockers: [stated] });
+    if (typeof stated === "string") return blocked(stated);
+    const { authorize } = gitReadGrant(db);
+    // A reviewer gets the change and nothing else that could steer it.
+    const limits =
+      inspects === undefined ? stated : { ...stated, context: noJournalText };
+    const choice = limits.agents[program.id];
+    if (!choice) return blocked("AGENT_NOT_IN_OPT_IN");
     const ledger = new RunLedger(db, root, consent);
     const work = labels(options);
     const admission = new Authorization(db, limits, consent, ledger);
@@ -185,7 +201,8 @@ async function callAgent(
     const review =
       inspects === undefined
         ? null
-        : inspection(root, home.data, limits, find, place, inspects);
+        : inspection(root, home.data, limits, find, place, inspects, authorize);
+    authorize();
     if (review && "refusal" in review)
       return blocked(review.refusal, { inspects });
     const request = {
@@ -195,15 +212,24 @@ async function callAgent(
     const { blockers, launch, text, plan: limited } = admission.plan(request);
     if (blockers.length || !launch || text === null)
       return blocked(String(blockers[0]), { blockers, ...limited });
-    const offered = review ?? offer(root, home.data, options);
+    const offered = review ?? offer(root, home.data, options, authorize);
+    authorize();
     if ("refusal" in offered) {
       const { refusal, omitted } = offered;
       const details = { blockers: [refusal], ...limited };
       return blocked(refusal, omitted ? { ...details, omitted } : details);
     }
     const { context, selection } = offered;
-    const advice = adviceFor(db, limits, home.data, context.base, selection);
+    const advice = adviceFor(
+      db,
+      limits,
+      home.data,
+      context.base,
+      selection,
+      authorize,
+    );
     const lessons = advice();
+    authorize();
     const plan: typeof limited & Data = {
       ...limited,
       context: {
@@ -234,7 +260,7 @@ async function callAgent(
     const ready = await prepare(program, launch, plan.wallMs);
     if (ready.refusal !== null)
       return blocked(ready.refusal, { ...plan, ...ready.details });
-    const head = Worktree.inspect(root);
+    const head = Worktree.inspect(root, authorize);
     // A review reads one exact diff, whatever the project has committed since.
     const base = review?.base ?? head;
     if (context.base !== base) return blocked("BASE_REVISION_CHANGED", plan);
@@ -243,6 +269,7 @@ async function callAgent(
     // Reserved before anything is created, so an interruption at any later
     // point leaves a record that agents settle and agents clean can find.
     await ledger.reserve(run, () => {
+      authorize();
       check(
         advice()?.digest === lessons?.digest,
         "Lessons changed. Review again",
@@ -274,6 +301,7 @@ async function callAgent(
       };
     });
     const { result, shown } = await execute(program, launch, ready.login, {
+      authorize,
       run,
       model: choice.model,
       ceiling,
@@ -293,7 +321,7 @@ async function callAgent(
       // The result itself goes to stdout.
       console.error(JSON.stringify({ waiting: text })),
     );
-    return {
+    return withoutCommits(db, {
       version: 1,
       experimental: true,
       run,
@@ -303,17 +331,18 @@ async function callAgent(
       automaticRetry: false,
       applied: false,
       ...shown,
-    };
+    });
   });
 }
 
 // An explicit operator action. The record stays outside the project.
 export async function allowProject(root: string, options: Data, home: Homes) {
-  const limits = optIn(root);
-  if (typeof limits === "string") return blocked(limits);
   const execute = options.execute === true;
   const consent = new Consent(home.config, root);
   return withJournal(root, execute, caughtUp, async (db) => {
+    const limits = readOptIn(db);
+    if (typeof limits === "string") return blocked(limits);
+    const { authorize } = gitReadGrant(db);
     const ledger = new RunLedger(db, root, consent);
     // Shown before consent. Consent never removes known spending.
     const spending = () => {
@@ -336,7 +365,7 @@ export async function allowProject(root: string, options: Data, home: Homes) {
       paths: limits.paths,
       protect: limits.protect,
       // Protected all the same. A name with a typing error shows here.
-      protectNotInCommit: notInCommit(root, limits.protect),
+      protectNotInCommit: notInCommit(root, limits.protect, authorize),
       agents: limits.agents,
       ...(limits.chat ? { chat: chatOffer(limits.chat) } : {}),
       context: limits.context,
@@ -357,6 +386,7 @@ export async function allowProject(root: string, options: Data, home: Homes) {
     if (options.digest !== undefined && options.digest !== limits.digest)
       return blocked("CONFIRM_REVIEWED_DIGEST", plan);
     const open = () => {
+      authorize();
       const { committedMicroUsd, openCosts } = spending();
       const now = consent.problem(db, limits.digest);
       const { protectNotInCommit } = plan;
@@ -632,10 +662,14 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
       if (Worktree.foreign(directory))
         return blocked("WORKTREE_NOT_REMOVED", { run });
       const leftover = Worktree.leftover(directory);
-      const compare = () =>
-        leftover
-          ? uncommitted(root, home.data, place, spec)
-          : { changes: [], digest: null };
+      const { authorize } = gitReadGrant(db, spec?.mission);
+      const compare = () => {
+        if (!leftover) return { changes: [], digest: null };
+        authorize();
+        const changes = uncommitted(root, home.data, place, spec, authorize);
+        authorize();
+        return changes;
+      };
       const held = compare();
       const view = {
         run,
@@ -666,7 +700,8 @@ export async function cleanRun(root: string, options: Data, home: Homes) {
       // Read again as the last step, for what was written since the first time.
       if (compare()?.digest !== held?.digest)
         return blocked("COPY_CHANGED", { run });
-      return Worktree.discard(root, directory)
+      authorize();
+      return Worktree.discard(root, directory, authorize)
         ? { version: 1, status: "REMOVED", ...view }
         : blocked("WORKTREE_NOT_REMOVED", { run });
     },

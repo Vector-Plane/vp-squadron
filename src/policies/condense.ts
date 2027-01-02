@@ -10,11 +10,13 @@ export interface Condensed {
 // Shorter runs, such as an indentation, cost little and stay as they are.
 const blanks = /\s{16,}/g;
 // What the search tells apart in a run: its first character, a plain space, a
-// line break, and that it has more than one character.
+// line break or another blank, and that it has more than one character.
 const blank = (run: string) =>
   run[0] +
   (run.includes(" ") ? " " : "\t") +
-  (/[\n\r\u2028\u2029]/.test(run) ? "\n" : "");
+  (/[\n\r\u2028\u2029]/.test(run) ? "\n" : /[^ ]/.test(run) ? "\t" : "");
+// Only the long runs of blanks. For a rule that finds key blocks in its own way.
+export const withoutLongBlanks = (text: string) => text.replace(blanks, blank);
 
 // A key block ends on its line, so when the first start of a line has no end the
 // others have none. They change one letter and stay a word of the same length.

@@ -483,8 +483,8 @@ export function snapshot(db: Journal, after: number = 0) {
     adrs: show("ADR"),
     builds: show("Build"),
     permissions: {
-      plan: allowed("mission.plan"),
-      run: allowed("mission.run"),
+      plan: git && allowed("inventory") && allowed("mission.plan"),
+      run: git && allowed("inventory") && allowed("mission.run"),
       resume: git && allowed("inventory") && allowed("docs.read") && allowed("mission.resume"),
       pause: allowed("mission.pause"),
       refresh: allowed("host.read") && allowed("harness.read"),

@@ -2,7 +2,8 @@ import { homes } from "../config/local.js";
 import { hostsCommand } from "../hosts/index.js";
 import { serveMcp, serveTools } from "../interoperability/mcp.js";
 import { enforce } from "../governance/index.js";
-import { recorded } from "../maestro/steady.js";
+import { recorded, recording } from "../maestro/steady.js";
+import { requireSource } from "../maestro/source.js";
 import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { id, outsideProjects, safe } from "../policies/files.js";
@@ -103,25 +104,53 @@ export async function readCommand(root: string, invocation: Invocation) {
       }
       if (assuranceReader(command)) {
         const { missionPassport } = await import("../assurance/passport.js");
+        const planner =
+          command === "mission validation-plan"
+            ? await import("../assurance/validation.js")
+            : undefined;
         const mission = id(String(v.mission));
-        const view = recorded(reader, () => missionPassport(reader, mission));
-        if (command === "mission validation-plan")
-          return (await import("../assurance/validation.js")).validationPlan(
-            view,
-          );
-        return view;
+        const scope = { mission };
+        const binding = enforce(reader, "mission.inspect", mission, scope);
+        const sequence = reader.seq;
+        const result = recorded(reader, () => {
+          const view = missionPassport(reader, mission);
+          return planner ? planner.validationPlan(view) : view;
+        });
+        // The passport combines a live inventory with a specific journal cut.
+        if (sequence !== reader.seq) return recording(reader, mission);
+        requireSource(reader, scope, binding);
+        return result;
       }
       if (command === "git worktree-plan") {
-        enforce(reader, "git.read", "repository");
-        enforce(reader, "skill.read", "project");
+        const { worktreePlan } = await import("../skills/git.js");
         const { skillPin } = await import("../skills/registry.js");
+        const binding = enforce(reader, "git.read", "repository");
+        const authorized = () => {
+          reader.current();
+          const view = { root: reader.root, records: reader.records };
+          return [
+            enforce(view, "git.read", "repository"),
+            enforce(view, "skill.read", "project"),
+          ].every(
+            (d) =>
+              d.policyHash === binding.policyHash &&
+              d.project === binding.project,
+          );
+        };
+        if (!authorized())
+          return { status: "BLOCKED", reason: "POLICY_CHANGED" };
         const pin = skillPin(reader, "status");
         if (
           pin.status !== "RESOLVED" ||
           pin.selected !== "squadron.git.worktree-status"
         )
           return { status: "BLOCKED", reason: "GIT_SKILL_UNAVAILABLE" };
-        return (await import("../skills/git.js")).worktreePlan(root);
+        if (!authorized())
+          return { status: "BLOCKED", reason: "POLICY_CHANGED" };
+        const result = worktreePlan(root, authorized);
+        return authorized()
+          ? result
+          : { status: "BLOCKED", reason: "POLICY_CHANGED" };
       }
       if (exchangeRead)
         return await (
@@ -143,9 +172,10 @@ export async function readCommand(root: string, invocation: Invocation) {
         return;
       }
       if (fitness) {
-        enforce(reader, "inventory", "project");
+        const binding = enforce(reader, "inventory", "project");
         return (await import("../assurance/fitness.js")).architectureFitness(
           root,
+          () => requireSource(reader, {}, binding),
         );
       }
       if (command === "kernel status") {

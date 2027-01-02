@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTyped } from "./typed";
 import type { PageProps, Row } from "./types";
 import type { PackageView } from "../../../src/exchange/sdk";
 import { Pagination, usePagination } from "./pagination";
@@ -10,12 +11,13 @@ type Result = {
   rejected: number;
 };
 export default function Exchange({ pt, request, query, state }: PageProps) {
+  const kept = useTyped("market", (): string | undefined => name || undefined);
   const [view, set] = useState<Result>(),
     [failed, fail] = useState(false),
     [kind, select] = useState(""),
     [installed, only] = useState(false),
     [handle, inspect] = useState(""),
-    [name, type] = useState("");
+    [name, type] = useState(kept ?? "");
   const t = (a: string, b: string) => (pt ? b : a);
   useEffect(() => {
     let active = true;

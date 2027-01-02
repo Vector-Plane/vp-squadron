@@ -30,6 +30,14 @@ The [Workbench guide](../workbench/README.md#surfaces-and-ownership) describes t
 
 Use Tab and Enter for navigation, / to focus the row filter and Escape to clear it or dismiss a dialog. Tables scroll independently on small screens. The theme switch affects the current page only. The display polls every six seconds while visible. A failed request marks the connection stale. Check current state again before retrying a mutation. Some synchronous local operations can delay polling or a pause request. Cooperative pause takes effect at the next supported boundary. Running a blocked or drifted task may require a new plan.
 
+## Inventory and access changes
+
+The journal cursor tracks committed changes. A launcher can disappear or a sibling can move while that cursor stays fixed. **Installed tools** and **Harness** use the latest successful local snapshot. Installed tools marks version hints from package metadata as unverified. Harness checks five files for a template match. Check health, authorization and execution evidence separately before assigning work.
+
+On narrow screens each inventory entry puts the name and detection result first. Scroll down for identity, permissions or available operations. To filter the view, press **/** and type a name. **Escape** clears the query. When inventory changes, the Workbench keeps the filter and the focused table region. Confirm **Refresh inventory** only if you want the service to append a private observation.
+
+If a snapshot request loses access, the browser clears the workspace, including the filter and any open confirmation. On a policy denial it also requests session termination. If logout cannot be confirmed, the service session may remain until expiry or service shutdown. Review policy locally before pairing again. Inspect the journal for commands already sent. Disconnecting the browser does not cancel work. A transient connection failure marks the current view stale and disables confirmation until a fresh snapshot arrives.
+
 ## Discovery, adoption and handoff
 
 ```sh
@@ -45,12 +53,15 @@ squadron harness inspect --id application
 squadron harness plan
 squadron harness report
 squadron session list
+squadron session list --mission example
 squadron session export-handoff --id transfer-01
 squadron session export-handoff --id transfer-01 --execute
 squadron session resume --mission example
 ```
 
-Host discovery checks a finite set of candidate names in at most 256 absolute PATH directories. Candidate fingerprints cover location and file metadata, not code signatures or executable content. No discovered binary is executed. Only the running Node process supplies a verified version through process metadata. No login, keychain, account, credit, IDE process, extension, model or proprietary protocol is probed. The generic agent command can be unrelated. Metadata indicates only a candidate. The [TypeScript adapter contract](../../src/hosts/discovery.ts) exposes probe, description, diagnostics, validation and reconciliation. Native start, pause, resume and cancellation return UNSUPPORTED. Use `session resume --mission ID --execute` for a supported Squadron checkpoint. `session cancel` is deliberately blocked.
+Use the mission filter to list only sessions belonging to that mission. A permitted filter with no matching sessions returns an empty list. The aggregate listing requires permission across missions. The MCP server opens an existing journal read-only and checks policy before listing or calling tools. Reconnect when its sequence changes.
+
+Host discovery checks a finite set of candidate names in at most 256 absolute PATH directories. Candidate fingerprints cover location and file metadata, not code signatures or executable content. No discovered binary is executed. Only the running Node process supplies a verified version through process metadata. For the system VS Code launcher on Linux, matching product and package metadata supply an unverified version hint. The Antigravity agy executable is a metadata candidate only. No login, keychain, account, credit, IDE process, extension, model or proprietary protocol is probed. The generic agent command can be unrelated. Metadata indicates only a candidate. The [TypeScript adapter contract](../../src/hosts/discovery.ts) exposes probe, description, diagnostics, validation and reconciliation. Native start, pause, resume and cancellation return UNSUPPORTED. Use `session resume --mission ID --execute` for a supported Squadron checkpoint. `session cancel` is deliberately blocked.
 
 The application descriptor inspects the exact product sibling name, bounded package and lock metadata, catalog and selected source hashes. A template match covers five inspected files, not all behavior, installed dependencies, host authentication or target identity. Review the sibling before invoking its own [HTTP workflow](../operations/http.md). The control plane never launches an arbitrary sibling npm script. Evidence from a project is not proof of a new run. A missing or changed descriptor leaves previous journal entries intact.
 

@@ -70,6 +70,7 @@ const codes: Partial<Record<Why, string[]>> = {
     "NETWORK_DOWN",
     "EGRESS_NOT_OPENED",
     "WORKTREE_NOT_CREATED",
+    "WORKTREE_NOT_REMOVED",
   ],
   AGENT_FAILED: [
     "PROGRAM_REPORTED_FAILURE",

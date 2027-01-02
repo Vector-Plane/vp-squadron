@@ -12,20 +12,25 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { homes } from "../../config/local.js";
 import {
   chatConfig,
+  chatProvider,
   guided,
   outOfTime,
   unchanged,
   type ChatTools,
 } from "../../domain/chat.js";
 import type { Data } from "../../domain/record.js";
+import { decide, sharePolicy, SourceDenied } from "../../governance/index.js";
 import type { ToolAnswer, ToolServer } from "../../interoperability/mcp.js";
 import { digest } from "../../policies/files.js";
 import { Journal } from "../../storage/journal.js";
+import { gitReadGrant, permission } from "./authorization.js";
 import { copyOf } from "./chat-copy.js";
 import { readCopy, type Fix, type Returned } from "./chat-return.js";
 import { escaped } from "./execution.js";
 import { assembled, type Allowed, type Work } from "./handover.js";
 import { ProjectRuns } from "./mission.js";
+import { optIn } from "./opt-in.js";
+import { GitLimit } from "./repository.js";
 
 // The two tools that an editor chat gets for one hand-over. They read the task
 // and record the returned work. Nothing here reserves, releases, accepts,
@@ -74,11 +79,19 @@ const said: Record<string, string> = {
   [unchanged]: "The time is over and nothing changed. Tell the person.",
 };
 const refusals: Record<string, string> = {
+  RECEIPT_UNAVAILABLE:
+    "A return may already be recorded. Ask the owner to check the journal and access before trying again.",
   KEY_NOT_ACCEPTED:
     "This key does not open a task here. Ask the person for the current sentence.",
   CHAT_RUN_EXPIRED:
     "The time to start is over. Finished work can still be returned with task_return.",
   JOURNAL_BUSY: "Squadron is busy. Call again in a moment with the same key.",
+  JOURNAL_UNCERTAIN:
+    "The journal lease could not be confirmed. Ask the owner to check the recorded result before trying again.",
+  COPY_OUTPUT_LIMIT:
+    "Git returned too much data to inspect the folder. Ask the owner to review the project size.",
+  COPY_TOO_SLOW:
+    "Reading the folder took too long. Remove unnecessary large files or call again with the same key when the computer is less busy.",
   COPY_UNREADABLE:
     "The folder cannot be read now. Stop what is still writing in it and call again with the same key.",
 };
@@ -102,18 +115,38 @@ function listed(fixes: Fix[]) {
   });
 }
 
-// Complete or absent, also after a stop, and before the record that names it.
-function keep(directory: string, diff: Buffer) {
+// The file precedes its journal receipt. An orphan is never a receipt.
+function keep(
+  directory: string,
+  diff: Buffer,
+  db: Journal,
+  recheck: () => void,
+  fence: () => void,
+) {
   const file = join(directory, "changes.diff");
-  const draft = file + ".new";
-  rmSync(draft, { force: true });
-  writeFileSync(draft, diff, { flag: "wx", mode: 0o600, flush: true });
-  renameSync(draft, file);
-  const fd = openSync(directory, "r");
+  const draft = file + "." + randomUUID() + ".new";
+  const fd = openSync(draft, "wx", 0o600);
   try {
-    fsyncSync(fd);
+    try {
+      writeFileSync(fd, diff);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    recheck();
+    // Prevent a competing writer from taking the lease during publication.
+    db.transaction(() => {
+      fence();
+      renameSync(draft, file);
+    });
+    const folder = openSync(directory, "r");
+    try {
+      fsyncSync(folder);
+    } finally {
+      closeSync(folder);
+    }
   } finally {
-    closeSync(fd);
+    rmSync(draft, { force: true });
   }
 }
 
@@ -153,7 +186,12 @@ export class ChatService implements ToolServer {
             : JSON.stringify(await this.#return(key, client)),
       };
     } catch (error) {
-      const code = error instanceof Refusal ? error.message : "UNAVAILABLE";
+      const code =
+        error instanceof Refusal
+          ? error.message
+          : error instanceof SourceDenied
+            ? "POLICY_DENY"
+            : "UNAVAILABLE";
       const message =
         refusals[code] ?? "Tell the person this code. Do not try another way.";
       return {
@@ -176,8 +214,10 @@ export class ChatService implements ToolServer {
   #admitted(db: Journal, runs: ProjectRuns, spec: Data) {
     const work = this.mission.find(db, String(spec.mission));
     if ("refusal" in work) return refuse(work.refusal);
-    const allowed = runs.chat(work.task);
+    const allowed = runs.chat(work.task, work.request.mission);
     if (typeof allowed === "string") return refuse(allowed);
+    if (allowed.limits.digest !== spec.optInDigest)
+      return refuse("LOCK_CHANGED");
     const [refusal] = allowed.blockers;
     if (refusal) return refuse(refusal);
     // The ledger and the ordered handovers share this journal cut. An old
@@ -232,11 +272,26 @@ export class ChatService implements ToolServer {
       }
   }
   async #return(key: string, client: Data) {
+    // A known receipt needs no writer. Recheck under the lease below if a
+    // concurrent return was still in flight when we opened this snapshot.
+    const view = new Journal(this.root, false, true);
+    try {
+      const runs = new ProjectRuns(view, this.home);
+      const spec = this.#holder(runs, key);
+      if (typeof spec.returnedLate === "boolean")
+        return this.#again(runs, spec);
+      if (spec.status !== "RESERVED") return refuse("RUN_CLOSED");
+    } finally {
+      view.close();
+    }
     const db = new Journal(this.root);
     try {
       const runs = new ProjectRuns(db, this.home);
-      // A wrong key never waits and never writes.
-      this.#holder(runs, key);
+      // The return may have settled while the writer was opening.
+      const spec = this.#holder(runs, key);
+      if (typeof spec.returnedLate === "boolean")
+        return this.#again(runs, spec);
+      if (spec.status !== "RESERVED") return refuse("RUN_CLOSED");
       const lease = await this.#lease(db);
       try {
         db.refreshIfStale();
@@ -256,31 +311,65 @@ export class ChatService implements ToolServer {
     lease: Lease,
   ) {
     const spec = this.#holder(runs, key);
-    if (typeof spec.returnedLate === "boolean") return this.#again(spec);
+    if (typeof spec.returnedLate === "boolean") return this.#again(runs, spec);
     if (spec.status !== "RESERVED") return refuse("RUN_CLOSED");
-    const { task, allowed } = this.#admitted(db, runs, spec);
+    const { task, allowed, request } = this.#admitted(db, runs, spec);
+    const { authorize } = gitReadGrant(db, request.mission);
     // The time counts from the call, not from the end of the reading.
     const returnedLate = outOfTime(spec);
     const accepted = runs.accepted({ inputs: spec.inputs ?? [] });
     if (typeof accepted === "string") return refuse(accepted);
     const directory = runs.directory(this.run);
+    const renew = () => {
+      try {
+        db.heartbeat(lease, leaseMs);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "errcode" in error &&
+          [5, 6].includes(Number(error.errcode) & 0xff)
+        )
+          refuse("JOURNAL_BUSY");
+        refuse("JOURNAL_UNCERTAIN");
+      }
+    };
+    const fence = () => {
+      authorize();
+      renew();
+    };
+    const recheck = () => {
+      const current = this.#holder(runs, key);
+      if (current.status !== "RESERVED" || current.attemptId !== spec.attemptId)
+        refuse("RUN_CLOSED");
+      this.#admitted(db, runs, current);
+      fence();
+    };
     let seen: Returned;
     try {
       seen = readCopy({
+        authorize,
         ...{ root: this.root, directory, base: spec.baseRevision },
         accepted: accepted.map(({ bytes }) => bytes),
         selected: spec.context.files.map(({ path }: Data) => String(path)),
         allowed: task.agent.paths,
         protect: allowed.limits.protect,
         tools: spec.tools as ChatTools,
-        beat: () => db.heartbeat(lease, leaseMs),
+        beat: renew,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof Refusal || error instanceof SourceDenied)
+        throw error;
+      if (error instanceof GitLimit)
+        return refuse(
+          error.limit === "TIME" ? "COPY_TOO_SLOW" : "COPY_OUTPUT_LIMIT",
+        );
       // The chat can still be writing. Nothing is recorded.
       return refuse("COPY_UNREADABLE");
     }
+    authorize();
     const { fixes, changes, diff, clientFiles } = seen;
     const projectChanged = this.mission.projectMoved(db, spec.mission);
+    recheck();
     if (!returnedLate && fixes.length)
       return {
         status: "NEEDS_FIX",
@@ -314,13 +403,78 @@ export class ChatService implements ToolServer {
         proof: "UNVERIFIED",
       },
     };
-    if (diff) keep(directory, diff);
-    const others = () => [];
+    // RunLedger invokes this under the operator lock, before journal commit.
+    const others = () => {
+      recheck();
+      if (diff) {
+        keep(directory, diff, db, recheck, fence);
+        recheck();
+      }
+      return [];
+    };
     await runs.ledger.conclude(this.run, result, { lease, others });
-    return this.#answer(result);
+    const recorded = this.#holder(runs, key);
+    this.#receipt(runs, recorded);
+    return this.#answer(recorded);
   }
-  // The key ended with the first result, so this only repeats it.
-  #again(spec: Data) {
+  // A recorded receipt may outlive task admission. Reading its paths still
+  // requires current authority even when the caller knows the original key.
+  #receipt(runs: ProjectRuns, spec: Data) {
+    const { mission, optInDigest } = spec;
+    const { db, consent } = runs;
+    try {
+      if (
+        typeof spec.returnedLate !== "boolean" ||
+        !(
+          spec.status === "REVIEW_REQUIRED" ||
+          (spec.returnedLate &&
+            (spec.status === "REJECTED" ||
+              (spec.status === "FAILED" && spec.reason === unchanged)))
+        ) ||
+        typeof mission !== "string" ||
+        !mission ||
+        typeof optInDigest !== "string" ||
+        !optInDigest
+      )
+        return refuse("RECEIPT_UNAVAILABLE");
+      const { binding, authorize } = gitReadGrant(db, mission);
+      const permitted = () => {
+        const grant = decide(db, "mission.inspect", mission, { mission });
+        return (
+          grant.decision === "ALLOW" &&
+          grant.project === binding.project &&
+          grant.policyHash === binding.policyHash &&
+          decide(db, "mcp.read", "agent-run/" + chatProvider).decision ===
+            "ALLOW"
+        );
+      };
+      if (!sharePolicy(db, permitted) || consent.problem(db, optInDigest))
+        return refuse("RECEIPT_UNAVAILABLE");
+      // optIn checks the repository index. Use this receipt's grant at the
+      // subprocess boundary as well as before disclosing the stored names.
+      const limits = optIn(db.root, authorize);
+      authorize();
+      if (
+        typeof limits === "string" ||
+        !limits.chat ||
+        limits.digest !== optInDigest ||
+        !sharePolicy(
+          db,
+          () =>
+            permitted() &&
+            !permission(db, limits, consent, chatProvider).some(
+              ([deny]) => deny,
+            ),
+        )
+      )
+        refuse("RECEIPT_UNAVAILABLE");
+      authorize();
+    } catch {
+      return refuse("RECEIPT_UNAVAILABLE");
+    }
+  }
+  #again(runs: ProjectRuns, spec: Data) {
+    this.#receipt(runs, spec);
     const { status: result, ...answer } = this.#answer(spec);
     return { status: "ALREADY_RETURNED", result, ...answer };
   }

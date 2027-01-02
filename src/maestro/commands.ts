@@ -9,6 +9,7 @@ import type { Lease } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
 import type { Maestro } from "./index.js";
+import { stoppedBy } from "./pause.js";
 
 // One receipt format for every requester. The path predates the supervisor's
 // receipts and stays unchanged so that earlier builds also honor them.
@@ -142,13 +143,19 @@ export function pauseCommand(
   key: string,
   spec: Data,
   decision: ReturnType<typeof decide>,
+  source: unknown = "workbench",
 ) {
   check(pausable(motor, lease), "Mission is starting. Retry the pause");
-  const receipt = { ...spec, decision: decision.id, action: "pause" };
+  const receipt = {
+    ...spec,
+    decision: decision.id,
+    action: "pause",
+    requestedBy: stoppedBy(source),
+  };
   db.commit([audit(db, decision), command(db, key, receipt, "PENDING")], lease);
   try {
     db.heartbeat(lease);
-    const result = motor.pause();
+    const result = motor.pause(false, source);
     db.commit([command(db, key, receipt, result.status)], lease);
     return result;
   } catch (error) {

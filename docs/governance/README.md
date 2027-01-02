@@ -62,6 +62,12 @@ Impact uses TypeScript discovery, declared relationships and the reverse closure
 
 ## Policies and intervention
 
+### Git access
+
+When `git.read` is denied, protected journal views substitute `NOT_ALLOWED` for Git object IDs. This affects the response. The underlying evidence and the workspace plan retain their original identifiers. A workspace checks each member's policy separately. An aggregate view cannot assume that a narrower restriction belongs to an unrelated mission.
+
+Live inventory and source comparison require Git access. A refusal does not mean the project is unversioned. Inspect existing receipts before resuming a delivery. Restoring read access cannot grant permission to commit or retry an operation whose result is unknown.
+
 The [versioned defaults](../../config/governance/policy.yaml) are copied only when absent. Edit the authorized product's .squadron/policies/governance.yaml under maintainer review. The [schema](../../schemas/governance-policy.schema.json) bounds limits. The runtime also validates exact capability names, namespace wildcards such as plugin.* and the global wildcard. Unknown names invalidate the bundle. Scoped restrictions accumulate, including when a caller cannot establish a narrower scope. Core prohibitions cannot be relaxed through these files. The operator must protect the installation, policy directory and database with OS access control. Enforcement covers this runtime's mediated commands. It cannot confine unrelated native tools or people sharing its account.
 
 | Decision | Owner | Evidence and intervention |

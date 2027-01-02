@@ -9,6 +9,7 @@ export const reasons = {
     "BUDGET_EXHAUSTED",
     "WORKSPACE_DRIFT",
     "PLAN_RULES_CHANGED",
+    "SERVICE_STOPPED",
   ],
   task: [
     "OPERATOR_QUESTION",
@@ -40,6 +41,7 @@ export const reasons = {
     "NO_FINAL_REPORT",
     "WORKTREE_UNREADABLE",
     "WORKTREE_NOT_CREATED",
+    "WORKTREE_NOT_REMOVED",
     "PROTECTED_PATH",
     "UNSAFE_FILE_TYPE",
     "PATH_OUTSIDE_SCOPE",

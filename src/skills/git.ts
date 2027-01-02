@@ -10,12 +10,12 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { isUtf8 } from "node:buffer";
+import { condensed } from "../policies/condense.js";
 import { knownFormat, shown } from "../policies/disclosure.js";
 import { check, digest, safe } from "../policies/files.js";
 import type { Data } from "../domain/record.js";
 import type { Journal } from "../storage/journal.js";
-import { decide } from "../governance/index.js";
-import { condensed } from "./condense.js";
+import { decide, SourceDenied } from "../governance/index.js";
 import { diffRows, wrappedValue } from "./diff-lines.js";
 
 const binary = "/usr/bin/git";
@@ -48,8 +48,10 @@ function readGit(
   args: string[],
   input?: number,
   optional = false,
+  allowed?: () => boolean,
 ) {
   check(gitAvailable(), "Approved Git unavailable");
+  if (allowed && !allowed()) throw new SourceDenied("Git access changed");
   const result = spawnSync(binary, [...options, ...args], {
     cwd: dir,
     stdio: [input ?? "ignore", "pipe", "pipe"],
@@ -57,6 +59,7 @@ function readGit(
     timeout: 4000,
     maxBuffer: 2 * 1024 * 1024,
   });
+  if (allowed && !allowed()) throw new SourceDenied("Git access changed");
   check(
     !result.error &&
       (result.status === 0 || (optional && result.status === 1)) &&
@@ -169,7 +172,7 @@ export const defaults: GitRules = {
   attributionConflict: false,
   types: null,
 };
-function trailers(text: string, path?: string) {
+function trailers(text: string, path?: string, allowed?: () => boolean) {
   // A real message file is parsed using Git porcelain with isolated Git config.
   // In-memory drafts have no file. Accept only an unambiguous terminal block.
   if (!path) {
@@ -188,6 +191,8 @@ function trailers(text: string, path?: string) {
       "/",
       ["interpret-trailers", "--parse", "--no-divider"],
       fd,
+      false,
+      allowed,
     );
     check(
       readFileSync(path, "utf8").normalize("NFKC").replace(/\r\n/g, "\n") ===
@@ -203,6 +208,7 @@ export function validateMessage(
   bytes: Buffer,
   rules: GitRules = defaults,
   path?: string,
+  allowed?: () => boolean,
 ) {
   check(
     bytes.length > 0 && bytes.length <= 16384 && isUtf8(bytes),
@@ -259,7 +265,7 @@ export function validateMessage(
     /https?:\/\//i.test(text)
   )
     reject("unverified-work-item");
-  const footer = trailers(text, path);
+  const footer = trailers(text, path, allowed);
   const combined = (text + "\n" + footer)
     .replace(/\p{Cf}|[*_`~]/gu, "")
     .replace(/[\p{Pd}]/gu, "-");
@@ -354,12 +360,19 @@ export function messageFile(root: string, file: string) {
 }
 // Read the complete staged tree without git write-tree, which would write objects.
 // Both Git listings are NUL-delimited with the same path ordering.
-export function treeDigest(root: string, commit?: string) {
+export function treeDigest(
+  root: string,
+  commit?: string,
+  allowed?: () => boolean,
+) {
   const listing = readGit(
     root,
     commit
       ? ["ls-tree", "-r", "-z", "--full-tree", commit]
       : ["ls-files", "--stage", "-z", "--"],
+    undefined,
+    false,
+    allowed,
   );
   const rows = listing
     .split("\0")
@@ -373,7 +386,7 @@ export function treeDigest(root: string, commit?: string) {
     });
   return digest(JSON.stringify(rows));
 }
-function checkedGit(root: string, planning = false) {
+function checkedGit(root: string, allowed: () => boolean, planning = false) {
   check(gitAvailable(), "No approved Git executable");
   const repo = safe(root, ".git");
   check(
@@ -394,7 +407,7 @@ function checkedGit(root: string, planning = false) {
   );
   if (planning)
     check(!existsSync(safe(root, ".git/commondir")), "Shared Git directory");
-  const git = (...a: string[]) => readGit(root, a);
+  const git = (...a: string[]) => readGit(root, a, undefined, false, allowed);
   const dynamic = readGit(
     root,
     [
@@ -408,6 +421,7 @@ function checkedGit(root: string, planning = false) {
     ],
     undefined,
     true,
+    allowed,
   );
   check(
     !dynamic &&
@@ -437,8 +451,8 @@ function worktreeRegistrations(root: string) {
 
 // Advisory only. A future checkout command must acquire its own lease and
 // revalidate the source and destination immediately before any mutation.
-export function worktreePlan(root: string) {
-  const git = checkedGit(root, true);
+export function worktreePlan(root: string, allowed: () => boolean) {
+  const git = checkedGit(root, allowed, true);
   const baseline = () => {
     for (const key of [
       "index.lock",
@@ -457,12 +471,14 @@ export function worktreePlan(root: string) {
       ["symbolic-ref", "-q", "HEAD"],
       undefined,
       true,
+      allowed,
     ).trim();
     const head = readGit(
       root,
       ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
       undefined,
       true,
+      allowed,
     ).trim();
     check(!head || /^[0-9a-f]{40}$/.test(head), "Unsupported Git revision");
     return { ref, head, worktrees: worktreeRegistrations(root) };
@@ -527,13 +543,14 @@ export function worktreePlan(root: string) {
   };
 }
 
-function indexState(root: string) {
-  const git = checkedGit(root);
+function indexState(root: string, allowed: () => boolean) {
+  const git = checkedGit(root, allowed);
   const ref = readGit(
     root,
     ["symbolic-ref", "-q", "--short", "HEAD"],
     undefined,
     true,
+    allowed,
   ).trim();
   const branch =
     /^[a-zA-Z0-9._/-]{1,80}$/.test(ref) && !unsafePath.test(ref)
@@ -547,6 +564,7 @@ function indexState(root: string) {
       ["rev-parse", "--verify", "--quiet", "HEAD"],
       undefined,
       true,
+      allowed,
     ).trim() || "UNBORN";
   const flags = [
     "--no-ext-diff",
@@ -641,7 +659,7 @@ function indexState(root: string) {
     : single && single.length <= 35
       ? "chore: update " + single
       : "chore: update project files";
-  const tree = treeDigest(root);
+  const tree = treeDigest(root, undefined, allowed);
   // Without renames every raw entry is a header and one path.
   const fields = list(raw);
   const files = staged.map((path, i) => ({
@@ -658,18 +676,67 @@ function indexState(root: string) {
     docs,
   };
 }
+export function gitAccess(
+  db: Journal,
+  action: string,
+  expected?: Pick<ReturnType<typeof decide>, "project" | "policyHash">,
+) {
+  const validation = action === "git validate-message";
+  const capability = validation ? "git.validate" : "git.read";
+  const resource = validation ? "project" : "repository";
+  const binding =
+    expected ??
+    decide({ root: db.root, records: db.records }, capability, resource);
+  return () => {
+    try {
+      db.current();
+      const view = { root: db.root, records: db.records };
+      return [
+        decide(view, capability, resource),
+        decide(view, "skill.read", "project"),
+      ].every(
+        (decision) =>
+          decision.decision === "ALLOW" &&
+          decision.project === binding.project &&
+          decision.policyHash === binding.policyHash,
+      );
+    } catch {
+      return false;
+    }
+  };
+}
+
 export function inspectGit(
   db: Journal,
   action: string,
   options: Data,
   rules: GitRules,
+  allowed = gitAccess(db, action),
+) {
+  if (!allowed()) throw new SourceDenied("Git access denied");
+  const result = inspect(db, action, options, rules, allowed);
+  if (!allowed()) throw new SourceDenied("Git access changed");
+  return result;
+}
+
+function inspect(
+  db: Journal,
+  action: string,
+  options: Data,
+  rules: GitRules,
+  allowed: () => boolean,
 ) {
   const message = options.file ? messageFile(db.root, options.file) : undefined;
   if (action === "git validate-message") {
     check(message, "Specify --file");
-    return validateMessage(message, rules, safe(db.root, options.file));
+    return validateMessage(
+      message,
+      rules,
+      safe(db.root, options.file),
+      allowed,
+    );
   }
-  const state = indexState(db.root);
+  const state = indexState(db.root, allowed);
   if (action === "git status") {
     return { status: "OBSERVED", ...state, proposed: undefined };
   }
@@ -680,6 +747,7 @@ export function inspectGit(
     candidate,
     rules,
     message ? safe(db.root, options.file) : undefined,
+    allowed,
   );
   if (
     state.docs &&
@@ -737,18 +805,31 @@ export function postCommit(
   base: string,
   rules: GitRules,
   approvedTree: string,
+  allowed: () => boolean,
 ) {
-  const head = readGit(root, ["rev-parse", "--verify", "HEAD"]).trim();
+  const head = readGit(
+    root,
+    ["rev-parse", "--verify", "HEAD"],
+    undefined,
+    false,
+    allowed,
+  ).trim();
   if (head === base)
     return {
       status: "BLOCKED",
       reason: "No changed HEAD. Check effects manually.",
     };
-  const raw = readGit(root, ["cat-file", "commit", head]);
+  const raw = readGit(
+    root,
+    ["cat-file", "commit", head],
+    undefined,
+    false,
+    allowed,
+  );
   const split = raw.indexOf("\n\n");
   check(split > 0, "Malformed Git object");
   const message = Buffer.from(raw.slice(split + 2));
-  const inspected = validateMessage(message, rules);
+  const inspected = validateMessage(message, rules, undefined, allowed);
   const parents = raw
     .slice(0, split)
     .split("\n")
@@ -757,8 +838,9 @@ export function postCommit(
     base === "UNBORN"
       ? parents.length === 0
       : parents.length === 1 && parents[0] === "parent " + base;
-  const tree = treeDigest(root, head);
+  const tree = treeDigest(root, head, allowed);
   const matchesTree = tree === approvedTree;
+  if (!allowed()) throw new SourceDenied("Git access changed");
   return {
     head,
     treeDigest: tree,

@@ -73,9 +73,9 @@ The observer is a separate process that uses only Node built-ins. It reads the j
 | `WAITING_WRITER` | Work is waiting for another writer, or a restarted supervisor is waiting for an interrupted lease to expire. | Wait. Do not clear the lease. |
 | `PROGRESSING` | The mission has a current lease and is within its deadline. | None. |
 | `STALLED` | A running mission lost its lease, its deadline passed without a result, or a slot stayed empty with ready work. | Confirm that its process ended. Review mission status before you resume. |
-| `REVIEW_REQUIRED` | The project is an import in quarantine, a mission stopped as blocked, the supervisor holds its queue, a start window was missed, or a replaced journal left work in its queue. | Review [`recovery release`](../data-governance/README.md#import-custody), the blocked mission, the journal, the missed occurrence or the orphaned queue. |
+| `REVIEW_REQUIRED` | The project is an import in quarantine, a mission stopped as blocked, the supervisor holds its queue, a start window was missed, a request was set aside, or a replaced journal left work in its queue. | Review [`recovery release`](../data-governance/README.md#import-custody), the blocked mission, the journal, the missed occurrence, [the request that was set aside](#requests-set-aside) or the orphaned queue. |
 | `SUPERVISOR_UNRESPONSIVE` | The supervisor did not answer within five seconds. | Check whether its process is suspended or overloaded. Do not start a second one. |
-| `SUPERVISOR_ABSENT` | Work is queued, or a recurring schedule is active, and no supervisor is running. A drain also leaves this state. | Start `maestro serve` only if you want that work to run. |
+| `SUPERVISOR_ABSENT` | Work is queued, or a recurring schedule is active, and no supervisor is running. A drain or service shutdown can leave this state. | Start `maestro serve` only if you want that work to run. |
 | `UNKNOWN` | A required source is missing, locked, damaged, rewritten or refused the request. | Follow `reason` and `guidance`. This is never a healthy result. |
 
 Each observation includes `reason`, `nextAction`, `guidance`, `observedAt` and `observationAgeMs`. It also includes `attention`, a list of every mission that is stalled, blocked or unreadable. It is `null` when the journal could not be read or the project is in import custody, because imported missions describe the source. Work that is waiting or progressing keeps its own state while other missions need review, and `attention` still names them. Exit 0 requires one of the first five states and an empty `attention` list. Everything else exits 2. In a released copy, a mission with an open receipt from the source shows `SETTLE_IMPORTED_RECEIPT` as its `nextAction`. Close the receipt with [`recovery settle`](../data-governance/README.md#import-custody) before you resume. A blocked mission stays in the list, so a project that keeps one always exits 2.
@@ -183,6 +183,50 @@ Nothing removes old events, so the supervisor and the read commands take longer 
 
 Before each mission, the supervisor compares every file in `runbook/` with the journal. If `maestro drain` arrives during that comparison, the supervisor ends without starting the mission. The mission stays queued. It starts when you run `maestro serve` again, unless its request has expired, 16 hours after you submitted it.
 
+## Stop the service or cancel the queue
+
+Confirm that the supervisor belongs to your project before using these controls. Starting `maestro serve` again can start queued work.
+
+| Control | Current mission | Remaining requests |
+| --- | --- | --- |
+| Ctrl+C or SIGTERM | Pauses at a safe point and the service ends. | Stay queued. |
+| `maestro drain --offline --execute` | Finishes before the service ends. | Stay queued. |
+| `maestro pause --offline --execute` | Pauses on your request. The service keeps running. | The next eligible request can start. |
+| `maestro stop --offline --execute` | Pauses on your request and the service ends. | Cancels the queue and keeps a private `.stopped-` copy. |
+
+Repeated signals do not force an earlier exit. A running agent call can delay the pause. SIGKILL counts as a crash. In `mission status`, `stoppedBy` distinguishes a request from the owner and a service shutdown. A signal identifies no sender. An unknown origin requires an operator decision.
+
+### Requests set aside
+
+Check the mission and reason before following any suggested command. The reader rejects an unrecognized command or a mission argument that differs from the notice. For `agents settle`, confirm the run in the local journal. The reply only identifies the run. The `USD` placeholder supplies no spending authority.
+
+`maestro status --offline` and `maestro doctor --offline` list the first 16 still-applicable requests under `setAside` with the reason and the next inspection or recovery step. The queue reserves one of 64 retention slots for each active request. At capacity, inspect the outstanding missions before submitting more work. An explicit request can replace its own notice. Other notices remain until their missions finish or move to a new session. Older queues above the combined limit retain their records and hold new execution until capacity is available. A scheduled occurrence, an uncertain checkpoint or a second crash can still hold the queue.
+
+| Reason | Meaning |
+| --- | --- |
+| `SERVICE_STOPPED` | The service ended while the mission was running. |
+| `REQUEST_EXPIRED` | The request passed its 16-hour limit. |
+| `PLAN_CHANGED` | The plan, policy or journal changed. |
+| `AGENT_CALL_UNSETTLED` | An agent call has an unknown result or cost. |
+| `OPERATOR_PAUSED` | The operator requested a pause. |
+| `NOT_STARTED` | The service ended before the mission began. |
+| `NOT_ADMITTED` | Admission failed. Inspect `mission drift` for the mission. |
+
+### After a crash or a shutdown
+
+After a crash without a signal, the next supervisor can recover an eligible interrupted request once. This rule is independent of the shutdown setting. Expiry, changed rules, a pending pause, a start window or an unsettled agent call prevent automatic recovery.
+
+After a service shutdown, the mission waits for the owner by default. Use `maestro autoresume` to inspect the setting and `maestro autoresume --mode ON` or `--mode OFF` to preview a change. Recording a change requires `--execute`. Turning it on also requires [a code typed in a terminal](../governance/README.md#decisions-with-a-typed-code). The setting applies to the current journal and policy.
+
+With the setting on, a restart can continue the interrupted mission only when all of these conditions hold.
+
+- The system reported a shutdown or session end and the computer or session restarted. Stopping the service alone is insufficient.
+- The request is valid and the plan, policy, consent and agent limits still match.
+- No question, review, unknown cost, uncertain effect, block or emergency remains.
+- The mission has progressed since its last automatic return.
+
+When the supervisor cannot establish these conditions, the mission waits. Check `setAside` and its `waits` reason. Shutdown detection requires systemd. A different boot ID or a change in the identity of the user’s systemd manager indicates a restart. The manager alone cannot prove a new login. The earlier observation used a simulated restart. A real shutdown remains unverified.
+
 ## Choose who takes the next step
 
 `mission autonomy --mission ID` shows the mode of a mission and the next allowed step or the reason to stop. It writes nothing. It reads the policy, the agent limits and the revision once for all tasks, and refuses with `Stale mission policy` if the policy changed meanwhile. A command with `--execute` reads them again before each effect. `mission advance --mission ID --execute` takes that step, in the foreground.
@@ -210,6 +254,7 @@ Both modes stop for the same reasons. The mode, the state and the limits are rea
 | `PAUSE_REQUESTED` | You used `mission pause` while `mission advance` was between two steps. Nothing else started. The request ends with that command, so use `mission advance` again to continue. |
 | `MISSION_PAUSED` | Check the stop origin and `resumeRefusal` in mission status before resuming. Earlier builds also used this label for other suspensions. |
 | `MISSION_BLOCKED` | A pause can coincide with a terminal task failure. If `resumeRefusal` is `TASK_BLOCKED`, inspect the affected task and reconcile outstanding effects before planning a new mission ID. A recorded answer cannot reopen the mission. The chat bridge refuses new handovers, renewals, task reads and first returns. Use `agents release` for an open reservation. Earlier return receipts remain available under their existing access checks. |
+| `MISSION_STOPPED_BY_SERVICE` | The supervisor suspended this mission. Check its `setAside` reason and any pending receipt before continuing. |
 | `MISSION_INTERRUPTED` | The last run ended without a result. Follow [Check a mission before resuming](#check-a-mission-before-resuming). |
 | `CHECKPOINT_UNSETTLED` | Check the checkpoint and receipts in `mission status`. A waiting mission cannot advance while the checkpoint prevents resumption. |
 | `INTENT_NOT_APPROVED`, `INTENT_CHANGED` | Read `intent history --mission ID` and decide the request or its change. |
@@ -271,6 +316,24 @@ The mission falls back to `ASSISTED` when the mode expires, and when the policy,
 - To check a copy, save the answer of `--json` in `.squadron/summary.yaml` and run `mission summary --mission ID --file .squadron/summary.yaml`. A copy saved as text cannot be checked, and the command then says so. Outside `.squadron/` a new file counts as a change to the project, and a planned mission then refuses to run. `CURRENT` means that it still matches. `CHANGED` and `RULES_CHANGED` ask for a new one. Any other answer exits with code 2 as well, and that copy must not be used.
 - `--task TASK` shows only what [the agent of that task](../adapters/README.md#what-an-agent-is-told-about-its-mission) would be told.
 - It describes the past. Use `mission status` for the next action and `mission handoff` to pass the mission to another session.
+
+## Review the mission inbox
+
+From the project root, run `squadron mission inbox` for a list of items that need your attention across permitted missions. Add `--json` for the same cards as structured data. The list records no answers and starts no work.
+
+- Each card identifies the reason for the wait, the affected tasks and a command to inspect the item. For a held task, `mission decide --mission ID --task TASK` previews the current options. An answer already recorded can still require a resume.
+- If policy prevents a project-wide Git comparison, a returned editor diff shows `COMPARISON_WITHHELD` and omits `accept`. The named task preview checks that mission's permissions separately.
+- `DECISION_WITHHELD` means policy prevents the task decision. `RESUME_WITHHELD` means policy prevents the mission from resuming. A card with `resumeWithheld: true` can still offer `reject` when the task permits that answer. Recording it does not resume the mission.
+- `DELIVERY_UNCHECKED` shows the last recorded delivery phase. The command could not check the current delivery. When `goesOnWithheld` is true, the command did not assess which tasks could start.
+- The list shows up to 50 cards. `more` counts additional cards, `hidden` counts withheld missions and `unread` names missions the command could not read. If `moving` is true, read the list again before acting.
+
+### Local inbox API
+
+An authenticated Workbench session can request `GET /api/inbox` on loopback. Television sessions cannot use this route. The service checks session validity, project access and journal custody again after waiting for a source comparison. A pending comparison can set `moving` and withhold acceptance. A policy restriction can withhold acceptance even for a settled view.
+
+The service uses recorded obstacles and delivery phases. Use the CLI to check current start and delivery conditions. A card grants no authority to resume work or accept a change. After a conflict or an unavailable reading, refresh the project view before making a decision.
+
+In the local Workbench, open **Missions** in operator mode. **Waiting for you** shows up to five items initially. Expand the list to see the other returned items. Select a mission to clear the search and open its row. **Copy command** copies a read-only inspection command when the current card permits it. If the list is incomplete, changing or restricted, inspect the mission again before acting. The list is hidden when there are no items or gaps to report.
 
 ## Check the size of the context
 
@@ -342,7 +405,7 @@ The local CLI and Workbench expose a read-only `continuity` summary. Its checkpo
 | `INTERRUPTED` | The writer stopped between a recorded transition and its checkpoint, and nothing else changed since. Confirm that no writer is active, reconcile the projections and resume explicitly. The supervisor keeps its claim held. |
 | `CONSISTENT` | Check current permissions, source revision and outstanding receipts. The authority checks the live workspace again when admitting the command. |
 
-`mission pause` needs the live executor of that mission and refuses otherwise. A refused pause does not stop a restarted supervisor from recovering a mission that it had claimed. A request left by an executor that died does not stop an explicit `mission resume`, which removes it once admission succeeds. It does stop automatic recovery. A supervisor that had claimed the mission stays `BLOCKED` and holds its queue, and `maestro doctor` reports `LEFTOVER_PAUSE_REQUEST`. Run `mission resume --mission ID --execute`, then `maestro stop --offline --execute`, and start the service again. A request made while the mission is starting stops that start. If a separate `mission run` is starting while a `mission advance` of the same mission is alive, `mission pause` asks you to repeat it in a moment. The first request already stops `mission advance`. The repeated one reaches the run. The Workbench and the supervisor pause only a mission that they run themselves. They refuse any other, and they show no Pause button between two steps of `mission advance`. Use `mission pause --mission ID` in a terminal, which reaches it there. Each transition to running, paused, blocked or finished is committed together with its checkpoint. Taking over a crashed session is the one step that still precedes its checkpoint. After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
+`mission pause` needs the live executor of that mission and refuses otherwise. A refused pause does not stop a restarted supervisor from recovering a mission that it had claimed. A request left by an executor that died does not stop an explicit `mission resume`, which removes it once admission succeeds. It does stop automatic recovery. A supervisor that had claimed the mission stays `BLOCKED` and holds its queue, and `maestro doctor` reports `LEFTOVER_PAUSE_REQUEST`. Review the pause and checkpoint before an explicit resume. To keep pending work, see [service shutdown and recovery](#stop-the-service-or-cancel-the-queue). A request made while the mission is starting stops that start. If a separate `mission run` is starting while a `mission advance` of the same mission is alive, `mission pause` asks you to repeat it in a moment. The first request already stops `mission advance`. The repeated one reaches the run. The Workbench and the supervisor pause only a mission that they run themselves. They refuse any other, and they show no Pause button between two steps of `mission advance`. Use `mission pause --mission ID` in a terminal, which reaches it there. Each transition to running, paused, blocked or finished is committed together with its checkpoint. Taking over a crashed session is the one step that still precedes its checkpoint. After an interrupted terminal transition, a recovered queue claim remains held for review if its checkpoint is missing or inconsistent. A recorded `RUNNING` state can outlive its process. Check the current writer and actual progress. A control command may still be in flight. Inspect the original receipt before considering another action. A replay can return HTTP 200 with the original `REJECTED` outcome. A completed local run still needs evidence review. The summary cannot certify external outcomes, authorize automatic dispatch or verify an off-device backup.
 
 ### Mission drift alerts
 
@@ -411,17 +474,19 @@ The supervisor and the Workbench record each request to run, resume or pause a m
 | `CANCELLED` | An operator closed a receipt from an imported copy. Its result at the source is unknown. | Resume only if the source no longer runs the mission. |
 | `FINISHED`, `SUSPENDED`, `BLOCKED` | The run ended in that state. | Follow the mission state. |
 
-After a supervisor crash, start `maestro serve` again to recover the interrupted mission once. If a pause was requested before the crash, the supervisor does not recover it and holds its queue, as described above. Closing a receipt keeps the request. An admitted `mission resume`, or `maestro resume` for a `SUSPENDED` mission, supersedes it. To take it over yourself, wait for the lease to end and run `mission resume --mission ID --execute`. If the supervisor holds its queue, stop it before or after that with `maestro stop --offline --execute`. That cancels the remaining queued work, so submit it again afterwards. The time between a crash and the resume counts against the task deadline and mission budget. A late resume can end as `BLOCKED`.
+After a supervisor crash, start `maestro serve` again to recover the interrupted mission once. If a pause was requested before the crash, the supervisor does not recover it and holds its queue, as described above. Closing a receipt keeps the request. An admitted `mission resume`, or `maestro resume` for a `SUSPENDED` mission, supersedes it. To take it over yourself, wait for the lease to end and run `mission resume --mission ID --execute`. If the supervisor still holds the queue, check its reason before restarting. See [service shutdown and recovery](#stop-the-service-or-cancel-the-queue). The time between a crash and the resume counts against the task deadline and mission budget. A late resume can end as `BLOCKED`.
 
 A mission that recorded a final state without its checkpoint, which only earlier builds can leave, keeps its receipt open. The journal does not prove that result. Preserve it and investigate before planning new work.
 
 An open receipt that arrived with an imported copy never closes on its own, even if the copy shows a result. Use [`recovery settle`](../data-governance/README.md#import-custody) to cancel it after checking the source. The mission is not resumed.
 
-Settle the queue before you return to an earlier build. Let running work finish or stop the supervisor, then check that `unresolvedCommands` is zero for each mission. Earlier builds treat an open receipt as blocked and cannot close it.
+Settle the queue before you return to an earlier build. Let running work finish or stop the supervisor, then check that `unresolvedCommands` is zero for each mission. Earlier builds treat an open receipt as blocked and cannot close it. The upgrade check also refuses a version 3 queue or any queue containing `setAside`. Use the current supervisor to reconcile pending and parked requests before switching versions. Never strip queue fields or delete the lock to bypass this check.
 
 Stop legacy services before upgrading. Some earlier builds hold no lock. The Workbench requires a private directory and an empty, owner-only `.squadron/workbench.lock` with a single link. If startup reports contention, inspect the owning service and its socket. Preserve unexpected locks, keys and SQLite journal, WAL or SHM files for operator review. Never delete or replace a lock to bypass a refusal. Resume only after verifying exclusive ownership and resolving the cause.
 
 Commands that write to the journal remember the projection files that they wrote or verified in `.squadron/projection-seals.json`. After an abrupt end, the last files can be missing from it. Later checks hash an unchanged file instead of parsing it again. Changed files always get the full comparison. The seal file has the same owner-only custody as the journal and is not authenticated. Delete it to force a complete comparison. The next `runbook reconcile` rebuilds it.
+
+The paths in `runbook index` cover the whole journal, including earlier missions. The command requires `mission.inspect` across that scope. A denial for any one mission blocks the listing. After a successful `runbook reconcile`, callers with the same permission receive the full index. Otherwise the command exits successfully with `{"status":"RECONCILED","index":"WITHHELD"}`. The repair has completed. Do not repeat it to obtain the listing.
 
 Use a single controlling writer. Exports are snapshots and edited YAML cannot overwrite history. For curated updates place a new record outside runbook in a reviewed .yaml file inside the target. Use runbook append --file proposal.yaml --execute. Keep its ID and increment metadata.version for permitted updates. Changes to immutable kinds need a new ID. This release supports squadron/v3 only. For future migration retain a complete old copy and validate a separately converted history before switching.
 

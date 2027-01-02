@@ -1,4 +1,6 @@
-# ![VectorPlane Squadron](assets/squadron-banner.webp)
+# <img src="packages/workbench-kit/mark.png" width="36" height="36" alt="VectorPlane"> Squadron
+
+![Illustration of a local Squadron mission](assets/squadron-banner.webp)
 
 **Keep your IDE. Keep your AI. Upgrade your engineering.**
 
@@ -17,7 +19,7 @@ You can use any of these tools independently. No native integration is required.
 
 [**Product page**](https://vector-plane.github.io/vp-squadron/) · [**Quick start**](#quick-start) · [**Workbench**](#workbench) · [**Runbook**](#runbook) · [**Releases**](#releases) · [**CLI reference**](#cli-reference) · [**Contributing**](#contributing)
 
-> **Development preview · 3.0.0**
+> **Development preview** · [Published releases](https://github.com/Vector-Plane/vp-squadron/releases)
 >
 > Build from source with Node.js 24.14 or later in the 24.x line. Linux x64 is the locally exercised platform. No paid model, cloud account or IDE extension is required. The [Community License](LICENSE.md) permits internal business use and restricts commercial redistribution.
 
@@ -34,38 +36,38 @@ You can use any of these tools independently. No native integration is required.
 
 | Planning | Execution | Review |
 | --- | --- | --- |
-| ✅ Mission planning | 🟡 Pause and resume | ✅ Review coverage summary |
-| ✅ Dependency graphs | ✅ Parallel task dispatch | 🟡 Independent review gates |
-| ✅ Mission simulation | ✅ Automatic capacity refill | ✅ Review loop detection |
-| ⬜ Free Flow mode | ✅ Autonomy controls | ✅ Mission drift alerts |
-| ✅ Agent tasks in missions | 🟡 Operator answers for held tasks | ✅ Protected paths in agent results |
-| ✅ Agent tasks from accepted code | 🟡 Local commit delivery | ✅ Local commit revert |
-| ✅ Request approval before agent tasks | ✅ Delivery history | ✅ Interrupted commit alert |
+| 🟡 Mission planning | 🟡 Pause and resume | ✅ Review coverage summary |
+| ✅ Dependency graphs | 🟡 Parallel task dispatch | 🟡 Independent review gates |
+| 🟡 Mission simulation | 🟡 Automatic capacity refill | ✅ Review loop detection |
+| ⬜ Free Flow mode | 🟡 Autonomy controls | ✅ Mission drift alerts |
+| 🟡 Agent tasks in missions | 🟡 Operator answers for held tasks | ✅ Protected paths in agent results |
+| 🟡 Agent tasks from accepted code | 🟡 Local commit delivery | 🟡 Local commit revert |
+| ✅ Request approval before agent tasks | 🟡 Delivery history | ✅ Interrupted commit alert |
 | 🟡 Mission summary for agents | ✅ Typed codes for owner decisions | 🟡 Refusal reason for later attempts |
-| 🟡 Answered tasks in mission summaries | | |
+| 🟡 Answered tasks in mission summaries | 🟡 Mission inbox CLI | 🟡 Local inbox and project comparison |
 
 ### Kernel & Architecture
 
 | Authority | Storage | Structure |
 | --- | --- | --- |
-| ✅ Project authority | 🟡 Local mission journal | ✅ Architecture fitness checks |
-| ✅ Command authorization | ✅ Runbook reconciliation | ✅ Module dependency checks |
+| ✅ Project authority | 🟡 Local mission journal | 🟡 Architecture fitness checks |
+| 🟡 Command authorization | 🟡 Runbook reconciliation | ✅ Module dependency checks |
 | ✅ Read-only MCP server | 🟡 Journal consistency checks | ✅ Architecture decision records |
-| 🟡 Kernel and CLI status freshness | 🟡 Paged journal reads | |
-| | 🟡 Safe file replacement | 🟡 Runbook index size limit |
+| 🟡 Kernel and CLI status freshness | 🟡 Paged journal reads | 🟡 Concurrent runbook reads |
+| 🟡 Runbook index permissions | 🟡 Safe file replacement | 🟡 Runbook index size limit |
 
 ### Autonomous Execution Fabric
 
 | Scheduling | Supervision | Recovery |
 | --- | --- | --- |
-| ✅ One-time UTC scheduling | ✅ Supervisor drain | ✅ Missed-start diagnostics |
+| 🟡 One-time UTC scheduling | 🟡 Supervisor drain | 🟡 Missed-start diagnostics |
 | 🟡 Task scheduling | 🟡 Foreground supervisor status | 🟡 Local writer retries |
 | 🟡 Recurring schedules and skip reasons | 🟡 Independent watchdog | 🟡 Stall detection |
-| ✅ Unserved schedule alert | ✅ Full disk notice | |
-| | ✅ Supervisor command receipts | ✅ Explicit takeover after a crash |
-| 🟡 Orphaned queue notice | ✅ Supervisor requests during external writes | 🟡 Orphan pairing key recovery |
-| ✅ Seen mark for mission failures | ✅ Empty slot alert | |
-| | 🟡 Supervisor ownership lock | |
+| 🟡 Unserved schedule alert | ✅ Full disk notice | 🟡 Agent lease monitoring |
+| 🟡 Expired request handling | 🟡 Supervisor command receipts | 🟡 Explicit takeover after a crash |
+| 🟡 Orphaned queue notice | 🟡 Supervisor requests during external writes | 🟡 Orphan pairing key recovery |
+| ✅ Seen mark for mission failures | ✅ Empty slot alert | 🟡 Opt-in resume after shutdown |
+| 🟡 Queue preservation on shutdown | 🟡 Supervisor ownership lock | 🟡 Retained request guidance |
 
 ### Mission Continuity Fabric
 
@@ -73,8 +75,8 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | 🟡 Checkpoint history | 🟡 Context management | 🟡 Session handoff bundles |
 | 🟡 Mission recovery | ✅ Context limit alerts | ⬜ Cross-node handoff |
-| ✅ Source drift checks on resume | 🟡 Intent change proposals | 🟡 Interrupted claim reconciliation |
-| ⬜ Continuous operation profiles | ✅ Preventive context handoff | ✅ Automatic mission continuation |
+| 🟡 Source drift checks on resume | 🟡 Intent change proposals | 🟡 Interrupted claim reconciliation |
+| ⬜ Continuous operation profiles | ✅ Preventive context handoff | 🟡 Automatic mission continuation |
 | ✅ Crash-safe mission checkpoints | 🟡 Live pause and receipt recovery | 🟡 Mission summary in text and handoff |
 
 </details>
@@ -86,7 +88,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Discovery | Setup | Blueprints |
 | --- | --- | --- |
-| ✅ Project discovery | ✅ Setup wizard | ✅ Blueprint catalog |
+| 🟡 Project discovery | ✅ Setup wizard | ✅ Blueprint catalog |
 | ✅ Technology detection | ✅ Deployment profiles | ✅ Node.js scaffolding |
 | ✅ Workspace graph | ✅ Configuration rollback | ✅ Flutter web scaffolding |
 
@@ -105,15 +107,15 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Host diagnostics | ✅ Specialist model recommendations | ✅ ASK preview |
 | ✅ Agent capabilities | 🟡 Model routing | ✅ Prompt optimization preview |
 | 🟡 Provider failover | 🟡 Effort selection | ⬜ Cross-provider consensus |
-| 🟡 Contained agent runs | ✅ Agent spending consent | ✅ Reviewed file list for agents |
+| 🟡 Contained agent runs | ✅ Agent spending consent | 🟡 Reviewed file list for agents |
 
 ### Knowledge & Continuous Learning
 
 | References | Documentation | Learning |
 | --- | --- | --- |
-| ✅ Knowledge search | ✅ Offline documentation | ✅ Technology drift detection |
+| 🟡 Knowledge search | ✅ Offline documentation | ✅ Technology drift detection |
 | ✅ Version matching | ✅ Documentation portal | ✅ Reviewed learning promotion |
-| ✅ Source registry | ✅ Public documentation export | ⬜ Outcome-based routing |
+| 🟡 Source registry | ✅ Public documentation export | ⬜ Outcome-based routing |
 | ✅ Operator lessons | ✅ Documentation query feedback | ✅ Lessons for agents |
 | | | ✅ Lesson candidates from failures |
 
@@ -126,7 +128,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Workspace | Output | Navigation |
 | --- | --- | --- |
-| ✅ Console mission status | ✅ Headless JSON status | ✅ Width-aware CLI help |
+| 🟡 Console mission status | 🟡 Headless JSON status | ✅ Width-aware CLI help |
 | 🟡 Terminal workspace | 🟡 Terminal output protection | ✅ Command palette |
 | ✅ Multiline composer | 🟡 Streaming transcript | 🟡 Full-screen Mission Control |
 
@@ -137,10 +139,10 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Runtime inventory refresh | 🟡 Mission overview | 🟡 Local session pairing |
 | ✅ Harness inventory refresh | 🟡 Queue wait diagnostics | ✅ Session logout |
 | 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
-| 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
-| ✅ Five-entry menu | ✅ Degraded and stopped states | |
+| 🟡 Session inventory | ✅ Mission continuity panel | 🟡 Local command receipt replay |
+| ✅ Five-entry menu | 🟡 Degraded and stopped states | 🟡 TV waiting projection |
 | ✅ Public page fingerprint at startup | 🟡 Mission summary in the Workbench | 🟡 TV sessions |
-| | 🟡 Mission task board | |
+| | 🟡 Mission task board | 🟡 Operator waiting list |
 
 ### Workbench, Kanban & Squad Room 3D
 
@@ -168,7 +170,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Delivery | Synchronization | Flow control |
 | --- | --- | --- |
-| ✅ Read-only event replay | 🟡 Multi-client sync | ⬜ Stream credits |
+| 🟡 Read-only event replay | 🟡 Multi-client sync | ⬜ Stream credits |
 | 🟡 Snapshot reads | ⬜ Scoped resume cursors | ⬜ Priority queues |
 | 🟡 Local HTTP gateway | ⬜ Reconnect recovery | ⬜ Adaptive telemetry |
 
@@ -212,14 +214,15 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Editor discovery | ⬜ Cursor extension | 🟡 Agent plugin bridge |
 | 🟡 Compatibility reports | ⬜ JetBrains plugin | ⬜ IDE marketplace publishing |
 | ✅ Extension manifest checks | ⬜ Antigravity plugin | ⬜ IDE workspace handoff |
+| | | 🟡 Editor chat returns |
 
 ### SCM & CI/CD
 
 | Git | Isolation | Automation |
 | --- | --- | --- |
-| ✅ Git worktree preflight | ✅ Worktree leases | ⬜ Pull request automation |
-| ✅ Commit message validation | ✅ Isolated agent checkouts | ⬜ CI feedback |
-| ✅ Staged change review | ⬜ Merge coordination | ✅ Automated code review |
+| 🟡 Git worktree preflight | 🟡 Worktree leases | ⬜ Pull request automation |
+| 🟡 Commit message validation | 🟡 Isolated agent checkouts | ⬜ CI feedback |
+| 🟡 Staged change review | ⬜ Merge coordination | ✅ Automated code review |
 
 ### Plugin Engine & SDK
 
@@ -247,9 +250,9 @@ You can use any of these tools independently. No native integration is required.
 
 | Analysis | Validation | Evidence |
 | --- | --- | --- |
-| 🟡 Digital Twin | ✅ Validation plan preview | ✅ Mission passport preview |
-| ✅ Impact analysis | ✅ Requirements tracing | 🟡 Filtered evidence reports |
-| ✅ Intent inspection | 🟡 Quality gate reports | ⬜ Flight Recorder |
+| 🟡 Digital Twin | ✅ Validation plan preview | 🟡 Mission passport preview |
+| 🟡 Impact analysis | ✅ Requirements tracing | 🟡 Filtered evidence reports |
+| 🟡 Intent inspection | 🟡 Quality gate reports | ⬜ Flight Recorder |
 | 🟡 Intent history | | |
 
 ### Usage & Resource Intelligence
@@ -265,7 +268,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Local data | Restore | Protection |
 | --- | --- | --- |
-| ✅ Data inventory | ✅ Runbook restore | ✅ Encrypted backups |
+| ✅ Data inventory | 🟡 Runbook restore | ✅ Encrypted backups |
 | ✅ Local backup bundles | ✅ Local archive restore | ⬜ Off-device backups |
 | ✅ Backup verification | 🟡 Isolated recovery mode | ✅ Restore drills |
 | 🟡 Standalone journal inspection | 🟡 Restore quarantine | ⬜ Recovery key rotation |
@@ -502,6 +505,36 @@ node "$CLI" quality status
 
 Compare the mission ID, source revision, last checkpoint and outstanding effects. Check the approval field separately from the process exit code. A report can successfully describe a blocked gate.
 
+### Mission assurance preview
+
+Run `node "$CLI" mission passport --mission demo` in the initialized example. This local reader reports planned and observed source fingerprints, Git revision when available, task criterion digests, policy and intent comparisons, inventory limitations and the latest checkpoint. A missing Git revision leaves the subject unverified. A changed eligible file can make it stale. Keep the output private.
+
+Run `node "$CLI" mission validation-plan --mission demo` to see the required baseline checks, inventory risks and evidence gaps for the current passport. This private preview does not run scenarios, contact a provider or grant permissions.
+
+Maestro schedules dependent tasks in waves. Sprint capacity and Kanban show how work fits together. A finished task still needs an independent assessment against its acceptance criteria. The passport reports missing evidence and cannot authorize delivery. The local journal provides checkpoint history for inspection. Inspect outstanding effects before resuming.
+
+### Human Intelligence Network preview
+
+Agents carry out engineering tasks. You can flag one task for local advice and record a triage response. Run these commands inside the initialized example.
+
+```sh
+node "$CLI" decision inbox --mission demo
+node "$CLI" decision request --mission demo --task inventory --topic architecture
+```
+
+Review the fixed question and subject. To save it locally, repeat the second command with `--digest DIGEST --execute` using the returned digest. Use `decision inspect --mission demo --id ID` to check the request. A local operator can record one disposition with `decision respond --mission demo --id ID --version 1 --action clarify --execute`. Choose `clarify`, `defer` or `abstain`. Recheck the inbox after changes. Stale requests cannot authorize work.
+
+This preview uses the local SQLite journal. YAML-only restore excludes consultation history. The operator's identity is unverified and a reply grants no authority, assigns no work and resumes no agent. Expert routing, authenticated decisions, project chat and optional email reminders remain planned.
+
+<details>
+<summary>Engineering roadmap and scope</summary>
+
+The Digital Twin design builds on local static analysis. Dynamic dependencies may be missing. Planned Architecture Guardian rules, Flight Recorder views and reviewed learning will build on local policies and the journal. Signed blueprints, a broader community SDK, tool-specific qualification and specialist graduation remain under development. A tool requests a scoped operation, a skill provides guidance and a harness runs the agent. Installing an extension cannot grant owner approval.
+
+VectorPlane Lab, DeepScan and Brain are separate products. Their optional integrations are planned. This local example uses none of them.
+
+</details>
+
 ### Recovery decisions
 
 | Situation | Next step |
@@ -533,7 +566,7 @@ Open [the sample portal](http://127.0.0.1:4318/). For a project edition, review 
 
 [GitHub Releases](https://github.com/Vector-Plane/vp-squadron/releases) · [Changelog](CHANGELOG.md) · [Release policy](release/policy.json) · [Packaging guide](docs/release-engineering/README.md) · [Validation workflow](.github/workflows/release-validation.yml)
 
-**3.0.0 is the current source version. No public release has been published.** Use the [source build](#build-the-cli) today. The npm package is private. The manual GitHub workflow validates source and development candidates. Signing and publication require separate approval.
+Check [GitHub Releases](https://github.com/Vector-Plane/vp-squadron/releases) for published tags and artifacts. Source versions can differ from released builds. Use the [source build](#build-the-cli) today. The npm package is private. The manual GitHub workflow validates source and development candidates. Signing and publication require separate approval.
 
 | Distribution | Current status | Requirements and limits |
 | --- | --- | --- |
@@ -559,9 +592,11 @@ After reviewing the plan, repeat the chosen command with `--execute`. Use the sa
 
 ```sh
 node release/verify.ts --candidate local-ui --sha256 "$reviewed_digest"
+node release/qualify.ts --candidate local-ui --sha256 "$reviewed_digest"
+node release/ide-plan.ts --candidate local-ui --sha256 "$reviewed_digest"
 ```
 
-Matching bytes establish integrity against the supplied digest. Publisher identity, provenance, license review, native compatibility, revocation checks and qualified acceptance are separate gates. See [Linux observations](docs/release-engineering/evidence.md) and the [distribution report](docs/distribution.md).
+The [IDE plan](docs/release-engineering/ide-plan.md) reports missing integrations and qualification work offline. Matching bytes establish integrity against the supplied digest. Publisher identity, provenance, license review, native compatibility, revocation checks and qualified acceptance are separate gates. See [Linux observations](docs/release-engineering/evidence.md) and the [distribution report](docs/distribution.md).
 
 ### Upgrade and rollback
 
@@ -573,7 +608,9 @@ The [private installer](docs/install-update-uninstall/README.md) accepts the rev
 
 **You choose when to involve an AI assistant.** Moving a Kanban card never sends its contents to a model. You can share an approved task summary manually and keep working in your editor.
 
-The [host scanner](src/hosts/discovery.ts) can look for local commands for Claude Code, Codex, Cursor and Gemini CLI. Finding a command does not establish login, permission or the ability to run a task. GitHub Copilot and Grok are examples of independent tools you can use in the same workflow. Neither has a dedicated connector in this build.
+The [host scanner](src/hosts/discovery.ts) can look for local commands for Claude Code, Codex, Cursor, VS Code, Antigravity (agy) and Gemini CLI. See the [read-only ASK guide](docs/adapters/ask.md) for eligibility and preview controls. Finding a command does not establish login, permission or the ability to run a task. GitHub Copilot and Grok are examples of independent tools you can use in the same workflow. Neither has a dedicated connector in this build.
+
+Run `squadron host discover --dry-run` in an adopted project to preview the local inventory. In the [Workbench](docs/interoperability/README.md#inventory-and-access-changes), use **Installed tools** for installed tools and **Harness** for project test resources. The visible page checks both without launching detected tools. **Refresh inventory** records a private observation after confirmation.
 
 | Component | What you can use today | Boundary |
 | --- | --- | --- |
@@ -611,6 +648,7 @@ Prefix the commands below with `node "$CLI"` or your installed `squadron` comman
 | Plan a graph | `mission simulate --file graph.yaml --dry-run`, `mission plan --mission ID --file graph.yaml` |
 | Track execution | `mission status --mission ID`, `checkpoint list --mission ID`, `events replay --after 0`, `recovery watch --offline --json`, `observe watch` |
 | [Name the squad](docs/workbench/README.md) | `squad show`, `squad set --file squad.yaml --execute`, `squad draw --execute` |
+| [Review the mission inbox](docs/operations/README.md#review-the-mission-inbox) | `mission inbox`, `mission inbox --json` |
 | [Understand and continue a mission](docs/operations/README.md#read-what-happened-in-a-mission) | `mission summary --mission ID`, `mission context --mission ID`, `mission handoff --mission ID`, `mission decide --mission ID --task TASK`, `mission advance --mission ID --execute --wait MINUTES` |
 | [Queue local missions](docs/operations/README.md#command-receipts) | `maestro serve --offline --execute`, `maestro submit --mission ID --offline --execute`, `maestro submit --mission ID --due-at UTC --latest-start UTC --offline --execute`, `maestro doctor --offline` |
 | [Try an agent run (experimental)](docs/adapters/README.md#experimental-agent-runs) | `agents allow`, `agents run --agent claude --file task.md --reach commit`, `agents settle --id ID --budget USD`, `agents clean --id ID`. Each is a preview until you add `--execute`. `agents allow` and `agents settle` then need a terminal and a code that you type. |
@@ -668,3 +706,7 @@ The [VectorPlane Squadron Community License 1.0](LICENSE.md) permits study, modi
 The cover illustration depicts the task room and planning board. VectorPlane reserves its trademark rights. The [tool badges](assets/badges/NOTICE.md) identify independent products. Their owners retain the respective trademarks. Keep the license and attribution notices with redistributed copies.
 
 Copyright © 2026 Sergio D. Storino Junior · [VectorPlane](https://vectorplane.ai) · [Project contacts](GOVERNANCE.md)
+
+See the [engineering handbook](docs/README.md) for the specification, decision, continuity and release guides.
+
+<p><img src="packages/workbench-kit/mark.png" width="24" height="24" alt=""> VectorPlane · All trademark rights reserved.</p>

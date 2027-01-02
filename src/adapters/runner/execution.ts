@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { privateDirectory } from "../../config/local.js";
+import { leakedLogin, type AgentSupervision } from "../../domain/execution.js";
 import { storable, type Data } from "../../domain/record.js";
 import { check, digest } from "../../policies/files.js";
 import { isProtectedFile } from "../../policies/protected.js";
@@ -51,8 +52,14 @@ function readLogin(program: AgentProgram, validUntil: number) {
 }
 
 // Offline and without the login: the installed version must offer every option.
-async function inspectProgram(program: AgentProgram, launch: Launch) {
+async function inspectProgram(
+  program: AgentProgram,
+  launch: Launch,
+  supervision?: AgentSupervision,
+) {
   const common = {
+    signal: supervision?.signal,
+    beforeSpawn: supervision?.beforeSpawn,
     launch,
     environment: program.environment,
     nestedSandbox: program.nestedSandbox,
@@ -60,7 +67,9 @@ async function inspectProgram(program: AgentProgram, launch: Launch) {
     maxOutputBytes: 262144,
   };
   const help = await contained({ ...common, args: program.helpArgs });
+  if (help.startRefusal) return { refusal: help.startRefusal };
   const version = await contained({ ...common, args: ["--version"] });
+  if (version.startRefusal) return { refusal: version.startRefusal };
   if (help.exit !== 0 || version.exit !== 0) return null;
   const offered = new Set(help.stdout.match(/--[a-z][a-z-]*/g));
   return {
@@ -76,15 +85,22 @@ export async function prepare(
   program: AgentProgram,
   launch: Launch,
   wallMs: number,
+  supervision?: AgentSupervision,
 ): Promise<
   | { refusal: string; details?: Data }
   | { refusal: null; version: string; login: Login }
 > {
-  const inspected = await inspectProgram(program, launch);
+  const inspected = await inspectProgram(program, launch, supervision);
   if (!inspected) return { refusal: "PROGRAM_INSPECTION_FAILED" };
+  if (inspected.refusal) return { refusal: inspected.refusal };
   const { missing, version } = inspected;
   if (missing.length)
     return { refusal: "PROGRAM_OPTIONS_MISSING", details: { missing } };
+  try {
+    supervision?.beforeSpawn();
+  } catch {
+    return { refusal: "ADMISSION_UNCONFIRMED" };
+  }
   try {
     // The margin keeps the program from renewing a login it cannot save.
     const login = readLogin(program, Date.now() + wallMs + 600000);
@@ -247,6 +263,7 @@ function advised(
 }
 
 interface Call {
+  authorize?: () => void;
   run: string;
   model: string;
   ceiling: number;
@@ -268,7 +285,7 @@ interface Call {
   // For a run whose result is not a change of the project. It reads the result
   // from the copy, and no diff is kept.
   collect?: (workspace: string) => Collected;
-  signal?: AbortSignal;
+  supervision?: AgentSupervision;
   limits?: Limits;
 }
 // What the journal stores, and what only the caller sees.
@@ -285,6 +302,18 @@ export async function execute(
   call: Call,
 ): Promise<Execution> {
   const { root, directory } = call;
+  // Git and cleanup can catch a denial internally. Never forget one later
+  // in the same mission leg, even if the policy subsequently changes back.
+  let denied = false;
+  const authorize = call.supervision
+    ? () => {
+        check(!denied, "Worktree authorization lost");
+        denied = true;
+        check(call.authorize, "Mission authorization required");
+        call.authorize();
+        denied = false;
+      }
+    : call.authorize;
   const notStarted = (reason: string): Execution => ({
     result: {
       status: "FAILED",
@@ -299,6 +328,7 @@ export async function execute(
   if (!egress) return notStarted("EGRESS_NOT_OPENED");
   let tree: Worktree;
   try {
+    authorize?.();
     privateDirectory(dirname(directory), true);
     // Fails if it is there: a copy never passes from one run to another.
     mkdirSync(directory, { mode: 0o700 });
@@ -313,10 +343,16 @@ export async function execute(
       call.base,
       call.selected,
       call.accepted,
+      authorize,
     );
+    authorize?.();
   } catch {
     await egress.close();
-    return notStarted("WORKTREE_NOT_CREATED");
+    return notStarted(
+      Worktree.leftover(directory)
+        ? "WORKTREE_NOT_REMOVED"
+        : "WORKTREE_NOT_CREATED",
+    );
   }
   const outcome = await contained({
     launch,
@@ -324,7 +360,8 @@ export async function execute(
     environment: program.environment,
     nestedSandbox: program.nestedSandbox,
     egress,
-    signal: call.signal,
+    signal: call.supervision?.signal,
+    beforeSpawn: call.supervision?.beforeSpawn,
     limits: call.limits,
     wallMs: call.wallMs,
     maxOutputBytes: call.maxOutputBytes,
@@ -332,6 +369,9 @@ export async function execute(
     workspace: tree,
     login,
   }).finally(() => egress.close());
+  // No child existed. Preserve the copy and do not run Git or cleanup
+  // under uncertain authority. This reason is ineligible for auto-retry.
+  if (outcome.startRefusal) return notStarted(outcome.startRefusal);
   let report: Report | null = null;
   if (outcome.ended === "EXITED")
     try {
@@ -347,8 +387,19 @@ export async function execute(
   ];
   const leaked = login.secrets.some((s) => said.some((t) => t.includes(s)));
   const finished = outcome.tree === "TERMINATED";
+  // Review can restore permissions and stage changes. If the mission loses
+  // custody, keep the observed cost but withhold any publishable artifact.
+  const mayUseWorkspace = () => {
+    if (!call.supervision) return true;
+    try {
+      authorize?.();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   let review: Review | null = null;
-  if (finished)
+  if (finished && mayUseWorkspace())
     try {
       review = await tree.review(call.paths, login.secrets);
     } catch {
@@ -363,12 +414,31 @@ export async function execute(
     leaked,
   );
   const { collect } = call;
+  const retained = (): Execution => ({
+    result: {
+      ...seen,
+      ...(!leakedLogin(seen) && {
+        status: "INCONCLUSIVE",
+        reason: "WORKTREE_AUTHORITY_UNCONFIRMED",
+      }),
+      changedPaths: null,
+      diffDigest: null,
+      diffBytes: null,
+      network: egress.traffic(),
+      worktreeRemoved: false,
+    },
+    shown: {},
+  });
+  if (collect && !mayUseWorkspace()) return retained();
   const result = collect ? advised(seen, () => collect(tree.path)) : seen;
   const artifact = join(directory, "changes.diff");
   const kept = collect ? null : diff;
-  if (kept)
+  if (kept) {
+    if (!mayUseWorkspace()) return retained();
     writeFileSync(artifact, kept, { flag: "wx", mode: 0o600, flush: true });
+  }
   // Only from a run that the operator will review.
+  if (!mayUseWorkspace()) return retained();
   const lessonProposal =
     call.proposals && result.status === "REVIEW_REQUIRED"
       ? keepProposal(directory, report?.message ?? null)
@@ -376,7 +446,8 @@ export async function execute(
   const cleaned =
     finished &&
     (collect || !unsaved(outcome, review, diff, leaked)) &&
-    Worktree.discard(root, directory);
+    Worktree.discard(root, directory, authorize);
+  if (denied || !mayUseWorkspace()) return retained();
   const unverified =
     cleaned && !review?.scanned && outcome.ended !== "NOT_STARTED";
   return {

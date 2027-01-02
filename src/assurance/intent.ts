@@ -9,7 +9,7 @@ import {
 import { type Data } from "../domain/record.js";
 import { check, digest, pkg, id } from "../policies/files.js";
 import type { Journal } from "../storage/journal.js";
-import { discover } from "../discovery/index.js";
+import { missionSource, requireSource } from "../maestro/source.js";
 import { commit } from "../intelligence/registry.js";
 import { enforce } from "../governance/index.js";
 import {
@@ -351,10 +351,14 @@ interface Edge {
   relation: string;
   basis: string;
 }
-export function relationships(db: Journal) {
-  enforce(db, "inventory", "project");
+export function relationships(db: Journal, binding = requireSource(db, {})) {
   const cached = db.records.get("discovery/inventory.yaml")?.spec;
-  const live = discover(db.root, cached as ReturnType<typeof discover>);
+  const live = missionSource(
+    db,
+    {},
+    cached as ReturnType<typeof missionSource> | undefined,
+    binding,
+  );
   const nodes = new Map<string, Node>(),
     edges: Edge[] = [],
     gaps = new Set<string>();
@@ -525,10 +529,13 @@ export function relationships(db: Journal) {
       removedFiles: live.delta.removed,
     },
   };
+  requireSource(db, {}, binding);
   return { graph, live, old };
 }
 export function traceCommand(db: Journal, cmd: string, o: Data) {
-  const { graph, live, old } = relationships(db);
+  const binding = requireSource(db, {});
+  const authorize = () => requireSource(db, {}, binding);
+  const { graph, live, old } = relationships(db, binding);
   const key = o.path ? "file:" + o.path : o.id;
   if (cmd === "requirements validate")
     return {
@@ -616,7 +623,14 @@ export function traceCommand(db: Journal, cmd: string, o: Data) {
   }
   if (o.execute) {
     enforce(db, "report.write", "impact");
-    commit(db, changes);
+    commit(db, changes, undefined, authorize);
+    try {
+      authorize();
+    } catch {
+      return { status: "RECORDED", sequence: db.seq, withheld: true };
+    }
+  } else {
+    authorize();
   }
   return result;
 }

@@ -7,7 +7,7 @@ import {
 } from "react";
 import { Pagination, usePagination } from "./pagination";
 import { RequestError } from "./service";
-import type { RequestPort } from "./types";
+import { validRevision, type RequestPort } from "./types";
 import {
   deed,
   factsOf,
@@ -29,7 +29,8 @@ import type {
 } from "../../../src/domain/distillation";
 
 type Answer = { status: string; reason?: string; summary?: MissionSummary };
-type Refusal = "POLICY" | "SIZE" | "ORIGIN" | "FAILED" | "RULES";
+type SummaryResponse = { answer: Answer; accessRevision: unknown };
+type Refusal = "POLICY" | "SIZE" | "ORIGIN" | "FAILED" | "RULES" | "ACCESS";
 type Reading = {
   shown?: MissionSummary;
   // A later answer with other content waits until the reader asks for it.
@@ -39,6 +40,8 @@ type Reading = {
   checked?: number;
   // The new text came by itself, because the old one held something withheld now.
   withdrawn?: boolean;
+  // Only the fact that this reader saw Git information survives invalidation.
+  sawGit?: boolean;
 };
 const pauseMs = 30000,
   againMs = 60000;
@@ -55,6 +58,11 @@ const namesCommit = ({ mission, lines }: MissionSummary) =>
     mission.revision,
     ...lines.flatMap((l) => [l.facts.commit, l.facts.base]),
   ].some((v) => typeof v === "string" && v !== "NOT_ALLOWED");
+function forgetSummary(prior: Reading): Reading {
+  return prior.sawGit || (prior.shown && namesCommit(prior.shown))
+    ? { sawGit: true }
+    : {};
+}
 const links = ({ mission: { previous, replacedBy } }: MissionSummary) =>
   previous === null ? replacedBy : [previous, ...replacedBy];
 // Whether the old text holds something that the project withholds in the new
@@ -124,22 +132,30 @@ function read(prior: Reading, { reason, summary }: Answer): Reading {
   const checked = summary.at.sequence;
   const { shown } = prior;
   // What the reader may no longer see does not wait for the button.
-  if (shown && withholds(summary, shown))
+  if (
+    (prior.sawGit && !namesCommit(summary)) ||
+    (shown && withholds(summary, shown))
+  )
     return { shown: summary, checked, withdrawn: true };
   if (shown && guidanceChanged(summary, shown))
     return { shown: summary, checked };
+  // A poll can confirm the same redacted text before the board catches up.
+  // Git redaction preserves the digest, so also check for restored facts.
+  if (
+    prior.withdrawn &&
+    shown &&
+    shown.contentDigest === summary.contentDigest &&
+    !withholds(shown, summary)
+  )
+    return { shown: summary, checked, withdrawn: true };
   return !shown || shown.contentDigest === summary.contentDigest
     ? { shown: summary, checked }
     : { shown, later: summary, checked };
 }
-// An unverified refresh must not leave a previous instruction to resume.
-function fail(prior: Reading, error: unknown): Reading {
+// A failed read cannot confirm access to either version of the summary.
+function fail(error: unknown): Reading {
   const status = error instanceof RequestError ? error.status : undefined;
-  if (status === 403) return { refusal: "POLICY" };
-  if (status === 404) return { refusal: "FAILED" };
-  return prior.shown && !guidance(prior.shown).size
-    ? { shown: prior.shown, checked: prior.checked, refusal: "FAILED" }
-    : { refusal: "FAILED" };
+  return { refusal: status === 403 ? "POLICY" : "FAILED" };
 }
 
 // One mission summary while its row is open. The caller gives a key by mission.
@@ -148,6 +164,8 @@ export function useSummary(
   sequence: number,
   online: boolean,
   request: RequestPort,
+  accessRevision: unknown,
+  resumeAllowed: boolean,
 ) {
   const [reading, set] = useState<Reading>({});
   const [busy, wait] = useState(false),
@@ -160,7 +178,9 @@ export function useSummary(
     const reset = () => {
       active.current = online && !document.hidden ? {} : null;
       set((prior) =>
-        online ? {} : { shown: prior.shown, checked: prior.checked },
+        online || !prior.shown
+          ? forgetSummary(prior)
+          : { shown: prior.shown, checked: prior.checked },
       );
       if (active.current) ask((n) => n + 1);
     };
@@ -171,10 +191,16 @@ export function useSummary(
       document.removeEventListener("visibilitychange", reset);
     };
   }, [mission, online, request]);
+  // A changed grant invalidates both versions, even while offline. Keep the
+  // existing deadline and let an outstanding read finish before polling.
+  useLayoutEffect(() => {
+    if (active.current) active.current = {};
+    set(forgetSummary);
+  }, [accessRevision, resumeAllowed]);
   const moved = reading.checked !== undefined && sequence !== reading.checked;
   useEffect(() => {
     const turn = active.current;
-    if (!turn || !online || busy) return;
+    if (!turn || !online || busy || !validRevision(accessRevision)) return;
     const now = last.current.asked !== asked;
     const due =
       last.current.at + (moved ? pauseMs : againMs) - performance.now();
@@ -188,12 +214,22 @@ export function useSummary(
         // The largest size, so that a long mission is cut as late as possible.
         request("/api/summary?mission=" + mission + "&size=max")
           .then(
-            (answer: Answer) => (p: Reading) => read(p, answer),
-            (error: unknown) => (p: Reading) => fail(p, error),
+            (response: SummaryResponse) => (p: Reading): Reading =>
+              validRevision(accessRevision) &&
+              response?.accessRevision === accessRevision
+                ? read(p, response.answer)
+                : { refusal: "ACCESS" },
+            (error: unknown) => () => fail(error),
           )
           .then((next) => {
             running.current = false;
-            if (turn === active.current && !document.hidden) set(next);
+            if (turn === active.current && !document.hidden)
+              set((prior) => {
+                const result = next(prior);
+                return result.refusal
+                  ? { ...forgetSummary(prior), refusal: result.refusal }
+                  : result;
+              });
             wait(false);
           });
       },
@@ -201,9 +237,21 @@ export function useSummary(
     );
     return () => clearTimeout(id);
     // Each snapshot gives a new chance to a check that a hidden page skipped.
-  }, [mission, sequence, online, request, moved, busy, asked]);
+  }, [
+    mission,
+    sequence,
+    online,
+    request,
+    moved,
+    busy,
+    asked,
+    accessRevision,
+    resumeAllowed,
+  ]);
   return {
-    ...reading,
+    ...(online && !validRevision(accessRevision)
+      ? { refusal: "ACCESS" as const }
+      : reading),
     busy,
     moved,
     check: () => ask((n) => n + 1),
@@ -474,6 +522,10 @@ function Details({ summary: s, pt }: { summary: MissionSummary; pt: boolean }) {
 
 const reasons: Record<Refusal, [en: string, pt: string]> = {
   RULES: unsupportedSummary,
+  ACCESS: [
+    "The summary is unavailable until access can be confirmed.",
+    "O resumo está indisponível até que o acesso seja confirmado.",
+  ],
   POLICY: [
     "Not allowed by the project policy",
     "Não permitido pela política do projeto",
@@ -543,6 +595,7 @@ export function SummaryView({
     "Part of this summary can no longer be shown. This is the new one",
     "Uma parte deste resumo não pode mais ser mostrada. Este é o novo",
   );
+  const notice = problem ?? (later ? changed : withdrawn ? less : null);
   return (
     <div className="mission-summary">
       {shown && (
@@ -565,18 +618,17 @@ export function SummaryView({
       )}
       {!shown && muted}
       <p className="validity" tabIndex={-1} ref={line}>
-        {problem ??
+        {notice ??
           (!shown
-            ? online
-              ? t("Reading the summary…", "Lendo o resumo…")
-              : t("Not read yet", "Ainda não lido")
-            : later
-              ? changed
-              : old
-                ? t("Checked at #", "Conferido em #") + checked
-                : withdrawn
-                  ? less
-                  : t("Summary is current", "Resumo em dia"))}
+            ? !online
+              ? t("Not read yet", "Ainda não lido")
+              : busy
+                ? t("Reading the summary…", "Lendo o resumo…")
+                : t("Waiting for confirmation", "Aguardando confirmação")
+            : !old && t("Summary is current", "Resumo em dia"))}
+        {shown && old && !later && !problem && (
+          <span>{t("Checked at #", "Conferido em #") + checked}</span>
+        )}
         {later ? (
           <button className="plain" onClick={then(renew)}>
             {t("Show the new one", "Mostrar o novo")}
@@ -584,7 +636,7 @@ export function SummaryView({
         ) : (
           online &&
           !busy &&
-          (refusal === "FAILED" || (shown && old)) && (
+          (refusal === "FAILED" || (!refusal && (!shown || old))) && (
             <button className="plain" onClick={then(check)}>
               {refusal
                 ? t("Try again", "Tentar de novo")
@@ -594,7 +646,7 @@ export function SummaryView({
         )}
       </p>
       <span className="unseen" role="status">
-        {problem ?? (later ? changed : withdrawn ? less : "")}
+        {notice}
       </span>
       {shown && <Details summary={shown} pt={pt} />}
     </div>

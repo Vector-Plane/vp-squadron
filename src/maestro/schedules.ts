@@ -1,5 +1,4 @@
 import { simulate } from "../assurance/planning.js";
-import { unresolvedCommands } from "../domain/continuity.js";
 import {
   typedInTerminal,
   unconfirmed,
@@ -13,7 +12,8 @@ import { queueState } from "../recovery/watch.js";
 import { journalCustody } from "../storage/custody.js";
 import type { Journal } from "../storage/journal.js";
 import { limits, type Loop } from "./index.js";
-import { schedules } from "./occurrences.js";
+import { pendingReceipts, previousMission, schedules } from "./occurrences.js";
+import { requireSource } from "./source.js";
 import {
   activated,
   defineSchedule,
@@ -134,6 +134,7 @@ export function scheduleCommand(
         "SCHEDULE_" + next.state,
       );
       try {
+        if (!stops) requireSource(db, { mission: name }, decision);
         db.commit([audit(db, decision), change]);
       } catch (error) {
         // The same error after the commit is about the YAML view only.
@@ -153,6 +154,7 @@ export function scheduleCommand(
   const current = before?.spec as Schedule | undefined;
   if (verb === "plan") {
     check(!current, "Schedule names are not reused. Choose another name");
+    requireSource(db, { mission: name }, decision);
     const { loop = limits, ...graph } = input();
     const next = defineSchedule(
       { ...o, name },
@@ -161,6 +163,7 @@ export function scheduleCommand(
       now,
     );
     const { blockers } = simulate(db, next.graph, next.loop, name);
+    requireSource(db, { mission: name }, decision);
     if (blockers.length) return { status: "BLOCKED", blockers };
     return record(next);
   }
@@ -175,12 +178,21 @@ export function scheduleCommand(
   check(current.state !== "ACTIVE", "This schedule is already active");
   check(intact(current), "The recorded schedule changed. Plan a new one");
   enforce(db, "mission.run", name);
+  requireSource(db, { mission: name }, decision);
   const { last } = current;
-  const state =
-    last &&
-    db.records.get("missions/" + last.mission + "/mission.yaml")?.spec.state;
+  const previous = previousMission(db, current);
+  const state = previous?.spec.state;
+  check(
+    last ? state : current.runs === 0,
+    "Cannot verify the previous occurrence. Review the schedule before activating",
+  );
+  const pending = last ? pendingReceipts(db, last.mission) : [];
+  const failed =
+    state === "BLOCKED" ||
+    ((state === "PLANNING" || state === "FINISHED") && pending.length > 0);
   // Consent covers later instants only. One that was still waiting is over.
-  const waiting = state === "PLANNING" && !last!.notStarted;
+  const waiting =
+    state === "PLANNING" && !failed && !last!.reviewed && !last!.notStarted;
   const next = activated(
     waiting
       ? {
@@ -204,6 +216,19 @@ export function scheduleCommand(
       current.state,
       current.reason,
       current.runs,
+      before?.metadata.version,
+      current.cursor,
+      last,
+      previous?.metadata.version,
+      state,
+      previous?.spec.revision,
+      previous?.spec.fingerprint,
+      pending.map(([path, receipt]) => [
+        path,
+        receipt.metadata.version,
+        receipt.spec.status,
+        receipt.spec.outcome,
+      ]),
       next.policyHash,
       next.custody,
     ]),
@@ -213,9 +238,6 @@ export function scheduleCommand(
     o.confirm === undefined || o.confirm === confirm,
     "Review the preview and repeat its digest",
   );
-  const failed =
-    last &&
-    (state === "BLOCKED" || unresolvedCommands(db.records, last.mission) > 0);
   const outcome = failed
     ? ", failed or uncertain. This marks it as reviewed"
     : waiting
@@ -228,9 +250,12 @@ export function scheduleCommand(
   );
   const open = unconfirmed(screen, o.confirmation);
   if (open) return open;
+  // record rechecks the source and journal head before the atomic commit.
   return record({
     ...next,
-    ...(failed ? { last: { ...next.last!, reviewed: true } } : {}),
+    ...(failed && last
+      ? { last: { due: last.due, mission: last.mission, reviewed: true } }
+      : {}),
     ...typedInTerminal,
   });
 }

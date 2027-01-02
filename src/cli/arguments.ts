@@ -15,6 +15,7 @@ const missionOptions: ReadonlyMap<string, readonly string[]> = new Map([
   ["mission status", []],
   ["mission summary", ["max-bytes", "at", "file", "task"]],
   ["mission context", []],
+  ["mission inbox", []],
   ["mission handoff", ["execute"]],
   ["mission drift", ["execute"]],
   ["mission passport", []],
@@ -69,6 +70,7 @@ function validMissionArgs(
         (!flags.execute && flags.confirm !== undefined))) ||
     (raw === "mission acknowledge" &&
       (!flags.mission || !!flags.execute !== (flags.confirm !== undefined))) ||
+    (raw === "mission inbox" && flags.mission !== undefined) ||
     (raw === "mission summary" && !validSummaryArgs(flags)) ||
     (flags.plan && flags["dry-run"]) ||
     (flags.execute && (flags.plan || flags["dry-run"]))
@@ -457,7 +459,20 @@ export function parseInvocation(argv: string[]) {
       "Use the documented delivery arguments once. See --help.",
     );
 
-  if (/^maestro\b/.test(raw)) {
+  const local = ["target", "offline", "json", "non-interactive"];
+  if (raw === "maestro autoresume") {
+    if (
+      duplicateOption ||
+      positionals.length !== 2 ||
+      (v.mode === undefined && !!v.execute) ||
+      (v.mode !== undefined && v.mode !== "ON" && v.mode !== "OFF") ||
+      (v.target !== undefined && !String(v.target).trim()) ||
+      Object.keys(v).some((k) => ![...local, "mode", "execute"].includes(k))
+    )
+      return rejectArguments(
+        "Use maestro autoresume [--mode ON|OFF [--execute]] once.",
+      );
+  } else if (/^maestro\b/.test(raw)) {
     const job = raw === "maestro submit" || raw === "maestro resume";
     if (
       !/^maestro (serve|status|doctor|submit|resume|pause|drain|stop)$/.test(
@@ -522,7 +537,6 @@ export function parseInvocation(argv: string[]) {
     return rejectArguments(
       "Use --encrypt with backup create, --identity FILE with backup verify, restore or drill, and --output FILE with backup key create.",
     );
-  const local = ["target", "offline", "json", "non-interactive"];
   if (
     v.text !== undefined &&
     (raw !== "knowledge query" ||
@@ -543,8 +557,11 @@ export function parseInvocation(argv: string[]) {
       ))
   )
     return rejectArguments("Use docs rate --id CONSULTATION --useful yes|no.");
-  if (v.mode !== undefined && raw !== "mission autonomy")
-    return rejectArguments("Use --mode with mission autonomy.");
+  if (
+    v.mode !== undefined &&
+    !["mission autonomy", "maestro autoresume"].includes(raw)
+  )
+    return rejectArguments("Use --mode with mission autonomy or maestro autoresume.");
   if (/^lesson\b/.test(raw) && (duplicateOption || !validLessonArgs(raw, v)))
     return rejectArguments(
       "Use the documented lesson arguments once. --confirm DIGEST is optional with lesson approve --execute.",

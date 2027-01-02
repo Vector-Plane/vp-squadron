@@ -124,6 +124,7 @@ export async function generate(
   command: string,
   input: Data | undefined,
   o: Options,
+  source: { authorize: () => void; scan: () => Collection["current"] },
 ) {
   const manifest = db.records.get(paths.manifest)?.spec;
   const checkpoint = db.records.get(paths.checkpoint)?.spec;
@@ -140,6 +141,7 @@ export async function generate(
     manifest as any,
     pending as any,
   );
+  source.authorize();
   if (pending)
     check(
       pending.digest === checkpoint?.digest &&
@@ -210,7 +212,7 @@ export async function generate(
     ];
     if (p.status !== "BLOCKED")
       batch.push(...design(db, p, consult.record.metadata.id));
-    commit(db, batch);
+    commit(db, batch, undefined, source.authorize);
     return result;
   }
   if (
@@ -301,9 +303,16 @@ export async function generate(
         },
         "SCAFFOLD_" + phase,
       );
-    commit(db, [audit(db, guard), executed, checkpointFor("APPLYING")], lease);
+    commit(
+      db,
+      [audit(db, guard), executed, checkpointFor("APPLYING")],
+      lease,
+      source.authorize,
+    );
+    source.authorize();
     const applied = await apply(db.root, p as any, manifest as any, () => {
       db.heartbeat(lease, 30000);
+      source.authorize();
       check(
         enforce(db, "foundry.apply", p.blueprint).policyHash ===
           guard.policyHash,
@@ -318,11 +327,12 @@ export async function generate(
       "SCAFFOLD_INTEGRATED",
     );
     const next = new Map(db.records).set(managed.path, managed.record);
-    const after = collect(db.root, next);
+    const after = collect(db.root, next, source.scan());
     commit(
       db,
       [managed, ...projections(db.root, next, after), checkpointFor("APPLIED")],
       lease,
+      source.authorize,
     );
     return { ...applied, review: "BLOCKED", verification: "NOT_EXECUTED" };
   } finally {

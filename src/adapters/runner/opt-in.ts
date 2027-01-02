@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
@@ -13,8 +13,13 @@ import {
   type ChatClient,
 } from "../../domain/chat.js";
 import { agentOptIn as optInFile } from "../../domain/execution.js";
-import { load, type Data } from "../../domain/record.js";
-import { digest, safe } from "../../policies/files.js";
+import { loadBytes, type Data } from "../../domain/record.js";
+import {
+  digest,
+  readBounded,
+  safe,
+  unchangedFile,
+} from "../../policies/files.js";
 import { isProtected } from "../../policies/protected.js";
 import { boundaries, type AgentProgram } from "./programs.js";
 
@@ -138,11 +143,18 @@ export const noJournalText = {
 export const micro = (value: number) => Math.round(value * 1e6);
 
 // Returns the limits that the project states, or the reason to refuse them.
-export function optIn(root: string): OptIn | string {
+export function optIn(root: string, authorize?: () => void): OptIn | string {
   const file = safe(root, optInFile);
   if (!existsSync(file)) return "PROJECT_OPT_IN_MISSING";
-  const stat = lstatSync(file);
-  if (stat.uid !== process.getuid?.() || stat.mode & 0o022)
+  const stat = lstatSync(file, { bigint: true });
+  const uid = process.getuid?.();
+  if (
+    uid === undefined ||
+    stat.uid !== BigInt(uid) ||
+    stat.mode & 0o022n ||
+    !stat.isFile() ||
+    stat.nlink !== 1n
+  )
     return "PROJECT_OPT_IN_UNTRUSTED";
   // Early refusals only. The operator consent outside the project is what stops
   // a cloned repository from authorizing spending.
@@ -152,6 +164,7 @@ export function optIn(root: string): OptIn | string {
     )
   )
     return "PROJECT_STATE_FROM_REPOSITORY";
+  authorize?.();
   const listed = spawnSync(
     "/usr/bin/git",
     ["ls-files", "--stage", "-z", "--", ".squadron"],
@@ -161,6 +174,7 @@ export function optIn(root: string): OptIn | string {
       env: { PATH: "/usr/bin:/bin", GIT_OPTIONAL_LOCKS: "0" },
     },
   );
+  authorize?.();
   if (
     listed.status !== 0 ||
     listed.stdout
@@ -171,7 +185,9 @@ export function optIn(root: string): OptIn | string {
       )
   )
     return "PROJECT_OPT_IN_TRACKED_OR_NO_REPOSITORY";
-  const value = load(file);
+  // Consent covers the exact bytes interpreted below, even during a rewrite.
+  const bytes = readBounded(file, 16_000_000, stat);
+  const value = loadBytes(bytes);
   if (!optInSchema(value)) return "PROJECT_OPT_IN_INVALID";
   const v = value as Data;
   const { checks, dependencies } = v;
@@ -179,6 +195,13 @@ export function optIn(root: string): OptIn | string {
   if (!delivery && (checks ?? dependencies)) return "PROJECT_OPT_IN_INVALID";
   if (!v.enabled) return "PROJECT_OPT_IN_DISABLED";
   const { chat, ...agents } = v.agents;
+  if (
+    !unchangedFile(
+      stat,
+      lstatSync(file, { bigint: true, throwIfNoEntry: false }),
+    )
+  )
+    return "PROJECT_OPT_IN_UNTRUSTED";
   return {
     ...(v as Pick<
       OptIn,
@@ -194,7 +217,7 @@ export function optIn(root: string): OptIn | string {
     delivery,
     totalMicroUsd: micro(v.totalUsd),
     perCallMicroUsd: micro(v.perCallUsd),
-    digest: digest(readFileSync(file)),
+    digest: digest(bytes),
   };
 }
 

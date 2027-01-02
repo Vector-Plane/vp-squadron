@@ -78,7 +78,15 @@ export function missionPassport(db: MissionJournal, mission: string) {
         t.actual === undefined ? null : hash([t.expected, t.actual]),
     };
   });
-  const current = discover(db.root, undefined, { skipNestedProjects: true });
+  const beforeGit = () => {
+    db.current();
+    requireAccess("inventory", mission);
+    requireAccess("git.read", "repository");
+  };
+  const current = discover(db.root, undefined, {
+    skipNestedProjects: true,
+    beforeGit,
+  });
   const target = {
     revision: revision(planned.revision),
     fingerprint: sha256(planned.fingerprint),
@@ -190,6 +198,7 @@ export function missionPassport(db: MissionJournal, mission: string) {
     delivery: "NOT_AUTHORIZED",
     externalEffects: "UNKNOWN",
   };
+  beforeGit();
   return {
     status: "OBSERVED",
     readOnly: true,

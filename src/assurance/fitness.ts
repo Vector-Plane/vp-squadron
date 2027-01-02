@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import ts from "typescript";
 import { discover, read } from "../discovery/index.js";
 import { safeLabel } from "../discovery/analyze.js";
+import { SourceDenied } from "../governance/index.js";
 import { digest, target } from "../policies/files.js";
 
 const version = "architecture-fitness/3";
@@ -109,8 +110,8 @@ function directLoader(expression: ts.Expression) {
   return ts.isStringLiteralLike(key) && key.text === "require";
 }
 
-function inspect(root: string) {
-  const snapshot = discover(root, undefined, { skipNestedProjects: true });
+function inspect(root: string, beforeGit?: () => void) {
+  const snapshot = discover(root, undefined, { skipNestedProjects: true, beforeGit });
   const files = snapshot.files
     .filter((f) => f.analysis === "AST" && /^(src|plugins)\//.test(f.path))
     .map(({ path, sha256 }) => ({ path, sha256 }));
@@ -254,14 +255,16 @@ function inspect(root: string) {
   };
 }
 
-export function architectureFitness(root: string) {
+export function architectureFitness(root: string, beforeGit?: () => void) {
   try {
-    return inspect(target(root));
-  } catch {
+    const result = inspect(target(root), beforeGit);
+    beforeGit?.();
+    return result;
+  } catch (error) {
     return {
       version,
       status: "BLOCKED",
-      reason: "DISCOVERY_OR_ANALYSIS_UNAVAILABLE",
+      reason: error instanceof SourceDenied ? "POLICY_DENIED" : "DISCOVERY_OR_ANALYSIS_UNAVAILABLE",
     };
   }
 }

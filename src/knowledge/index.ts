@@ -13,18 +13,27 @@ import {
   type Kind,
 } from "./search.js";
 import { standing, workingFiles } from "./lessons.js";
-import { discover } from "../discovery/index.js";
+import { missionSource, requireSource } from "../maestro/source.js";
+import { withheld } from "../governance/index.js";
 import { snapshot } from "../runbook/index.js";
 import type { Journal } from "../storage/journal.js";
-export function recognize(db: Journal, incremental: boolean) {
-  const before = db.records.get(snapshot)?.spec;
-  const report = discover(
-    db.root,
-    incremental ? (before as ReturnType<typeof discover>) : undefined,
+function inventory(db: Journal, incremental: boolean) {
+  const binding = requireSource(db, {});
+  const before = incremental ? db.records.get(snapshot)?.spec : undefined;
+  const report = missionSource(
+    db,
+    {},
+    before as ReturnType<typeof missionSource> | undefined,
+    binding,
   );
-  const { fingerprint, revision, coverage, delta, gate } = report;
   const registry = collect(db.root, db.records, report);
-  commit(db, [
+  requireSource(db, {}, binding);
+  return { registry, binding };
+}
+export function recognize(db: Journal, incremental: boolean) {
+  const { registry, binding } = inventory(db, incremental);
+  const { fingerprint, revision, coverage, delta, gate } = registry.current;
+  const batch = [
     ...projections(db.root, db.records, registry),
     db.change("knowledge/source.yaml", "Knowledge", "source-map", {
       scope: "project",
@@ -36,10 +45,20 @@ export function recognize(db: Journal, incremental: boolean) {
       revision,
       summary: JSON.stringify(coverage),
     }),
-  ]);
+  ];
+  commit(db, batch, undefined, () => requireSource(db, {}, binding));
+  // The journal has already accepted the discovery. A later loss of access
+  // withholds the revision without suggesting that the write failed.
+  let shown = withheld;
+  try {
+    requireSource(db, {}, binding);
+    shown = revision;
+  } catch {
+    // The original revision stays in the recorded inventory.
+  }
   return {
     fingerprint,
-    revision,
+    revision: shown,
     coverage,
     delta,
     gate,
@@ -57,20 +76,23 @@ export function find(db: Journal, query: string, kind?: string) {
     p.kind === "Knowledge" ? { ...p, state: standing(db, p.origin, files) } : p,
   );
   // Recheck the installed references. A recorded verification may have expired.
-  if (kind === undefined || kind === "Documentation")
-    passages.push(...sourcePassages(collect(db.root, db.records).sources));
-  return search(
+  const live =
+    kind === undefined || kind === "Documentation" ? inventory(db, true) : undefined;
+  if (live) passages.push(...sourcePassages(live.registry.sources));
+  const result = search(
     kind === undefined ? passages : passages.filter((p) => p.kind === kind),
     query,
   );
+  if (live) requireSource(db, {}, live.binding);
+  return result;
 }
 export function recall(db: Journal, scope: string) {
-  const c = collect(db.root, db.records);
+  const { registry: c, binding } = inventory(db, true);
   const { fingerprint } = c.current;
   const validHashes = new Map(
     c.sources.filter(usable).map((s) => [s.id, s.contentHash]),
   );
-  return [...db.records.values()]
+  const result = [...db.records.values()]
     .filter(
       (r) =>
         r.kind === "Knowledge" &&
@@ -94,4 +116,6 @@ export function recall(db: Journal, scope: string) {
             },
           },
     );
+  requireSource(db, {}, binding);
+  return result;
 }

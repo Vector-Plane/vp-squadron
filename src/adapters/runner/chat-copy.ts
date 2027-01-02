@@ -118,7 +118,9 @@ export function buildCopy(
   selected: string[],
   tools: ChatTools,
   text: string,
+  authorize: () => void,
 ) {
+  authorize();
   const draft = join(directory, preparing);
   const repository = join(directory, "repository");
   privateDirectory(dirname(directory), true);
@@ -126,11 +128,19 @@ export function buildCopy(
   for (const left of [draft, repository])
     rmSync(left, { recursive: true, force: true });
   mkdirSync(draft, { mode: 0o700 });
-  const source = new PrivateRepository(root, repository, base, draft);
+  const source = new PrivateRepository(
+    root,
+    repository,
+    base,
+    draft,
+    authorize,
+  );
   for (const diff of accepted)
     check(source.add(diff), "Accepted diff does not apply");
   source.checkout(selected);
+  authorize();
   place(directory, draft, tools.path, text);
   rmSync(repository, { recursive: true, force: true });
+  authorize();
   renameSync(draft, copyOf(directory));
 }

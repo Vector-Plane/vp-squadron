@@ -102,6 +102,9 @@ cd into the approved workspace first. --target must be an existing descendant or
   spec validate [--strict]             adr list
   mission plan [--file graph.yaml]     mission run|pause|resume|status [--mission demo]
   mission pause --cancel-agents        end a running agent call. Its cost can stay unknown
+  mission inbox [--json]
+    List up to 50 items that need your attention across permitted missions.
+    Use the command on a card to inspect it. The list records no decision.
   mission decide --mission ID --task TASK [--answer KEY [--reason TEXT] --digest SHA256 --execute]
     Show or answer what a held task waits for. If eligible, use mission resume
     unless a mission advance with --wait is open. With reject or retry of a diff, --reason
@@ -210,8 +213,13 @@ cd into the approved workspace first. --target must be an existing descendant or
   schedule list                         state, next dates and skipped starts
     Runs only while maestro serve is running. A missed start never runs late.
   maestro doctor --offline              inspect timing and required intervention
-  maestro drain --offline --execute     finish current work and retain queue for restart
-  maestro pause|stop --offline --execute   pause current work or cancel queue and drain
+  maestro drain --offline --execute     finish current work, keep the queue and end the service
+  maestro pause --offline --execute     pause current work and keep the service running
+  maestro stop --offline --execute      pause current work, cancel the queue and end the service
+    Ctrl+C or SIGTERM stops the service, pauses current work and keeps the queue.
+  maestro autoresume [--mode ON|OFF] [--execute]
+    Show or preview the shutdown recovery setting. The default is OFF.
+    ON requires a typed code in a terminal. OFF requires no code.
   observe review [--offline]            SPEC and ADR reference gaps, no approval
   observe timeline|trace   budget status|forecast    conformance catalog|run|report
   Use --execute only for reviewed operations. It cannot grant restricted authority.

@@ -1,16 +1,45 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import type { PlanningView, ItemView } from "../../../src/planning/contracts";
 import { locale } from "./labels";
 import { Editor, editorTitle, type Draft } from "./editor";
+import { useTyped, type Fields } from "../app/typed";
+import { validRevision } from "../app/types";
 import { Agile } from "./sprints";
 import css from "./planning.module.css";
 
 import { Drawer } from "../app/drawer";
 import { ItemRow, ItemHistory, Mark, Page, lanes, Activity } from "./rows";
 
+// An open form without the project data: what it changes and what was typed.
+type Open = Pick<Draft, "action" | "sequence"> & {
+  item?: string;
+  sprint?: string;
+  typed: Fields;
+};
+function openOf(draft: Draft, typed: Fields): Open {
+  return {
+    action: draft.action,
+    sequence: draft.sequence,
+    item: draft.item?.key,
+    sprint: draft.sprint?.key,
+    typed,
+  };
+}
+
+function onBoard(open: Open, board: PlanningView): Draft | undefined {
+  if (!board.writable) return;
+  const item = board.items.find((i) => i.key === open.item);
+  const sprint = board.sprints.find((s) => s.key === open.sprint);
+  if (open.action === "edit" && !item?.editable) return;
+  if (open.action === "move" && !item?.allowed.length) return;
+  if (open.action === "retro" && !sprint) return;
+  return { ...open, item, sprint };
+}
+
 type Props = {
   agile: boolean;
+  state: { accessRevision?: string };
   pt: boolean;
   query: string;
   sequence: number;
@@ -25,6 +54,7 @@ export default function Planning(props: Props) {
 
 function PlanningPage({
   agile,
+  state: { accessRevision },
   pt,
   query,
   sequence,
@@ -32,11 +62,22 @@ function PlanningPage({
   refresh,
   readOnly,
 }: Props) {
-  const [view, setView] = useState<PlanningView>();
+  const [board, setBoard] = useState<{
+    view: PlanningView;
+    accessRevision?: string;
+    readOnly: boolean;
+  }>();
+  // A policy change need not advance the project journal.
+  const view = board?.accessRevision === accessRevision ? board?.view : undefined;
   const [revision, update] = useState(0);
   const [lost, disconnect] = useState(false);
   const [busy, working] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
+  const kept = useTyped(agile ? "agile" : "pipeline", (): Open | undefined =>
+    waiting.current,
+  );
+  // Only field edits and the original target survive an unavailable board.
+  const waiting = useRef(kept);
   const [draft, setDraft] = useState<Draft>();
   const [problem, report] = useState("");
   const [receipt, record] = useState<number>();
@@ -44,20 +85,35 @@ function PlanningPage({
   const [stage, filter] = useState("");
   const [selected, inspect] = useState<string>();
   const { t, name } = locale(pt);
+  useLayoutEffect(() => {
+    // An immediate switch back must wait for a fresh board. The field edits
+    // are already in waiting, independent of the mounted editor.
+    if (readOnly) {
+      setDraft(undefined);
+      setBoard((current) =>
+        current && !current.readOnly ? { ...current, readOnly: true } : current,
+      );
+    }
+  }, [readOnly]);
   useEffect(() => {
     let active = true;
     request(path)
-      .then((value) => {
+      .then(({ answer: value, accessRevision: observed }) => {
         if (!active) return;
-        if (value?.version !== 1) throw Error();
-        if (!value.writable) setDraft(undefined);
-        setView(value);
+        if (
+          value?.version !== 1 ||
+          !validRevision(accessRevision) ||
+          observed !== accessRevision
+        ) throw Error();
+        setBoard({ view: value, accessRevision, readOnly });
         disconnect(false);
+        const open = waiting.current;
+        setDraft(open && !readOnly ? onBoard(open, value) : undefined);
       })
       .catch(() => {
         if (active) {
           disconnect(true);
-          setView(undefined);
+          setBoard(undefined);
           inspect(undefined);
           setDraft(undefined);
         }
@@ -65,7 +121,7 @@ function PlanningPage({
     return () => {
       active = false;
     };
-  }, [request, sequence, revision]);
+  }, [request, sequence, revision, readOnly, accessRevision]);
   function reload() {
     update((v) => v + 1);
   }
@@ -85,19 +141,26 @@ function PlanningPage({
         )}
       </section>
     );
-  const writable = view.writable && !readOnly;
+  const writable = view.writable && !readOnly && board?.readOnly === false;
   const stale =
     (!!draft && draft.sequence !== view.sequence) ||
     sequence > view.sequence ||
     (receipt ?? 0) > view.sequence;
   const open = (d: Omit<Draft, "sequence">) => {
+    if (!writable) return;
     opener.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
     inspect(undefined);
     report("");
-    setDraft({ ...d, sequence: view.sequence });
+    const next = { ...d, sequence: view.sequence };
+    waiting.current = openOf(next, []);
+    setDraft(next);
+  };
+  const dismiss = () => {
+    waiting.current = undefined;
+    setDraft(undefined);
   };
   const save = async (body: Record<string, unknown>) => {
     if (!writable || !draft || busy || stale) return;
@@ -120,7 +183,7 @@ function PlanningPage({
         sequence: draft.sequence,
       });
       if (result?.status !== "RECORDED") throw Error();
-      setDraft(undefined);
+      dismiss();
       record(result.sequence);
       reload();
       refresh();
@@ -379,12 +442,12 @@ function PlanningPage({
           <ItemHistory item={active} view={view} pt={pt} />
         </Drawer>
       )}
-      {view.writable && draft && (
+      {writable && draft && (
         <Drawer
           trigger={opener.current}
           title={editorTitle(draft, pt)}
           close={() => {
-            if (!busy) setDraft(undefined);
+            if (!busy) dismiss();
           }}
           pt={pt}
         >
@@ -397,8 +460,11 @@ function PlanningPage({
               stale: stale || readOnly,
               pending: busy,
               problem,
+              onEdit: (fields: Fields) => {
+                waiting.current = openOf(draft, fields);
+              },
             }}
-            cancel={() => setDraft(undefined)}
+            cancel={dismiss}
           />
         </Drawer>
       )}

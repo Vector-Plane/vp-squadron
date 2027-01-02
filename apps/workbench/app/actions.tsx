@@ -1,20 +1,24 @@
 "use client";
 import {
-  useCallback,
   useEffect,
-  useRef,
-  useState,
+  type ChangeEvent,
   type FormEvent,
   type ReactNode,
 } from "react";
+import {
+  none,
+  useDesk,
+  type Action,
+  type Desk,
+  type Pending,
+  type Result,
+} from "./desk";
 import { Drawer } from "./drawer";
 import { human } from "./labels";
-import { refusal } from "./refusals";
+import { knownRefusal, plainReason, refusal } from "./refusals";
 import { RequestError } from "./service";
 import { when, type Mission, type RequestPort, type View } from "./types";
 
-export type Action =
-  "refresh" | "plan" | "run" | "resume" | "pause" | "acknowledge" | "handoff";
 const texts: Record<Action, [string, string, string, string]> = {
   refresh: [
     "Refresh inventory",
@@ -76,8 +80,6 @@ const done = [
   "SUSPENDED",
 ];
 const refused = ["BLOCKED", "FAILED", "REJECTED", "REVIEW_REQUIRED"];
-type Outcome = { text: string; failed: boolean; at?: string; old?: boolean };
-const none: Outcome = { text: "", failed: false };
 // The title of an action, as its button shows it.
 export const title = (name: string, pt: boolean) =>
   Object.hasOwn(texts, name) ? texts[name as Action][pt ? 1 : 0] : name;
@@ -89,12 +91,84 @@ function next(m: Mission): Action | undefined {
   if (m.state === "PLANNING") return "run";
   return c.resumeRefusal === null ? "resume" : undefined;
 }
+// Made apart from the page, so that a command under way keeps none of its data.
+function wordsFor(action: Action, pt: boolean) {
+  const t = (en: string, br: string) => (pt ? br : en);
+  const check = t(
+    "Check the journal before repeating an action.",
+    "Consulte o histórico antes de repetir uma ação.",
+  );
+  const why = (error: unknown) => (error instanceof Error ? error.message : "");
+  const code = (error: unknown) =>
+    error instanceof RequestError ? error.status : undefined;
+  return {
+    answer(result: Result) {
+      const status = String(result?.status ?? "");
+      const known = done.includes(status) || refused.includes(status);
+      return {
+        text: [
+          title(action, pt),
+          known
+            ? human(status, pt)
+            : t(
+                "The service gave no clear result.",
+                "O serviço não deu um resultado claro.",
+              ) +
+              " " +
+              check,
+          action === "handoff" &&
+            typeof result?.file === "string" &&
+            /^\.squadron\/center-[a-f0-9]{32}\.yaml$/.test(result.file) &&
+            result.file,
+          Number.isSafeInteger(result?.sequence) && "#" + result.sequence,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        failed: !done.includes(status),
+      };
+    },
+    // Only a panel with a field has something to keep. An answer lost on the way
+    // or unreadable, an ended session, another page or another open panel
+    // leaves only the line.
+    failure(error: unknown, stays: boolean, trusted: boolean) {
+      const status = code(error) ?? 0;
+      const reason = why(error);
+      if (stays && status === 409 && !knownRefusal(reason)) return;
+      // Only explicit refusals before any effect can reopen an editable draft.
+      if (
+        stays &&
+        status === 409 &&
+        (reason === "Journal changed. Refresh before acting." ||
+          (action === "plan" && reason === "Mission already planned.") ||
+          (action === "acknowledge" &&
+            [
+              "The reason looks like a credential. Nothing was recorded.",
+              "Use a reason of one line, up to 200 characters.",
+              "A mission is running. Wait for it to finish, then mark this failure again.",
+            ].includes(reason)))
+      )
+        return;
+      return (reason ? refusal(reason, pt, code(error), trusted) + " " : "") + check;
+    },
+    again: (error: unknown, trusted: boolean) => {
+      const reason = why(error);
+      return knownRefusal(reason)
+        ? { refusal: reason, code: code(error) }
+        : {
+            inert: true as const,
+            refusal: trusted && !pt ? plainReason(reason) : undefined,
+            code: 409,
+          };
+    },
+  };
+}
 export function useActions({
   state,
   pt,
   readOnly,
   lost,
   withheld,
+  desk,
   request,
   refresh,
 }: {
@@ -103,34 +177,37 @@ export function useActions({
   readOnly: boolean;
   lost: boolean;
   withheld: boolean;
+  desk: Desk;
   request: RequestPort;
   refresh: () => void;
 }): Actions {
-  const [pending, review] = useState<{
-    action: Action;
-    mission?: string;
-    failure?: string;
-    sequence: number;
-    id: string;
-    // After a refusal the panel opens again with its reason and the typed text.
-    refusal?: string;
-    code?: number;
-    typed?: string;
-  }>();
-  const [acting, wait] = useState(false),
-    [outcome, report] = useState(none);
-  const sent = useRef(false),
-    visit = useRef(0);
-  const finish = useCallback(
-    (text: string, failed: boolean) =>
-      report({ text, failed, at: new Date().toISOString() }),
-    [],
-  );
-  const tell = useCallback((text: string) => finish(text, true), [finish]);
+  const { pending: held, acting, outcome } = useDesk(desk),
+    { review } = desk;
+  // A mark needs the failure that the panel showed.
+  const matches =
+    held?.action === "acknowledge" &&
+    !withheld &&
+    state.permissions.acknowledge === true &&
+    held.failure &&
+    /^[a-f0-9]{64}$/.test(held.failure)
+      ? state.missions.filter(
+          (m) =>
+            m.state === "BLOCKED" &&
+            (!held.mission || m.id === held.mission) &&
+            m.failure?.digest === held.failure &&
+            m.failure?.seen === null,
+        )
+      : [];
+  const marked = held?.action === "acknowledge"
+    ? (matches.length === 1 ? matches[0].id : undefined)
+    : held?.mission;
+  const pending: Pending | undefined = held && { ...held, mission: marked },
+    lacking = held?.action === "acknowledge" && !marked;
   // A result from before the service was lost stays, marked as earlier.
   useEffect(() => {
-    if (lost) report((o) => (o.at ? { ...o, old: true } : o));
-  }, [lost]);
+    const { outcome } = desk.now();
+    if (lost && outcome.at) desk.set({ outcome: { ...outcome, old: true } });
+  }, [lost, desk]);
   const t = (en: string, br: string) => (pt ? br : en);
   const name = (action: Action) => texts[action][pt ? 1 : 0];
   // A running mission holds the other actions, but it can still be paused.
@@ -139,7 +216,7 @@ export function useActions({
       ? mission?.resumeAllowed === true && next(mission) === "resume"
       : state.permissions[action] === true;
   const free = (action: Action, mission?: Mission) =>
-    !readOnly &&
+    !readOnly && !withheld &&
     permitted(action, mission) &&
     (!acting || action === "pause");
   const selected = pending?.mission
@@ -147,15 +224,16 @@ export function useActions({
     : undefined;
   const valid =
     !!pending &&
+    !pending.inert &&
+    !lacking &&
     free(pending.action, selected) &&
     pending.sequence === state.sequence;
   const close = () => review(undefined);
-  // The panel that is open when an answer arrives, not when it was asked for.
-  const panel = useRef(false);
-  panel.current = !!pending;
   // Only a panel with a field can go on after a change, with the typed text.
   const renewable =
     !!pending &&
+    !pending.inert &&
+    !lacking &&
     ["plan", "acknowledge"].includes(pending.action) &&
     free(pending.action) &&
     pending.sequence !== state.sequence;
@@ -182,16 +260,18 @@ export function useActions({
         }
         aria-label={mission && name(action) + " " + mission.id}
         onClick={() => {
-          sent.current = false;
-          report(none);
-          review({
-            action,
-            sequence: state.sequence,
-            id: crypto.randomUUID(),
-            mission: mission?.id,
-            ...(action === "acknowledge"
-              ? { failure: mission?.failure?.digest }
-              : {}),
+          desk.set({
+            outcome: none,
+            pending: {
+              action,
+              sequence: state.sequence,
+              id: crypto.randomUUID(),
+              typed: "",
+              mission: mission?.id,
+              ...(action === "acknowledge"
+                ? { failure: mission?.failure?.digest }
+                : {}),
+            },
           });
         }}
       >
@@ -199,87 +279,34 @@ export function useActions({
       </button>
     );
   }
-  async function apply(event: FormEvent<HTMLFormElement>) {
+  function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!pending || !valid || sent.current) return;
-    sent.current = true;
-    const form = new FormData(event.currentTarget);
-    const command = { ...pending };
-    if (command.action === "plan")
-      command.mission = String(form.get("mission"));
-    const reason = String(form.get("reason") ?? "").trim();
-    const typed = command.action === "plan" ? command.mission : reason;
-    const here = visit.current;
-    const owns = command.action !== "pause";
-    const check = t(
-      "Check the journal before repeating an action.",
-      "Consulte o histórico antes de repetir uma ação.",
-    );
-    close();
-    if (owns) wait(true);
-    report({
-      text: t(
-        "Checking policy and journal sequence…",
-        "Conferindo política e sequência do histórico…",
-      ),
-      failed: false,
+    // A second press finds another panel, or none.
+    if (!pending || !valid || desk.now().pending !== held) return;
+    desk.set({
+      pending: undefined,
+      outcome: {
+        text: t(
+          "Checking policy and journal sequence…",
+          "Conferindo política e sequência do histórico…",
+        ),
+        failed: false,
+      },
     });
-    try {
-      const result = await request("/api/action", {
-        ...{ action: command.action, mission: command.mission },
-        ...{ failure: command.failure, sequence: command.sequence },
-        id: command.id,
-        ...(reason ? { reason } : {}),
-      });
-      const status = String(result?.status ?? "");
-      const known = done.includes(status) || refused.includes(status);
-      finish(
-        [
-          name(command.action),
-          known
-            ? human(status, pt)
-            : t(
-                "The service gave no clear result.",
-                "O serviço não deu um resultado claro.",
-              ) +
-              " " +
-              check,
-          result?.file,
-          Number.isSafeInteger(result?.sequence) && "#" + result.sequence,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        !done.includes(status),
-      );
-    } catch (error) {
-      const why = error instanceof Error ? error.message : "";
-      const code = error instanceof RequestError ? error.status : undefined;
-      // Only a panel with a field has something to keep. An answer lost on the
-      // way or unreadable, an ended session, another page or another open panel
-      // leaves only the line.
-      if (
-        typed &&
-        here === visit.current &&
-        error instanceof RequestError &&
-        !panel.current &&
-        (error.status ?? 0) >= 400 &&
-        error.status !== 401
-      ) {
-        sent.current = false;
-        report(none);
-        review({
-          ...pending,
-          id: crypto.randomUUID(),
-          refusal: why,
-          code,
-          typed,
-        });
-      } else finish((why ? refusal(why, pt, code) + " " : "") + check, true);
-    } finally {
-      if (owns) wait(false);
-      refresh();
-    }
+    desk
+      .send(
+        { ...pending, typed: pending.typed.trim() },
+        request,
+        wordsFor(pending.action, pt),
+      )
+      .finally(refresh);
   }
+  const field = pending && {
+    value: pending.typed,
+    onChange: (e: ChangeEvent<HTMLInputElement>) =>
+      review({ ...held!, typed: e.target.value }),
+    autoComplete: "off",
+  };
   const view = (
     <>
       <div
@@ -302,26 +329,27 @@ export function useActions({
             <p>{texts[pending.action][pt ? 3 : 2]}</p>
             {!withheld && (
               <p>
-                <strong>{pending.mission ?? state.project.id}</strong> · #
-                {pending.sequence}
+                <strong>
+                  {pending.mission ?? (lacking ? "—" : state.project.id)}
+                </strong>{" "}
+                · #{pending.sequence}
               </p>
             )}
-            {pending.refusal && (
+            {(pending.refusal || pending.inert) && (
               <p role="alert">
                 {t("The service refused. ", "O serviço recusou. ") +
-                  refusal(pending.refusal, pt, pending.code)}
+                  refusal(pending.refusal ?? "", pt, pending.code, !withheld)}
               </p>
             )}
             {pending.action === "plan" && (
               <label>
                 {t("Mission ID", "ID da missão")}
                 <input
+                  {...field}
                   name="mission"
-                  defaultValue={pending.typed}
                   required
                   maxLength={32}
                   pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,31}"
-                  autoComplete="off"
                 />
               </label>
             )}
@@ -329,10 +357,9 @@ export function useActions({
               <label>
                 {t("Reason (optional)", "Motivo (opcional)")}
                 <input
+                  {...field}
                   name="reason"
-                  defaultValue={pending.typed}
                   maxLength={200}
-                  autoComplete="off"
                   aria-describedby="reason-hint"
                 />
                 <small id="reason-hint">
@@ -345,26 +372,33 @@ export function useActions({
             )}
             {!valid && (
               <p role="alert">
-                {renewable
+                {pending.inert
                   ? t(
-                      "The project changed since this panel opened. Review it again to confirm.",
-                      "O projeto mudou desde que este painel abriu. Revise de novo para confirmar.",
+                      "Close this panel and check the journal before taking another action.",
+                      "Feche este painel e confira o histórico antes de tomar outra ação.",
                     )
-                  : lost
+                  : renewable
                     ? t(
-                        "This page is not updated now. Wait here and confirm when it is.",
-                        "Esta tela não está atualizada agora. Espere aqui e confirme quando ela voltar.",
+                        "The project changed since this panel opened. Review it again to confirm.",
+                        "O projeto mudou desde que este painel abriu. Revise de novo para confirmar.",
                       )
-                    : t(
-                        "Local state or access changed. Close this panel and review the current action.",
-                        "O estado local ou o acesso mudou. Feche este painel e revise a ação atual.",
-                      )}
+                    : lost
+                      ? t(
+                          "This page is not updated now. Wait here and confirm when it is.",
+                          "Esta tela não está atualizada agora. Espere aqui e confirme quando ela voltar.",
+                        )
+                      : t(
+                          "Local state or access changed. Close this panel and review the current action.",
+                          "O estado local ou o acesso mudou. Feche este painel e revise a ação atual.",
+                        )}
               </p>
             )}
             <div className="row tools">
-              <button className="primary" disabled={!valid}>
-                {t("Confirm", "Confirmar")}
-              </button>
+              {!pending.inert && (
+                <button className="primary" disabled={!valid}>
+                  {t("Confirm", "Confirmar")}
+                </button>
+              )}
               {renewable && (
                 <button
                   type="button"
@@ -400,13 +434,8 @@ export function useActions({
         </div>
       );
     },
-    tell,
-    // Another page starts clean. A command that still runs keeps its line.
-    leave: () => {
-      visit.current++;
-      close();
-      if (!acting) report(none);
-    },
+    tell: (text) => desk.finish(text, true),
+    leave: desk.leave,
     view,
   };
 }

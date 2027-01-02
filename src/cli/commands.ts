@@ -109,6 +109,7 @@ export async function main() {
   let c: ReturnType<typeof currentSettings>;
   const decision = command.startsWith("decision ");
   const supervisor = command.startsWith("maestro ");
+  const autoresume = command === "maestro autoresume";
   try {
     pin = rawHash();
     c = currentSettings();
@@ -175,7 +176,7 @@ export async function main() {
   const custody = importCustody(root);
   if (custody && (supervisor || (decision && v.execute)))
     return refusal(custody);
-  if (supervisor) {
+  if (supervisor && !autoresume) {
     if (selected?.profile === "CI_CD") return unavailable(command);
     const verb = invocation.positionals[1];
     const support =
@@ -208,6 +209,7 @@ export async function main() {
       () => null,
     );
   }
+  if (autoresume && selected?.profile === "CI_CD") return unavailable(command);
   if (command.startsWith("decision ")) {
     const { decisionCommand } = await import("./decision.js");
     return decisionCommand(root, invocation);

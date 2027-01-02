@@ -27,7 +27,7 @@ import {
   inspectDefinitions,
   type Notice,
 } from "./definitions.js";
-import { CandidateRepository, GitFailure } from "./repository.js";
+import { CandidateRepository, GitDenied, GitFailure } from "./repository.js";
 
 export interface CheckRequest {
   project: string;
@@ -38,6 +38,7 @@ export interface CheckRequest {
   settings: CheckSettings;
   maxOutputBytes: number;
   sensitive: (text: string) => boolean;
+  authorized: () => boolean;
   signal?: AbortSignal;
 }
 export interface CheckRun {
@@ -164,7 +165,8 @@ async function runCheck(
   { id, command, wallMs }: ConfiguredCheck,
   start: string[],
   { repository, copies, mounts, dependencies }: Tools,
-): Promise<DeliveryCheck> {
+): Promise<DeliveryCheck | Refusal> {
+  if (!request.authorized()) return refuse("POLICY_DENIED");
   const copy = CheckCopy.create(
     repository,
     request.commit,
@@ -173,6 +175,7 @@ async function runCheck(
   );
   let finished = false;
   try {
+    if (!request.authorized()) return refuse("POLICY_DENIED");
     const outcome = await contained({
       launch: {
         entry: start[0]!,
@@ -190,6 +193,7 @@ async function runCheck(
       maxOutputBytes: request.maxOutputBytes,
       workspace: copy,
     });
+    if (!request.authorized()) return refuse("POLICY_DENIED");
     finished = outcome.tree === "TERMINATED";
     const reason = conclude(outcome, () => copy.changed());
     return {
@@ -204,7 +208,7 @@ async function runCheck(
     };
   } finally {
     // A process that may still exist keeps its copy until the next attempt.
-    if (finished) copy.discard();
+    if (finished && request.authorized()) copy.discard();
   }
 }
 
@@ -222,7 +226,10 @@ function npmMounts(npm: Launch | null, directory: string): Launch["mounts"] {
 async function run(request: CheckRequest): Promise<CheckRun | Refusal> {
   const { project, directory, commit, settings } = request;
   const { checks } = settings;
-  const repository = CandidateRepository.open(candidateRepository(directory));
+  const repository = CandidateRepository.open(
+    candidateRepository(directory),
+    request.authorized,
+  );
   const paths = repository.moved(repository.parent(commit), commit);
   if (!paths?.length) return refuse("CANDIDATE_UNREADABLE");
   const found = inspectDefinitions(repository, commit, paths, checks);
@@ -257,11 +264,13 @@ async function run(request: CheckRequest): Promise<CheckRun | Refusal> {
     });
 
   const copies = join(directory, "checks");
+  if (!request.authorized()) return refuse("POLICY_DENIED");
   mkdirSync(copies, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(copies)) {
     const left = join(copies, name);
     if (scopeState(CheckCopy.workspace(left)) !== "ENDED")
       return refuse("CHECK_STILL_RUNNING");
+    if (!request.authorized()) return refuse("POLICY_DENIED");
     CheckCopy.discard(left);
   }
   const mounts = npmMounts(npm, directory);
@@ -274,6 +283,7 @@ async function run(request: CheckRequest): Promise<CheckRun | Refusal> {
     const result = await runCheck(request, configured, starts[i]!, {
       ...{ repository, copies, mounts, dependencies },
     });
+    if (result.status === "BLOCKED") return result;
     results.push(result);
     if (!verdicts.has(result.reason))
       return { status: "INTERRUPTED", checks: results, notices, limits };
@@ -293,6 +303,7 @@ export async function runChecks(
   request: CheckRequest,
 ): Promise<CheckRun | Refusal> {
   if (!request.settings.checks.length) return refuse("CHECKS_NOT_CONFIGURED");
+  if (!request.authorized()) return refuse("POLICY_DENIED");
   const host = inspectHost();
   if (!host.sandbox) return refuse("SANDBOX_UNAVAILABLE");
   if (!host.limits) return refuse("LIMITS_UNAVAILABLE");
@@ -300,6 +311,7 @@ export async function runChecks(
   try {
     return await run(request);
   } catch (error) {
+    if (error instanceof GitDenied) return refuse("POLICY_DENIED");
     if (!(error instanceof GitFailure)) throw error;
     return refuse("GIT_FAILED", { detail: error.message });
   }

@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import { check, digest, id, safe } from "../policies/files.js";
 import { load, type Data } from "../domain/record.js";
 import { audit, decide } from "../governance/index.js";
+import {
+  missionSource,
+  requireSource,
+  SourceDenied,
+} from "../maestro/source.js";
 import type { Journal, Change } from "../storage/journal.js";
 import {
   collect,
@@ -22,7 +27,7 @@ import {
   resolve,
   skillPin,
 } from "./registry.js";
-import { inspectGit } from "./git.js";
+import { gitAccess, inspectGit } from "./git.js";
 import { evaluate } from "./evaluation.js";
 export { skillPin, resolve, dependencies } from "./registry.js";
 export { validateMessage } from "./git.js";
@@ -68,11 +73,32 @@ export interface SkillAdapter {
   resolve(db: Journal, a: Action): Data;
   prepare(db: Journal, a: Action): Data;
   authorize(db: Journal, a: Action): ReturnType<typeof decide>;
-  invoke(db: Journal, a: Action, pin: Data): Data;
+  invoke(db: Journal, a: Action, pin: Data, source: SourceRead): Data;
   validate(result: Data): boolean;
   record(db: Journal, a: Action, result: Data): Change;
   resume(db: Journal, a: Action, lock: Data): Data;
 }
+// Inventory is project-wide even when the skill has a named task. A caller's
+// mission label cannot narrow the permission check for the complete scan.
+function sourceRead(db: Journal, decision: ReturnType<typeof decide>) {
+  const binding = requireSource(db, {}, decision);
+  const authorize = () => requireSource(db, {}, binding);
+  const scan = () => {
+    const prior = db.records.get("discovery/inventory.yaml")?.spec;
+    const snapshot = missionSource(
+      db,
+      {},
+      prior as ReturnType<typeof missionSource> | undefined,
+      binding,
+    );
+    const collection = collect(db.root, db.records, snapshot);
+    authorize();
+    return collection;
+  };
+  return { authorize, scan };
+}
+type SourceRead = ReturnType<typeof sourceRead>;
+
 const observer: SkillAdapter = {
   resolve: (db, a) => skillPin(db, a.intent, a),
   prepare: (db, a) => ({
@@ -80,7 +106,7 @@ const observer: SkillAdapter = {
     base: db.records.get("discovery/inventory.yaml")?.spec.fingerprint ?? null,
   }),
   authorize: (db, a) => decide(db, "skill.read", "project", a),
-  invoke(db, a, pin) {
+  invoke(db, a, pin, source) {
     check(
       pin.status === "RESOLVED" &&
         observer.resolve(db, a).digest === pin.digest &&
@@ -96,7 +122,7 @@ const observer: SkillAdapter = {
         !localPolicy(db, a).deny.has("inventory"),
       "Inventory denied before invocation",
     );
-    const current = collect(db.root, db.records).current;
+    const current = source.scan().current;
     return {
       status:
         current.fingerprint === observer.prepare(db, a).base
@@ -183,8 +209,16 @@ export async function skillsCommand(
     ].includes(command) ||
       execute);
   const lease = persist ? db.lease(randomUUID(), 30000) : undefined;
+  const startedAt = db.seq;
   const batch: Change[] = [];
+  let source: SourceRead | undefined;
+  let gitAllowed: (() => boolean) | undefined;
   const finish = (result: Data) => {
+    const authorize = () => {
+      source?.authorize();
+      if (gitAllowed && !gitAllowed())
+        throw new SourceDenied("Git access changed");
+    };
     if (lease) {
       db.heartbeat(lease);
       const decision = decide(db, action, "project");
@@ -193,8 +227,10 @@ export async function skillsCommand(
           decision.policyHash === early.policyHash,
         "Policy changed during skill action",
       );
-      commit(db, [audit(db, early), ...batch], lease);
-    }
+      commit(db, [audit(db, early), ...batch], lease, authorize);
+      if (gitAllowed && !gitAllowed())
+        return { status: "RECORDED", sequence: db.seq, withheld: true };
+    } else authorize();
     return result;
   };
   const step = (
@@ -445,7 +481,20 @@ export async function skillsCommand(
       });
     }
     if (git) {
-      const gitPlan = inspectGit(db, command, o, p.git);
+      const permitted = gitAccess(db, command, early);
+      gitAllowed = () => {
+        if (!permitted()) return false;
+        try {
+          const current = localPolicy(
+            { root: db.root, records: db.records },
+            a,
+          );
+          return current.hash === p.hash && current.hash === pin.policyHash;
+        } catch {
+          return false;
+        }
+      };
+      const gitPlan = inspectGit(db, command, o, p.git, gitAllowed);
       const actionResult: Data = { ...gitPlan, lock: summary };
       if (
         command === "git commit-message" &&
@@ -494,7 +543,8 @@ export async function skillsCommand(
         reason: "Documentation access denied",
         decision: docs,
       });
-    const collection = collect(db.root, db.records);
+    source = sourceRead(db, early);
+    const collection = source.scan();
     if (
       previous &&
       (command === "skills run" || command === "skills resume") &&
@@ -578,8 +628,16 @@ export async function skillsCommand(
       lease!,
       batch,
       early,
+      source,
     );
   } catch (err) {
+    if (err instanceof SourceDenied) {
+      if (lease && db.seq !== startedAt)
+        throw new SourceDenied(
+          "Source access changed after a skill checkpoint. Review the recorded operation before continuing.",
+        );
+      throw err;
+    }
     if (lease) {
       const key = randomUUID();
       const rejected = db.change(
@@ -611,6 +669,7 @@ function run(
   lease: Lease,
   batch: Change[],
   decision: ReturnType<typeof decide>,
+  source: SourceRead,
 ) {
   check(
     command === "skills run" || command === "skills resume",
@@ -621,8 +680,10 @@ function run(
       previous.digest === pin.digest && previous.material === plan.material,
       "Checkpoint lock mismatch",
     );
-    if (previous.status === "COMPLETED")
+    if (previous.status === "COMPLETED") {
+      source.authorize();
       return { status: "COMPLETED", replayed: true, result: previous.result };
+    }
     check(
       command === "skills resume" && prior,
       "Use resume with the original lock",
@@ -675,8 +736,9 @@ function run(
     db,
     [audit(db, decision), ...batch, checkpoint("EXECUTING", { states })],
     lease,
+    source.authorize,
   );
-  const result = observer.invoke(db, a, pin);
+  const result = observer.invoke(db, a, pin, source);
   const ms = performance.now() - start;
   const validated = observer.validate(result) && ms <= 30000;
   const status = validated ? "COMPLETED" : "BLOCKED";
@@ -700,6 +762,7 @@ function run(
       observer.record(db, a, { ...operation, ...receipt }),
     ],
     lease,
+    source.authorize,
   );
   return receipt;
 }

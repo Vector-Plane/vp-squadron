@@ -3,7 +3,7 @@ import { entry, type Data } from "../domain/record.js";
 import { check } from "../policies/files.js";
 import { publicWeb } from "../resolver/index.js";
 import { resource } from "../resolver/catalog.js";
-import { commit, metrics, projections, type Collection } from "./registry.js";
+import { commit, metrics, paths, projections, type Collection } from "./registry.js";
 
 /** Only reviewed catalog identities can be named. Never pass arbitrary source text
  * or product paths into a public Page. The operator approves the snapshot. */
@@ -12,6 +12,7 @@ export function project(
   c: Collection,
   policy: Data | undefined,
   execute: boolean,
+  authorize: () => void,
 ) {
   check(
     policy &&
@@ -239,6 +240,22 @@ export function project(
       },
     ),
   );
-  if (execute) commit(db, batch);
-  return { status: execute ? "PROJECTED" : "DRY_RUN", pages };
+  if (!execute) {
+    authorize();
+    return { status: "DRY_RUN", pages };
+  }
+  commit(db, batch, undefined, authorize);
+  // A completed projection stays recorded even if the reader loses access.
+  try {
+    authorize();
+    const inventory = db.records.get(paths.inventory)?.spec;
+    if (
+      inventory?.revision === c.current.revision &&
+      inventory?.fingerprint === c.current.fingerprint
+    )
+      return { status: "PROJECTED", pages };
+  } catch {
+    // An unavailable policy or a changed journal cannot authorize disclosure.
+  }
+  return { status: "PROJECTED", pages: [], withheld: true };
 }

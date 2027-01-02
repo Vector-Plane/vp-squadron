@@ -1,4 +1,4 @@
-import { discover } from "../discovery/index.js";
+import { missionSource } from "./source.js";
 import { openRuns, taskBlocksResume } from "../domain/continuity.js";
 import type { Change, MissionJournal } from "../domain/journal.js";
 import type { Data } from "../domain/record.js";
@@ -7,6 +7,7 @@ import { check } from "../policies/files.js";
 import type { Admitted } from "./admission.js";
 import { answerTo, pending, waiting } from "./decision.js";
 import { missingWaveCheckpoints, type Outcome } from "./dispatch.js";
+import type { StoppedBy } from "./pause.js";
 import { SlotClock, type Vacancy } from "./refill.js";
 
 // Why a mission is suspended when its plan no longer holds. The standalone
@@ -14,6 +15,8 @@ import { SlotClock, type Vacancy } from "./refill.js";
 export const rulesChanged = "PLAN_RULES_CHANGED";
 const reviewBlocker =
   "Review the blocked task and reconcile outstanding effects before planning a new mission ID.";
+export const serviceStopped = "SERVICE_STOPPED";
+type End = { reason?: string; next?: string; stoppedBy?: StoppedBy };
 
 // The states that begin work on a task. The second one repeats a reviewed run.
 export const starts = new Set(["IN_PROGRESS", "REMEDIATING"]);
@@ -126,10 +129,11 @@ export class MissionSession {
     this.db.heartbeat(this.admitted.lease);
   }
   // The reason of an earlier end does not describe the next state.
-  private move(state: string, end: { reason?: string; next?: string } = {}) {
+  private move(state: string, end: End = {}) {
     const current = { ...this.admitted.records.get("mission") };
     delete current.reason;
     delete current.next;
+    delete current.stoppedBy;
     return this.admitted.records.change(
       "mission",
       "Mission",
@@ -269,7 +273,9 @@ export class MissionSession {
     // A record changes once per commit, so a crash can still fall here.
     // The records of this commit and their order are a contract. continuityView
     // recognizes exactly this shape as INTERRUPTED. Update its table with it.
+    this.admitted.recheck();
     this.write(...takeover, this.track("CREATED"));
+    this.admitted.recheck();
     this.checkpoint(resume ? "RECOVERY_COMPLETED" : "START", [
       this.move("RUNNING"),
       this.track("ACTIVE"),
@@ -297,10 +303,7 @@ export class MissionSession {
   // WAITING means that nothing could continue without the operator or a changed
   // limit. A new reason would make earlier builds refuse the whole journal, so
   // both share one reason and a field that those builds ignore.
-  private suspend(
-    suspension: "PAUSED" | "WAITING",
-    end?: { reason: string; next: string },
-  ) {
+  private suspend(suspension: "PAUSED" | "WAITING", end?: End) {
     const blocked = this.admitted.graph.tasks.some((t) =>
       taskBlocksResume(this.task(t)),
     );
@@ -322,25 +325,41 @@ export class MissionSession {
     const { graph, pause } = this.admitted;
     if (graph.tasks.some((t) => this.task(t).state === "BLOCKED"))
       return this.fail("ESCALATED");
-    const paused = pause.present();
-    this.suspend(paused ? "PAUSED" : "WAITING", {
+    const source = pause.present() ? pause.source() : null;
+    this.suspend(source ? "PAUSED" : "WAITING", {
       reason: rulesChanged,
+      ...(source ? { stoppedBy: source } : {}),
       next: "The policy, agent limits, a prompt, a skill, a plugin or the request changed after the plan, or could not be read. Use mission drift to see the difference. Restore the planned version and use mission resume, or plan a new mission",
     });
-    if (paused) pause.clear();
+    if (source) pause.settle(source);
   }
   close(outcome: Outcome) {
     const { mission, funds, pause, recheck } = this.admitted;
     if (pause.present()) {
-      this.suspend("PAUSED");
-      return pause.clear();
+      const source = pause.source();
+      this.suspend("PAUSED", {
+        ...(source.origin === "SERVICE"
+          ? {
+              reason: serviceStopped,
+              next: "The supervisor was stopped while this mission ran. Use mission resume to continue it, or maestro resume while maestro serve runs",
+            }
+          : {}),
+        stoppedBy: source,
+      });
+      pause.settle(source);
+      return;
     }
     // Suspended, because only that state stops the clock of the mission budget.
     if (outcome === "WAITING") return this.suspend("WAITING");
     if (outcome === "STOPPED") return this.fail("ESCALATED");
     recheck();
     this.write(this.move("VERIFYING"));
-    const final = discover(this.db.root);
+    const final = missionSource(
+      this.db,
+      { mission: this.admitted.records.name },
+      undefined,
+      this.admitted.sourceBinding,
+    );
     // Earlier builds know a closed list of checkpoint reasons, so the mission
     // record names this one.
     if (

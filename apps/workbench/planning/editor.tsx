@@ -1,9 +1,10 @@
-import type { FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type {
   ItemView,
   ItemType,
   PlanningView,
 } from "../../../src/planning/contracts";
+import { fillFields, type Fields } from "../app/typed";
 import { locale } from "./labels";
 import css from "./planning.module.css";
 
@@ -13,6 +14,8 @@ export type Draft = {
   item?: ItemView;
   sprint?: PlanningView["sprints"][number];
   sequence: number;
+  // Text from before the project data was withheld, for the new form.
+  typed?: Fields;
 };
 export function editorTitle(draft: Draft, pt: boolean) {
   const { t } = locale(pt);
@@ -29,6 +32,30 @@ export function editorTitle(draft: Draft, pt: boolean) {
     .join(" ");
 }
 
+const isField = (
+  field: EventTarget,
+): field is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
+  field instanceof HTMLInputElement ||
+  field instanceof HTMLSelectElement ||
+  field instanceof HTMLTextAreaElement;
+
+// A fresh board may have removed a sprint, dependency or destination.
+function available(form: HTMLFormElement, fields: Fields): Fields {
+  const controls = [...form.elements];
+  return fields.filter(([name, value, checked]) =>
+    controls.some((field) => {
+      if (!isField(field) || field.name !== name) return false;
+      if (field instanceof HTMLSelectElement)
+        return [...field.options].some(
+          (option) => !option.disabled && option.value === value,
+        );
+      if (field.type === "checkbox")
+        return field.value === value && checked !== undefined;
+      return checked === undefined;
+    }),
+  );
+}
+
 export function Editor({
   draft,
   view,
@@ -38,6 +65,7 @@ export function Editor({
   pending,
   stale,
   problem,
+  onEdit,
 }: {
   draft: Draft;
   view: PlanningView;
@@ -47,7 +75,36 @@ export function Editor({
   pending: boolean;
   stale: boolean;
   problem: string;
+  onEdit: (fields: Fields) => void;
 }) {
+  const form = useRef<HTMLFormElement>(null);
+  const edited = useRef<Fields>(draft.typed ?? []);
+  const [missing, flag] = useState(false);
+  useLayoutEffect(() => {
+    const own = form.current!;
+    const visible = available(own, edited.current);
+    fillFields(own, visible);
+    flag(visible.length !== edited.current.length);
+  }, [view]);
+  function keep(fields: Fields) {
+    edited.current = fields;
+    onEdit(fields);
+    flag(available(form.current!, fields).length !== fields.length);
+  }
+  function remember(event: FormEvent<HTMLFormElement>) {
+    const field = event.target;
+    if (!isField(field) || !field.name) return;
+    const { name, value } = field;
+    const checked =
+      field instanceof HTMLInputElement && field.type === "checkbox"
+        ? field.checked
+        : undefined;
+    const next = edited.current.filter(
+      ([key, id]) => key !== name || (checked !== undefined && id !== value),
+    );
+    next.push([name, value, checked]);
+    keep(next);
+  }
   const { action, item, sprint } = draft;
   const { t, name } = locale(pt);
   const labels: Record<Action, string> = {
@@ -62,7 +119,7 @@ export function Editor({
   const options = view.items.filter((i) => i.key !== item?.key);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (stale || pending) return;
+    if (stale || pending || missing) return;
     const form = new FormData(event.currentTarget);
     const fields = Object.fromEntries(form);
     const key = item?.key ?? sprint?.key ?? fields.key;
@@ -82,7 +139,13 @@ export function Editor({
     });
   }
   return (
-    <form className={css.editor} onSubmit={submit} aria-label={labels[action]}>
+    <form
+      ref={form}
+      className={css.editor}
+      onChange={remember}
+      onSubmit={submit}
+      aria-label={labels[action]}
+    >
       {action === "move" && item ? (
         <h3>{item.title}</h3>
       ) : (
@@ -299,6 +362,23 @@ export function Editor({
           )}
         </p>
       )}
+      {missing && (
+        <div className={css.hold}>
+          <p role="alert">
+            {t(
+              "Some draft choices are unavailable. Wait for them to return or discard those choices and review the form.",
+              "Algumas opções do rascunho estão indisponíveis. Aguarde o retorno ou descarte essas opções e revise o formulário.",
+            )}
+          </p>
+          <button
+            type="button"
+            disabled={pending || stale}
+            onClick={() => keep(available(form.current!, edited.current))}
+          >
+            {t("Discard unavailable choices", "Descartar opções indisponíveis")}
+          </button>
+        </div>
+      )}
       {problem && (
         <p className={css.hold} role="alert">
           {problem}
@@ -307,7 +387,7 @@ export function Editor({
       <div className={css.bar}>
         <button
           className={css.primary}
-          disabled={pending || stale}
+          disabled={pending || stale || missing}
           type="submit"
         >
           {pending ? t("Saving…", "Salvando…") : labels[action]}

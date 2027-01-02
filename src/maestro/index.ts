@@ -17,16 +17,24 @@ import type {
 import { entry, type Data, type Entry } from "../domain/record.js";
 import { audit, enforce, readsGit, withheld } from "../governance/index.js";
 import { schedule, type Graph, type Task } from "../graph/index.js";
-import { collect, commit, projections } from "../intelligence/registry.js";
-import { atomic, check, id, safe } from "../policies/files.js";
+import { missionRegistry, requireSource } from "./source.js";
+import { commit, projections } from "../intelligence/registry.js";
+import { check, id, safe } from "../policies/files.js";
 import { admit, type MissionRecords } from "./admission.js";
 import { AgentExecutor } from "./agent-task.js";
 import { agentRefusal } from "./capacity.js";
 import { chatNow, pending, waiting } from "./decision.js";
 import { dispatch, type DispatchHost } from "./dispatch.js";
 import { NativeExecutor } from "./native.js";
-import { advanceSignal, PauseSignal, type AdvanceSignal } from "./pause.js";
+import {
+  advanceSignal,
+  isService,
+  PauseSignal,
+  requestStop,
+  type AdvanceSignal,
+} from "./pause.js";
 import { summarize, type Wait } from "./refill.js";
+import { isBusy } from "../storage/busy.js";
 import { reviewLoops } from "./review-loop.js";
 import { MissionSession, starts } from "./session.js";
 
@@ -99,13 +107,18 @@ export class Maestro implements MissionRecords {
       action,
     );
   }
-  plan(graph: Graph = demo, loop = limits) {
+  plan(
+    graph: Graph = demo,
+    loop = limits,
+    expected?: ReturnType<typeof requireSource>,
+  ) {
     const decision = enforce(this.db, "mission.plan", this.name, {
       mission: this.name,
     });
-    enforce(this.db, "inventory", this.name, { mission: this.name });
+    const scope = { mission: this.name };
+    requireSource(this.db, scope, decision, expected);
     enforce(this.db, "docs.read", this.name, { mission: this.name });
-    const registry = collect(this.db.root, this.db.records);
+    const registry = missionRegistry(this.db, this.name, decision);
     const snapshot = registry.current;
     check(snapshot, "Run discover first");
     check(
@@ -140,6 +153,7 @@ export class Maestro implements MissionRecords {
           }
         : {}),
     };
+    requireSource(this.db, scope, decision);
     if (simulation.status === "BLOCKED") {
       commit(this.db, [
         audit(this.db, decision),
@@ -180,10 +194,9 @@ export class Maestro implements MissionRecords {
           stop: "denial, drift, timeout or budget exhausted",
         }),
       );
-    commit(this.db, [
-      ...projections(this.db.root, this.db.records, registry),
-      ...changes,
-    ]);
+    const projection = projections(this.db.root, this.db.records, registry);
+    requireSource(this.db, scope, decision);
+    commit(this.db, [...projection, ...changes]);
     return { ...partition, ...(shown ? { agentTasks: shown } : {}) };
   }
   // A retry copies the wait of its task, so count one start per session.
@@ -243,7 +256,11 @@ export class Maestro implements MissionRecords {
   }
   // Cancelling ends a running agent call, and its cost can stay unknown. An
   // ordinary pause waits for it.
-  pause(cancelAgents = false) {
+  // `source` says who asks. See StopSource.
+  pause(
+    cancelAgents = false,
+    source: unknown = cancelAgents ? "cancel" : "pause",
+  ) {
     const running = this.get("mission").state === "RUNNING";
     check(running || this.advance.live(), "Mission is not running");
     enforce(this.db, "mission.pause", this.name, { mission: this.name });
@@ -254,7 +271,8 @@ export class Maestro implements MissionRecords {
     };
     // It reads the request during its current step and before the next one. The
     // mission can run in another process, so that one gets the request too.
-    const advancing = this.advance.request(kind);
+    // A service that ends stops only what it runs itself.
+    const advancing = !isService(source) && this.advance.request(kind);
     // Only the live executor of this mission can record the request.
     const writer = this.db.writerStatus();
     const live = !!writer && writer.expires > Date.now();
@@ -270,7 +288,7 @@ export class Maestro implements MissionRecords {
       "No live executor to pause. The mission stays stopped until you use mission resume, unless a restarted supervisor recovers one that it had claimed",
     );
     check(writer.owner === this.get("mission").session, startingRefusal);
-    atomic(this.flag, kind);
+    requestStop(this.flag, source);
     return requested;
   }
   // Whether this lease cannot be a run of this mission that is still starting
@@ -309,21 +327,28 @@ export class Maestro implements MissionRecords {
     onLease?: (lease: Lease) => void,
     admission?: LeaseAdmission,
     controlReceipt?: Entry,
+    expected?: ReturnType<typeof requireSource>,
+    onServicePause?: (lease: Lease) => Promise<void>,
   ) {
     const db = this.db;
+    const scope = { mission: this.name };
+    const binding = requireSource(db, scope, expected);
     const funds = budget(db, this.name);
     await admission?.turn();
     db.project();
     await admission?.turn();
     const pause = new PauseSignal(this.flag, resume, this.advance);
     const owner = randomUUID();
+    requireSource(db, scope, binding);
     this.advance.claim(owner);
     const lease = db.lease(owner, 30000, admission);
     try {
+      requireSource(db, scope, binding);
       const admitted = admit(
         { db, records: this, lease, funds, pause, resume, agents: this.agents },
         onLease,
         controlReceipt,
+        binding,
       );
       const session = new MissionSession(admitted);
       if (admitted.mission.state === "VERIFYING") {
@@ -332,7 +357,17 @@ export class Maestro implements MissionRecords {
       }
       session.open();
       try {
-        session.close(await dispatch(admitted.graph, this.host(session)));
+        const outcome = await dispatch(admitted.graph, this.host(session));
+        if (
+          onServicePause &&
+          pause.present() &&
+          pause.source().origin === "SERVICE"
+        ) {
+          await onServicePause(lease);
+          check(pause.present(), "Service pause disappeared");
+        }
+        // Read the actual stop source only when the suspension is recorded.
+        session.close(outcome);
       } catch (error) {
         // Decided by the rules, because a denied action or an unreadable policy
         // reports its own error. Only the stop is recorded, and nothing starts.
@@ -353,8 +388,21 @@ export class Maestro implements MissionRecords {
         ...this.status(),
         ...(refusals.length ? { refusals } : {}),
       };
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+      throw new Error(
+        this.get("mission").state === "PLANNING"
+          ? "Another process kept the journal locked for too long. Nothing ran. Repeat mission run"
+          : "Another process kept the journal locked for too long, so the mission stopped. Finished work is kept. Close that process and use mission resume soon, because a step that was running keeps its time limit",
+        { cause: error },
+      );
     } finally {
-      db.release(lease);
+      try {
+        db.release(lease);
+      } catch (error) {
+        // The lease ends by itself.
+        if (!isBusy(error)) throw error;
+      }
     }
   }
 }

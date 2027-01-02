@@ -35,9 +35,10 @@ import {
 } from "../domain/execution.js";
 import type { MissionJournal, ProjectView } from "../domain/journal.js";
 import type { Data, Entry } from "../domain/record.js";
+import type { ProjectState } from "../discovery/index.js";
 import { audit, decide, enforce, sharePolicy } from "../governance/index.js";
 import type { Graph } from "../graph/index.js";
-import { collect } from "../intelligence/registry.js";
+import { missionRegistry, requireSource, SourceDenied } from "./source.js";
 import { digest } from "../policies/files.js";
 import { advanceSignal } from "./pause.js";
 import { reviewLoops } from "./review-loop.js";
@@ -288,8 +289,15 @@ export function waiting(records: Records, mission: string, graph: Graph) {
 }
 
 // Advisory only. Admission still checks the live grants and the checkpoint.
-export function previewPermitted(db: ProjectView, mission: string, task: string) {
-  return decide(db, "mission.resume", mission, { mission, task }).decision === "ALLOW";
+export function previewPermitted(
+  db: ProjectView,
+  mission: string,
+  task: string,
+) {
+  return (
+    decide(db, "mission.resume", mission, { mission, task }).decision ===
+    "ALLOW"
+  );
 }
 
 export function resumePermitted(db: ProjectView, mission: string) {
@@ -305,9 +313,24 @@ export function resumePermitted(db: ProjectView, mission: string) {
 }
 
 // Whether the project differs from the plan of this mission.
-export function projectMoved(db: MissionJournal, mission: string) {
+export function projectMoved(
+  db: MissionJournal,
+  mission: string,
+  expected?: ReturnType<typeof requireSource>,
+) {
+  return differsFromPlan(
+    db,
+    mission,
+    missionRegistry(db, mission, expected).current,
+  );
+}
+
+export function differsFromPlan(
+  db: MissionJournal,
+  mission: string,
+  current: ProjectState,
+) {
   const plan = db.records.get("missions/" + mission + "/mission.yaml")!.spec;
-  const { current } = collect(db.root, db.records);
   return (
     current.revision !== plan.revision ||
     current.fingerprint !== plan.fingerprint
@@ -411,7 +434,20 @@ export function decideTask(
   const before = answerTo(db.records, waits);
   // Measured now. The diff was made from the revision of the plan.
   const guided = kind === "DIFF" && spec && isGuided(spec);
-  const moved = guided && projectMoved(db, mission);
+  let moved: boolean | null = false;
+  if (guided) {
+    try {
+      moved = projectMoved(db, mission, verdict);
+    } catch (error) {
+      if (!(error instanceof SourceDenied)) throw error;
+      moved = null;
+    }
+  }
+  // A rejection needs the recorded subject, not permission to compare Git.
+  const answers =
+    moved === false
+      ? waits.answers
+      : waits.answers.filter((a) => a !== "accept");
   const loop = reviewLoops(db.records, mission).find((l) => l.task === task);
   // Recording an answer does not make a blocked mission resumable.
   const stopAdvice = exposureRecorded(db.records, mission)
@@ -421,10 +457,14 @@ export function decideTask(
       : continuityView(db)(mission).resumeRefusal === "CHECKPOINT"
         ? "Check mission status and reconcile the checkpoint before continuing."
         : null;
+  const mayResume = resumePermitted(db, mission);
+  const resumeDenied =
+    "Policy prevents resuming the mission. Check mission status --mission " +
+    mission;
   const view = {
     ...{ mission, task, kind, hold: waits.hold, holdReason: waits.reason },
     ...(loop ? { loop } : {}),
-    ...{ digest: subject, answers: waits.answers, run: waits.run },
+    ...{ digest: subject, answers, run: waits.run },
     ...(exposureStop(waits)
       ? {
           next: "Replace the exposed login at its provider. Check agents usage for unsettled cost and mission status for recovery. New consent cannot reopen this attempt.",
@@ -435,6 +475,9 @@ export function decideTask(
           next: "The diff was accepted before an import. Reject this task and repeat the work in a new mission",
         }
       : {}),
+    ...(waits.reason === "RUN_MISSING"
+      ? { next: "Reconcile the recorded attempt before deciding this task." }
+      : {}),
     ...(waits.reason === "ATTEMPT_MISSING"
       ? {
           next: "The record of this task names no attempt, so it cannot be decided or resumed. Repeat the work in a new mission",
@@ -443,13 +486,17 @@ export function decideTask(
     ...(waits.hold === "CHAT"
       ? {
           ...chatNow(db.records, waits),
-          next: stopAdvice
+          next: !mayResume
             ? (before
                 ? "This task was given up. "
-                : "You can still answer reject. ") + stopAdvice
-            : before
-              ? `This task was given up. Its mission needs mission resume --mission ${mission}`
-              : `This task waits for an editor chat. Hand it over with agents chat --mission ${mission}, or answer reject to give it up. After a reject the mission needs mission resume`,
+                : "You can still answer reject. ") + resumeDenied
+            : stopAdvice
+              ? (before
+                  ? "This task was given up. "
+                  : "You can still answer reject. ") + stopAdvice
+              : before
+                ? `This task was given up. Its mission needs mission resume --mission ${mission}`
+                : `This task waits for an editor chat. Hand it over with agents chat --mission ${mission}, or answer reject to give it up. After a reject the mission needs mission resume`,
         }
       : {}),
     ...(guided
@@ -458,11 +505,15 @@ export function decideTask(
           returnedLate: spec.returnedLate,
           projectChanged: moved,
           clientFiles: spec.clientFiles,
-          ...(moved
+          ...(moved === null
             ? {
-                next: "The project is not as it was planned. Restore it to accept this diff, or answer reject",
+                next: "The comparison is unavailable. You can still reject this change.",
               }
-            : {}),
+            : moved
+              ? {
+                  next: "The project is not as it was planned. Restore it to accept this diff, or answer reject",
+                }
+              : {}),
         }
       : {}),
     question: dag.tasks.find((t) => t.id === task)?.decide ?? null,
@@ -497,6 +548,27 @@ export function decideTask(
     applied: false,
   };
   const writer = db.writerStatus();
+  db.current();
+  const active = decide(
+    { root: db.root, records: db.records },
+    "mission.resume",
+    mission,
+    { mission, task },
+  );
+  if (
+    active.decision !== "ALLOW" ||
+    active.project !== verdict.project ||
+    active.policyHash !== verdict.policyHash
+  )
+    return blocked("POLICY_CHANGED");
+  if (guided && moved === false) {
+    try {
+      requireSource(db, { mission }, active);
+    } catch (error) {
+      if (!(error instanceof SourceDenied)) throw error;
+      return blocked("NOT_ALLOWED");
+    }
+  }
   if (
     db.records.get("missions/" + mission + "/mission.yaml")?.spec.state !==
       "SUSPENDED" ||
@@ -522,6 +594,8 @@ export function decideTask(
       (!reason || prior.reason === reason.text)
       ? { version: 1, status: "UNCHANGED", answer: prior.answer, ...view }
       : blocked("ALREADY_DECIDED", { answer: prior.answer, ...view });
+  if (options.answer === "accept" && moved === null)
+    return blocked("NOT_ALLOWED", view);
   if (options.answer === "accept" && spec?.diffDigest && !stored)
     return blocked("DIFF_UNAVAILABLE_OR_CHANGED", view);
   if (options.answer === "accept" && moved)
@@ -530,8 +604,28 @@ export function decideTask(
   const screen = decisionScreen(command, view, answer, stored?.bytes ?? null);
   const open = unconfirmed(screen, confirmation);
   if (open) return open;
+  db.current();
+  const current = enforce(
+    { root: db.root, records: db.records },
+    "mission.resume",
+    mission,
+    { mission, task },
+  );
+  if (
+    current.project !== verdict.project ||
+    current.policyHash !== verdict.policyHash
+  )
+    return blocked("POLICY_CHANGED");
+  if (guided && answer === "accept") {
+    try {
+      requireSource(db, { mission }, current);
+    } catch (error) {
+      if (!(error instanceof SourceDenied)) throw error;
+      return blocked("NOT_ALLOWED");
+    }
+  }
   db.commit([
-    audit(db, verdict),
+    audit(db, current),
     decisionRecord(db, waits, options.answer, spec, reason?.text),
   ]);
   return {
@@ -540,14 +634,15 @@ export function decideTask(
     answer: options.answer,
     ...view,
     // A change of the project makes every later resume refuse.
-    next:
-      stopAdvice ??
-      (advanceSignal(db.root, mission).waiting()
-        ? "The open mission advance reads this answer by itself. If it has ended, use "
-        : "") +
-      "mission resume --mission " +
-      mission +
-      ". Change the project or apply a diff only after the mission finishes",
+    next: !mayResume
+      ? resumeDenied
+      : (stopAdvice ??
+        (advanceSignal(db.root, mission).waiting()
+          ? "The open mission advance reads this answer by itself. If it has ended, use "
+          : "") +
+          "mission resume --mission " +
+          mission +
+          ". Change the project or apply a diff only after the mission finishes"),
   };
 }
 

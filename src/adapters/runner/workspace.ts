@@ -145,14 +145,22 @@ export class Worktree {
     readonly base: string,
     selected?: string[],
     accepted: Buffer[] = [],
+    authorize?: () => void,
   ) {
     this.path = join(directory, "workspace");
     this.mask = join(directory, "mask");
     writeFileSync(this.mask, "", { flag: "wx", mode: 0o400 });
-    git(project, [
-      ...["worktree", "add", "--quiet", "--detach", "--no-checkout"],
-      ...["--", this.path, this.base],
-    ]);
+    git(
+      project,
+      [
+        ...["worktree", "add", "--quiet", "--detach", "--no-checkout"],
+        ...["--", this.path, this.base],
+      ],
+      {},
+      undefined,
+      [0],
+      authorize,
+    );
     const pointer = readFileSync(join(this.path, ".git"), "utf8").trim();
     const admin = pointer.replace(/^gitdir: /, "");
     check(admin !== pointer && existsSync(admin), "Unexpected worktree layout");
@@ -161,6 +169,7 @@ export class Worktree {
       join(directory, "repository"),
       base,
       this.path,
+      authorize,
     );
     for (const diff of accepted)
       check(this.#repository.add(diff), "Accepted diff does not apply");
@@ -171,19 +180,21 @@ export class Worktree {
     );
   }
   // Checks the repository without writing to it and returns the base revision.
-  static inspect(project: string) {
+  static inspect(project: string, authorize?: () => void) {
+    const probe = (args: string[]) =>
+      git(project, args, {}, undefined, [0], authorize);
     check(
-      line(git(project, ["rev-parse", "--show-toplevel"])) === project,
+      line(probe(["rev-parse", "--show-toplevel"])) === project,
       "Use the top directory of a Git repository",
     );
     // A repository filter would run a host command on agent-written content.
     check(
       !/^(?:filter\.|core\.worktree)/im.test(
-        git(project, ["config", "--list", "--name-only"]).toString("utf8"),
+        probe(["config", "--list", "--name-only"]).toString("utf8"),
       ),
       "Git filters are not supported for agent runs",
     );
-    const head = line(git(project, ["rev-parse", "--verify", "HEAD^{commit}"]));
+    const head = line(probe(["rev-parse", "--verify", "HEAD^{commit}"]));
     check(/^[0-9a-f]{40}$/.test(head), "Only SHA-1 repositories are supported");
     return head;
   }
@@ -193,11 +204,19 @@ export class Worktree {
     base: string,
     selected?: string[],
     accepted?: Buffer[],
+    authorize?: () => void,
   ) {
     try {
-      return new Worktree(project, directory, base, selected, accepted);
+      return new Worktree(
+        project,
+        directory,
+        base,
+        selected,
+        accepted,
+        authorize,
+      );
     } catch (error) {
-      Worktree.discard(project, directory);
+      Worktree.discard(project, directory, authorize);
       throw error;
     }
   }
@@ -289,24 +308,38 @@ export class Worktree {
     return Worktree.copied(directory) && !directoryAt(path);
   }
   // Also used for a directory left behind by an interrupted run.
-  static discard(project: string, directory: string) {
+  static discard(project: string, directory: string, authorize?: () => void) {
     const path = join(directory, "workspace");
     if (Worktree.foreign(directory)) return false;
     try {
       if (existsSync(directory)) {
+        authorize?.();
         restoreAccess(path);
+        authorize?.();
         tool("rm", ["--recursive", "--force", "--one-file-system"], path);
         // Git accepts a missing worktree and removes only its registration.
-        git(project, ["worktree", "remove", "--force", "--force", path]);
+        git(
+          project,
+          ["worktree", "remove", "--force", "--force", path],
+          {},
+          undefined,
+          [0],
+          authorize,
+        );
+      }
+      for (const name of ["mask", "repository", "tools", preparing]) {
+        authorize?.();
+        rmSync(join(directory, name), { recursive: true, force: true });
+      }
+      // Keep a directory that still holds the diff or a leftover worktree.
+      if (existsSync(directory) && !readdirSync(directory).length) {
+        authorize?.();
+        rmdirSync(directory);
       }
     } catch {
-      // Not registered. The result states whether the directory is present.
+      // Missing files alone cannot establish successful deregistration.
+      return false;
     }
-    for (const name of ["mask", "repository", "tools", preparing])
-      rmSync(join(directory, name), { recursive: true, force: true });
-    // Keep a directory that still holds the diff or a leftover worktree.
-    if (existsSync(directory) && !readdirSync(directory).length)
-      rmdirSync(directory);
     return !Worktree.leftover(directory);
   }
 }

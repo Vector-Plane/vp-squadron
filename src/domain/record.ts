@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { type SchemaCheck, lazySchema } from "../policies/schema.js";
 import { parseDocument, stringify } from "yaml";
+import { condensed } from "../policies/condense.js";
 import { knownFormat, shown } from "../policies/disclosure.js";
 import { pkg, check } from "../policies/files.js";
 export type Data = Record<string, any>;
@@ -57,7 +58,10 @@ function scanKey(k: string, depth: number) {
   scan(k, depth);
   if (k.length <= 64 && cleared.size < 4096) cleared.add(k);
 }
+// Longer texts are reduced first, because the rule below is slow on some repeats.
+const shortText = 1024;
 function scan(v: any, depth = 0) {
+  if (typeof v === "string" && v.length > shortText) v = condensed(v).text;
   check(depth < 80, "Excessive nesting");
   if (typeof v === "number") check(Number.isFinite(v), "Invalid number");
   if (typeof v === "string")
@@ -191,7 +195,12 @@ export function storable(value: unknown) {
 }
 export function load(path: string): any {
   check(statSync(path).size <= 16000000, "Oversized YAML");
-  const doc = parseDocument(readFileSync(path, "utf8"), {
+  return loadBytes(readFileSync(path));
+}
+// Projection comparisons must parse the bytes of the checked descriptor.
+export function loadBytes(bytes: Buffer): any {
+  check(bytes.length <= 16000000, "Oversized YAML");
+  const doc = parseDocument(bytes.toString("utf8"), {
     uniqueKeys: true,
     stringKeys: true,
     prettyErrors: false,

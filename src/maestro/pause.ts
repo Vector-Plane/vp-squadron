@@ -4,9 +4,10 @@ import {
   lstatSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { started } from "../adapters/runner/sandbox.js";
-import { check, safe } from "../policies/files.js";
+import { atomic, check, readBounded, safe } from "../policies/files.js";
 
 // What identifies a process. Another one can get the same number later.
 const identity = (pid: number) => pid + " " + (started(pid) ?? "-");
@@ -20,6 +21,55 @@ function alive(name: string) {
   return identity(pid) === name;
 }
 export type StopRequest = "pause" | "cancel";
+export interface StoppedBy {
+  origin: "OWNER" | "SERVICE" | "EMERGENCY";
+  by: string | null;
+}
+const sources = {
+  pause: { origin: "OWNER", by: "mission pause" },
+  cancel: { origin: "OWNER", by: "mission pause --cancel-agents" },
+  "maestro-pause": { origin: "OWNER", by: "maestro pause" },
+  "maestro-stop": { origin: "OWNER", by: "maestro stop" },
+  workbench: { origin: "OWNER", by: "Workbench" },
+  signal: { origin: "SERVICE", by: "signal" },
+  "session-end": { origin: "SERVICE", by: "session end" },
+  emergency: { origin: "EMERGENCY", by: "emergency stop" },
+} as const satisfies Record<string, StoppedBy>;
+export type StopSource = keyof typeof sources;
+const isSource = (value: unknown): value is StopSource =>
+  typeof value === "string" && Object.hasOwn(sources, value);
+export const stoppedBy = (value: unknown): StoppedBy =>
+  isSource(value) ? sources[value] : { origin: "OWNER", by: null };
+export const isService = (source: unknown) =>
+  stoppedBy(source).origin === "SERVICE";
+
+// Unknown or unreadable requests require the owner. Only a confirmed absence
+// means no request, and only an exact service marker identifies a service stop.
+function said(flag: string) {
+  try {
+    const file = lstatSync(flag, { bigint: true, throwIfNoEntry: false });
+    return file ? readBounded(flag, 64, file).toString("utf8") : null;
+  } catch {
+    return "unreadable";
+  }
+}
+export function heldByOwner(flag: string) {
+  const text = said(flag);
+  return text !== null && !isService(text);
+}
+export function stoppedForService(flag: string) {
+  return isService(said(flag));
+}
+export function requestStop(flag: string, source: unknown) {
+  const text = isSource(source) ? source : "unknown";
+  if (!isService(text)) return atomic(flag, text);
+  // A service cannot replace a request that is already there.
+  try {
+    writeFileSync(flag, text, { flag: "wx", mode: 0o600, flush: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+}
 // How the operator reaches a `mission advance` between two steps, when no
 // session exists. Each line names what it is for: a process, or the consent of
 // one mode change. So a line that stays stops nothing else.
@@ -126,16 +176,22 @@ export class PauseSignal {
   }
   // Once admitted, every file on disk addresses this execution.
   present() {
-    return existsSync(this.flag) || !!this.advance?.own();
+    return said(this.flag) !== null || !!this.advance?.own();
   }
   // The operator accepts that a cancelled call can leave an unknown cost. An
   // earlier build reads the same file as an ordinary pause.
   cancelled() {
-    const cancel = (flag: string) =>
-      existsSync(flag) && readFileSync(flag, "utf8") === "cancel";
-    return cancel(this.flag) || this.advance?.own() === "cancel";
+    return said(this.flag) === "cancel" || this.advance?.own() === "cancel";
   }
-  clear() {
+  source(): StoppedBy {
+    return stoppedBy(this.advance?.own() ?? said(this.flag));
+  }
+  settle(source: StoppedBy) {
+    // Leave service requests for an explicit resume. An owner may replace
+    // the marker between the checkpoint and this call.
+    if (source.origin !== "SERVICE") this.clear();
+  }
+  private clear() {
     rmSync(this.flag, { force: true });
   }
 }

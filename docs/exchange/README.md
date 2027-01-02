@@ -20,6 +20,8 @@ squadron exchange outdated
 
 Search uses local identifiers, publisher labels, license labels and requested capabilities. Limit results with `--kind`, `--origin` or `--channel`. The installed list includes pinned selections. Outdated compares locally visible versions at the same origin and channel. It does not contact publishers. Doctor reports malformed assets, stale roots and unavailable operations. Audit returns up to 100 journal event references. Validation covers schema, compatibility, local integrity and dependency resolution. A clean result grants no authority or grade.
 
+Use each option once. Supply a single handle, either as a positional argument or with `--id`. Include an exact version after `@` or omit the suffix. Empty filters and competing selectors stop the read with exit 2. Choose one target or `--all` for validation. Search and inspection run against the read-only project journal. A denied policy or unavailable scope returns a redacted reason. Malformed Exchange YAML and unsafe links during validation retain their fixed diagnostics and exit 1.
+
 | Kind | Canonical source | Supported operations |
 | --- | --- | --- |
 | Plugin | [SDK](../plugin-engine/README.md), plugin.yaml and operators.yaml | Scaffold, inspect, stage restricted files under quarantine. Only reviewed, pinned, installed official operators can activate. |

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { route } from "../agents/index.js";
-import { discover } from "../discovery/index.js";
+import { missionSource } from "./source.js";
 import type { TaskExecutor } from "../domain/execution.js";
 import type { Data } from "../domain/record.js";
 import { audit, decide, enforce } from "../governance/index.js";
@@ -218,17 +218,28 @@ export class NativeExecutor implements TaskExecutor {
           tool: "native-local",
         };
   }
-  private measure(t: Task): { actual?: string; expected: string } {
-    const { db, prior, mission } = this.run;
+  private measure(
+    t: Task,
+    attempt: string,
+  ): { actual?: string; expected: string } {
+    const { db, prior, mission, sourceBinding } = this.run;
     switch (t.action) {
       case "inventory":
         return {
-          actual: String(discover(db.root).files.length),
+          actual: String(
+            missionSource(db, this.scope(t, attempt), undefined, sourceBinding)
+              .files.length,
+          ),
           expected: String(prior.coverage.eligible),
         };
       case "digest":
         return {
-          actual: discover(db.root).fingerprint,
+          actual: missionSource(
+            db,
+            this.scope(t, attempt),
+            undefined,
+            sourceBinding,
+          ).fingerprint,
           expected: mission.fingerprint,
         };
       case "wait":
@@ -251,7 +262,8 @@ export class NativeExecutor implements TaskExecutor {
       unmet("BLOCKED", { reason: "Deadline reached before observation" });
       return "STOP";
     }
-    const { actual, expected } = this.measure(t);
+    const { actual, expected } = this.measure(t, attempt);
+    run.recheck();
     const timeout = this.expired(t);
     if (
       !timeout &&

@@ -13,7 +13,8 @@ import type { Graph } from "../../graph/index.js";
 import { check } from "../../policies/files.js";
 import type { Journal } from "../../storage/journal.js";
 import { sensitive } from "../ask.js";
-import { optIn, type OptIn } from "./opt-in.js";
+import { readOptIn } from "./authorization.js";
+import type { OptIn } from "./opt-in.js";
 
 // The policy forbids what the opt-in asks for.
 export const summaryDenied = (
@@ -63,7 +64,7 @@ export const settled = (prepared: Data, now: AgentView | null): Data =>
 
 // Why the text stays here. Null when the next call sends it.
 function kept(db: Journal, mission: string) {
-  const limits = optIn(db.root);
+  const limits = readOptIn(db, mission);
   if (typeof limits === "string") return limits;
   if (!limits.context.decisions) return "SWITCHED_OFF";
   if (summaryDenied(db, limits, mission)) return "SUMMARY_DENIED";

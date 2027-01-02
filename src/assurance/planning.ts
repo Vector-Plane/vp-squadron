@@ -237,6 +237,9 @@ export function simulate(
     if (verdict.decision !== "ALLOW")
       blockers.push(action + " denied by policy");
   }
+  const git = decide(db, "git.read", "repository", { mission: name });
+  if (git.decision !== "ALLOW") blockers.push("git.read denied by policy");
+  const mayInspect = blockers.length === 0;
   const parallel = Math.min(g.parallel, p.maxParallel);
   const { waves, criticalPath, minimumWaitMs, serialMinimumWaitMs } =
     dispatchPlan({ ...g, parallel });
@@ -280,7 +283,7 @@ export function simulate(
     g,
     name,
     p.maxWallMs - p.reserveMs,
-    agents,
+    mayInspect ? agents : undefined,
   );
   blockers.push(...found.blockers);
   const contention: string[][] = [];

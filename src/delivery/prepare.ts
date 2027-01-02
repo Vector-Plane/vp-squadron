@@ -3,7 +3,8 @@ import { isUtf8 } from "node:buffer";
 import {
   existsSync,
   lstatSync,
-  readdirSync,
+  mkdtempSync,
+  renameSync,
   readFileSync,
   rmSync,
   statSync,
@@ -11,7 +12,8 @@ import {
 import { dirname, join } from "node:path";
 import { runDirectory } from "../adapters/runner/index.js";
 import { Consent } from "../adapters/runner/consent.js";
-import { optIn, type OptIn } from "../adapters/runner/opt-in.js";
+import { readOptIn } from "../adapters/runner/authorization.js";
+import type { OptIn } from "../adapters/runner/opt-in.js";
 import { readiness, requestOf } from "../assurance/history.js";
 import { privateDirectory, type homes } from "../config/local.js";
 import {
@@ -44,10 +46,11 @@ import {
   type DeliveredCommit,
   type Refusal,
 } from "./candidate.js";
-import { authority, find, imported, leased } from "./commit.js";
+import { authority, find, gitRefusal, imported, leased } from "./commit.js";
 import { landingDirectory, OwnerRepository } from "./owner.js";
 import {
   CandidateRepository,
+  GitDenied,
   GitFailure,
   type Identity,
 } from "./repository.js";
@@ -61,8 +64,12 @@ const refused = (value: object): value is Refusal =>
   "status" in value && value.status === "BLOCKED";
 
 // The owner settings that apply now, or the reason that nothing may use them.
-export function ownerSettings(db: Journal, home: Homes): OptIn | Refusal {
-  const limits = optIn(db.root);
+export function ownerSettings(
+  db: Journal,
+  home: Homes,
+  mission?: string,
+): OptIn | Refusal {
+  const limits = readOptIn(db, mission);
   if (typeof limits === "string") return refuse(limits);
   const problem = new Consent(home.config, db.root).problem(db, limits.digest);
   if (problem) return refuse(problem, { detail: "Review agents allow" });
@@ -73,7 +80,7 @@ export function ownerSettings(db: Journal, home: Homes): OptIn | Refusal {
 // matches no delivery.
 export function currentBindings(db: Journal, home: Homes, mission: string) {
   if (readiness(db, mission).status !== "APPROVED") return null;
-  const settings = ownerSettings(db, home);
+  const settings = ownerSettings(db, home, mission);
   return {
     intent: String(requestOf(db.records, mission)!.fingerprint),
     optInDigest: refused(settings) ? "" : settings.digest,
@@ -130,8 +137,9 @@ function ownerObstacle(
   owner: OwnerRepository,
   directory: string,
   { base, commit }: Candidate,
+  allowed: () => boolean,
 ) {
-  const candidate = CandidateRepository.open(candidateRepository(directory));
+  const candidate = CandidateRepository.open(candidateRepository(directory), allowed);
   const paths = owner
     .states(candidate.touchedFiles(base, commit))
     .filter((f) => f.disk !== "BASE" || f.index !== "BASE")
@@ -175,7 +183,7 @@ function assemble(
     return refuse("REQUEST_NOT_APPROVED", { detail: String(ready.reason) });
   if (deliveries(db.records).some((d) => unsettled(d.delivery)))
     return refuse("OTHER_DELIVERY_OPEN");
-  const settings = ownerSettings(db, home);
+  const settings = ownerSettings(db, home, mission);
   if (refused(settings)) return settings;
   const { decision, policy, permitted } = authority(db, { mission });
   if (!permitted) return refuse("POLICY_DENIED");
@@ -192,9 +200,22 @@ function assemble(
   const diffs = reverts ?? acceptedDiffs(db, home, mission, settings.protect);
   if (refused(diffs)) return diffs;
 
-  const project = inspectProject(root);
+  const denied = gitRefusal(db, mission);
+  if (denied) return denied;
+  const allowed = () => {
+    if (gitRefusal(db, mission)) return false;
+    const current = authority(db, { mission });
+    return (
+      current.permitted &&
+      current.decision.project === decision.project &&
+      current.decision.policyHash === decision.policyHash &&
+      current.policy.hash === policy.hash
+    );
+  };
+  const project = inspectProject(root, allowed);
   if (project.status === "BLOCKED") return project;
-  const owner = new OwnerRepository(root, landingDirectory(directory));
+  if (gitRefusal(db, mission)) return refuse("POLICY_DENIED");
+  const owner = new OwnerRepository(root, landingDirectory(directory), allowed);
   const branch = owner.branch();
   if (!branch) return refuse("NO_LOCAL_BRANCH");
   const rule = owner.obstacle(branch.name);
@@ -202,9 +223,12 @@ function assemble(
   const person = owner.identity();
   if (!person) return refuse("IDENTITY_MISSING");
   const identity = { ...person, ...now() };
+  if (gitRefusal(db, mission)) return refuse("POLICY_DENIED");
   const candidate = prepareCandidate({
+    allowed,
     ...{ project: root, directory, diffs, message, identity },
   });
+  if (gitRefusal(db, mission)) return refuse("POLICY_DENIED");
   if (candidate.status === "BLOCKED") {
     if (!reverts) return candidate;
     // The only diff starts from the delivered commit, not from an agent run.
@@ -232,7 +256,7 @@ function assemble(
       paths: [found.file],
       detail: "line " + (found.line ?? "unknown") + ", " + found.side,
     });
-  const obstacle = ownerObstacle(owner, directory, candidate);
+  const obstacle = ownerObstacle(owner, directory, candidate, allowed);
   if (obstacle) return obstacle;
   const subject: DeliverySubject = {
     mission,
@@ -240,7 +264,7 @@ function assemble(
       ? { kind: "REVERT", reverts: reverts.delivery, runs: [] }
       : { kind: "CHANGE", runs: candidate.runs }),
     ...{ branchDigest, base, tree, commit },
-    treeDigest: treeDigest(candidateRepository(directory), commit),
+    treeDigest: treeDigest(candidateRepository(directory), commit, allowed),
     messageDigest: validation.messageDigest,
     identityDigest: digest(JSON.stringify(candidate.identity)),
     intent: String(requestOf(db.records, mission)!.fingerprint),
@@ -251,49 +275,84 @@ function assemble(
   return { candidate, message, subject };
 }
 
-// A process that dies before the record leaves a directory that no delivery
-// names. The caller holds the lease, so nothing is preparing one. Only names
-// generated for this mission count, with a candidate alone inside.
-const abandoned = /^-[0-9a-f]{8}(\.[0-9a-f-]{36}\.partial)?$/;
-function removeAbandoned(db: Journal, parent: string, mission: string) {
-  if (!existsSync(privateDirectory(parent))) return;
-  for (const entry of readdirSync(parent)) {
-    if (!entry.startsWith(mission)) continue;
-    if (!abandoned.test(entry.slice(mission.length))) continue;
-    if (db.records.has(deliveryPath(entry))) continue;
-    const path = join(parent, entry);
-    const { uid, mode } = lstatSync(path);
-    // The type and permissions of a directory that only its owner can use.
-    if (uid !== process.getuid?.() || (mode & 0o170077) !== 0o040000) continue;
-    if (readdirSync(path).some((name) => name !== "repository")) continue;
-    rmSync(path, { recursive: true, force: true, maxRetries: 3 });
-  }
-}
-
 // Joins the accepted diffs of a finished mission in one exact commit, outside
 // the project. The preview builds the same change and keeps nothing.
 export function prepareDelivery(
   db: Journal,
   home: Homes,
   request: PrepareRequest,
+  verify?: () => void,
 ) {
   const { mission, execute } = request;
   const name = id(request.id);
-  const verdict = enforce(db, "mission.plan", mission, { mission });
+  const denied = () => gitRefusal(db, mission);
+  if (denied()) return refuse("POLICY_DENIED");
+  const plan = () =>
+    enforce({ root: db.root, records: db.records }, "mission.plan", mission, {
+      mission,
+    });
+  const verdict = plan();
+  const validate = (subject: DeliverySubject) => {
+    const binding = currentBindings(db, home, mission);
+    if (!binding || binding.intent !== subject.intent)
+      return refuse("REQUEST_CHANGED");
+    if (binding.optInDigest !== subject.optInDigest)
+      return refuse("OPT_IN_CHANGED");
+    verify?.();
+    db.current();
+    const current = plan();
+    const { decision, policy, permitted } = authority(db, { mission });
+    if (denied() || !permitted) return refuse("POLICY_DENIED");
+    if (
+      current.project !== verdict.project ||
+      decision.project !== verdict.project ||
+      current.policyHash !== verdict.policyHash ||
+      decision.policyHash !== subject.policyHash ||
+      verdict.policyHash !== subject.policyHash ||
+      policy.hash !== subject.skillsPolicyDigest
+    )
+      return refuse("POLICY_CHANGED");
+    return null;
+  };
   if (db.records.has(deliveryPath(name))) return refuse("DELIVERY_EXISTS");
   const place = execute ? name : "preview-" + randomUUID();
-  const directory = deliveryDirectory(home, db.root, place);
-  // Without a record, only an interrupted preparation can have left it.
-  const clear = () => rmSync(directory, { recursive: true, force: true });
+  const destination = deliveryDirectory(home, db.root, place);
   const build = (record: (subject: DeliverySubject) => void) => {
-    let kept = false;
-    clear();
+    if (denied()) return refuse("POLICY_DENIED");
+    const occupied = () => lstatSync(destination, { throwIfNoEntry: false });
+    if (occupied()) return refuse("DELIVERY_EXISTS");
+    const parent = privateDirectory(dirname(destination), true);
+    // Only this attempt owns the staging tree, including any partial candidates.
+    const stage = mkdtempSync(join(parent, ".prepare-"));
+    const directory = join(stage, place);
     try {
       const made = assemble(db, home, request, directory);
+      if (denied()) return refuse("POLICY_DENIED");
       if (refused(made)) return made;
       const { candidate, message, subject } = made;
-      record(subject);
-      kept = execute;
+      if (execute) {
+        if (occupied()) return refuse("DELIVERY_EXISTS");
+        const before = validate(subject);
+        if (before) return before;
+        renameSync(directory, destination);
+        // A failed projection can follow a durable journal commit.
+        const preserved = (reason: string) =>
+          refuse(reason, {
+            detail:
+              "Candidate preserved at " +
+              JSON.stringify(destination) +
+              ". Publication stopped before recording delivery " +
+              name +
+              ". Keep the files and review the journal, consent and policies with the operator before manual reconciliation.",
+          });
+        try {
+          const after = validate(subject);
+          if (after) return preserved(after.reason);
+        } catch {
+          return preserved("AUTHORIZATION_UNCONFIRMED");
+        }
+        record(subject);
+      }
       return {
         status: execute ? ("PREPARED" as const) : ("PREVIEW" as const),
         id: name,
@@ -313,16 +372,25 @@ export function prepareDelivery(
           : "Repeat with --execute",
       };
     } catch (error) {
+      if (error instanceof GitDenied) return refuse("POLICY_DENIED");
       if (!(error instanceof GitFailure)) throw error;
       return refuse("GIT_FAILED", { detail: error.message });
     } finally {
-      if (!kept) clear();
+      rmSync(stage, { recursive: true, force: true });
     }
   };
   if (!execute) return build(() => {});
   return leased(db, (lease) => {
+    verify?.();
+    if (denied()) return refuse("POLICY_DENIED");
     if (db.records.has(deliveryPath(name))) return refuse("DELIVERY_EXISTS");
-    removeAbandoned(db, dirname(directory), mission);
+    const current = plan();
+    if (
+      current.project !== verdict.project ||
+      current.policyHash !== verdict.policyHash
+    )
+      return refuse("POLICY_CHANGED");
+    if (denied()) return refuse("POLICY_DENIED");
     return build((subject) =>
       db.commit(
         [
@@ -353,6 +421,8 @@ export function revertDelivery(
 ) {
   const delivered = find(db, name);
   if (!delivered) return refuse("DELIVERY_MISSING");
+  const denied = gitRefusal(db, delivered.mission);
+  if (denied) return denied;
   if (imported(db, name)) return refuse("IMPORTED_DELIVERY");
   const { mission, status, base, commit } = delivered;
   if (status !== "COMMITTED")

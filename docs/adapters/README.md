@@ -365,9 +365,23 @@ The copy names one local MCP server for this hand-over, `squadron mcp serve --ch
 | `NEEDS_FIX`              | The copy has something that cannot be returned. The chat gets the reasons and at most five names. Nothing is recorded, and it can correct and return again. A secret is reported without its place. |
 | `NOTHING_CHANGED`        | No file changed yet. Nothing is recorded.                                                                                                                                                           |
 | `REVIEW_REQUIRED`        | The diff is stored and waits for your answer.                                                                                                                                                       |
-| `ALREADY_RETURNED`       | The same result again. A later change of the copy has no effect.                                                                                                                                    |
+| `ALREADY_RETURNED`       | The recorded result for the same key, subject to current access checks. Later edits to the copy have no effect.                                                                                     |
 | `REJECTED`, `NO_CHANGES` | The time was over and the copy had a problem or no change. Check eligibility before a new hand-over.                                                                                                               |
-| `REFUSED`                | The code says why, for example `KEY_NOT_ACCEPTED`, `GIVEN_UP`, `JOURNAL_BUSY` or `CHAT_TEXT_CHANGED`, when the prompt or a lesson is not what was handed over. Nothing is recorded.                 |
+| `REFUSED`                | `RECEIPT_UNAVAILABLE` can follow a recorded return. The owner must check the journal and current access before any retry. Other codes identify the refusal. |
+
+#### Local chat return limits
+
+The local adapter stages changed files in batches. It starts a new batch when the next file would take the total above 16 MiB. This threshold applies to staging, separately from the size limits for the copy and the diff.
+
+| Code | Meaning |
+| --- | --- |
+| `COPY_TOO_SLOW` | A Git operation timed out while reading the copy. |
+| `TOO_LARGE` | The copy or the diff exceeded its size limit. |
+| `COPY_OUTPUT_LIMIT` | Git output other than the diff exceeded its limit. |
+| `JOURNAL_BUSY` | Another writer or a database lock blocked the lease. |
+| `JOURNAL_UNCERTAIN` | Renewal failed without confirmed contention. Check custody and the journal before retrying. |
+
+To repeat a recorded receipt with the same valid key, Squadron checks current consent, `mission.inspect`, mission-scoped `git.read` and `mcp.read`. The journal determines whether the return was recorded. A crash can leave a private draft or diff on disk before the journal records a receipt. Check the journal before acting on an interrupted return. Recovery after a crash and behavior in a live IDE remain unverified.
 
 A return checks the allowed and protected paths, files that the chat was not given, links and special files, names, sizes and known formats of secrets, also in UTF-16 text. Any text with the words `PRIVATE KEY` in capitals counts as a secret. New files in `.claude`, `.cursor` and `.vscode` stay out of the diff, and only their names are recorded. A changed tool file is refused. If it was deleted, the work can still be returned, because the key is what counts. Work that comes after the time can still be returned, and the decision says so.
 

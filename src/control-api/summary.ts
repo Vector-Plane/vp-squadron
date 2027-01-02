@@ -30,15 +30,27 @@ export class SummaryRoute {
     private readonly db: Journal,
     private readonly read: SummaryReader,
   ) {}
-  answer({ mission, size }: Address): { status: number; body: Data } {
+  answer(
+    { mission, size }: Address,
+    binding: { policyHash: string; project: string },
+  ): { status: number; body: Data } {
     const { db } = this;
     // Use a fresh view even when the caller groups other policy reads.
     const access = () =>
-      decide({ root: db.root, records: db.records }, "mission.inspect", mission, {
+      decide(
+        { root: db.root, records: db.records },
+        "mission.inspect",
         mission,
-      });
+        {
+          mission,
+        },
+      );
     const { decision, policyHash, project } = access();
-    if (decision !== "ALLOW")
+    if (
+      decision !== "ALLOW" ||
+      binding.project !== project ||
+      binding.policyHash !== policyHash
+    )
       return { status: 403, body: { error: "Restricted by policy" } };
     if (
       !db.records.has("missions/" + mission + "/mission.yaml") &&
@@ -47,7 +59,7 @@ export class SummaryRoute {
       return { status: 404, body: { error: "Unknown mission" } };
     const head = db.events.at(-1)?.spec.digest;
     // The policy also decides which linked missions and commits are shown.
-    const key = [mission, size, head, policyHash].join(" ");
+    const key = [mission, size, head, project, policyHash].join(" ");
     const result =
       this.last?.key === key ? this.last.result : this.read(mission, size);
     const current = access();

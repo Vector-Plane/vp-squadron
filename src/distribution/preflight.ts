@@ -39,7 +39,7 @@ const advice = {
   QUEUE_CLAIMED:
     "Start the supervisor so it can finish the claimed mission, then drain it.",
   QUEUE_STALLED:
-    "The supervisor held this queue for review. Compare its missions with the journal, start the supervisor and run squadron maestro stop --offline --execute. This cancels every entry in the queue, so submit again what is still wanted.",
+    "The supervisor held this queue for review. Compare its missions with the journal and use squadron mission resume for the one that it held. Then start the supervisor again, which releases the queue and keeps the other requests. Drain it afterwards.",
   QUEUE_UNREADABLE:
     "Preserve the private queue file. Verify the target supports its format and reconcile any parked or automatic requests before upgrading.",
 } as const;
@@ -67,7 +67,7 @@ function queueFile(root: string, state: string, db: Journal) {
 }
 function heldQueue(file: string) {
   // The target has not established support for parked requests or v3 offers.
-  const { status, jobs, held: stalled } = readQueue(file);
+  const { status, jobs, held: stalled } = readQueue(file, true);
   check(status !== "UNREADABLE", "Unknown queue");
   return {
     stalled,

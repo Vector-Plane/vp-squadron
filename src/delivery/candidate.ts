@@ -9,6 +9,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { location, privateDirectory } from "../config/local.js";
 import { check, digest, id, outsideProjects } from "../policies/files.js";
+import { SourceDenied } from "../governance/index.js";
 import { worktreePlan } from "../skills/git.js";
 import {
   CandidateRepository,
@@ -34,6 +35,7 @@ export interface DeliveredCommit {
   commit: string;
 }
 export interface CandidateRequest {
+  allowed: () => boolean;
   project: string;
   // Final location, outside every project. Its name is the delivery ID.
   directory: string;
@@ -228,14 +230,16 @@ function compose(
 }
 
 // Existing read-only inspection. Local changes alone do not stop a delivery.
-export function inspectProject(project: string) {
+export function inspectProject(project: string, allowed: () => boolean) {
   try {
-    const { head, branchRefDigest, reasons } = worktreePlan(project);
+    const { head, branchRefDigest, reasons } = worktreePlan(project, allowed);
+    if (!allowed()) return refuse("POLICY_DENIED");
     const reason = reasons.find((r) => r !== "DIRTY_BASE");
     if (reason) return refuse(reason);
     check(branchRefDigest, "No local branch");
     return { status: "OBSERVED" as const, head, branchDigest: branchRefDigest };
   } catch (error) {
+    if (error instanceof SourceDenied) return refuse("POLICY_DENIED");
     const detail = error instanceof Error ? error.message : String(error);
     return refuse("REPOSITORY_UNSUPPORTED", { detail });
   }
@@ -269,7 +273,7 @@ export function prepareCandidate(
   for (const entry of readdirSync(parent))
     if (entry.startsWith(name) && attempt.test(entry.slice(name.length)))
       rmSync(join(parent, entry), { recursive: true, maxRetries: 3 });
-  const source = inspectProject(project);
+  const source = inspectProject(project, request.allowed);
   if (source.status === "BLOCKED") return source;
 
   const partial = join(parent, name + "." + randomUUID() + ".partial");
@@ -278,6 +282,7 @@ export function prepareCandidate(
     const repository = CandidateRepository.create(
       candidateRepository(partial),
       join(project, ".git/objects"),
+      request.allowed,
     );
     const diffs = undone ? [inverse(repository, undone)] : accepted;
     const refusal = undone && inspectRequest(message, diffs);

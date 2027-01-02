@@ -28,6 +28,7 @@ import {
   authority,
   commitDelivery,
   find,
+  gitRefusal,
   grantRefusal,
   imported,
   leased,
@@ -41,7 +42,7 @@ import {
   ownerSettings,
   type Homes,
 } from "./prepare.js";
-import { CandidateRepository, GitFailure } from "./repository.js";
+import { CandidateRepository, GitDenied, GitFailure } from "./repository.js";
 import { deliveryScreen } from "./screen.js";
 
 export {
@@ -71,11 +72,49 @@ function changed(db: Journal, home: Homes, delivery: Delivery) {
   const current = currentBindings(db, home, delivery.mission);
   if (!current || current.intent !== delivery.intent) return "REQUEST_CHANGED";
   if (current.optInDigest !== delivery.optInDigest) return "OPT_IN_CHANGED";
-  const { decision, policy } = authority(db, delivery);
-  return decision.policyHash === delivery.policyHash &&
+  const { decision, policy, permitted } = authority(db, delivery);
+  return permitted &&
+    decision.project === projectOf(db) &&
+    decision.policyHash === delivery.policyHash &&
     policy.hash === delivery.skillsPolicyDigest
     ? null
     : "POLICY_CHANGED";
+}
+
+// Each subprocess and publication must still belong to the same reservation.
+// Reading the opt-in verifies the operator's consent and protected files.
+function checkAuthority(
+  db: Journal,
+  home: Homes,
+  name: string,
+  claimed: Delivery,
+) {
+  try {
+    db.current();
+    const current = find(db, name);
+    if (
+      current?.status !== "CHECKING" ||
+      JSON.stringify(current) !== JSON.stringify(claimed)
+    )
+      return refuse("DELIVERY_CHANGED");
+    const { mission } = claimed;
+    if (gitRefusal(db, mission)) return refuse("POLICY_DENIED");
+    const spent = grantRefusal(db, name);
+    if (spent) return refuse(spent);
+    const reason = changed(db, home, claimed);
+    if (reason) return refuse(reason);
+    const view = { root: db.root, records: db.records };
+    const verdict = enforce(view, "mission.run", mission, { mission });
+    if (
+      verdict.project !== projectOf(db) ||
+      verdict.policyHash !== claimed.policyHash
+    )
+      return refuse("POLICY_CHANGED");
+    db.current();
+    return gitRefusal(db, mission);
+  } catch {
+    return refuse("AUTHORIZATION_UNCONFIRMED");
+  }
 }
 
 // What the checks said about the change, for the preview. The paths in it are
@@ -89,19 +128,27 @@ export const running = ({ runner }: Delivery) =>
   !!runner && started(runner.pid) === runner.start;
 
 // Puts the delivery in CHECKING, so that no second run starts.
-function claim(db: Journal, home: Homes, name: string) {
+function claim(db: Journal, home: Homes, name: string, verify?: () => void) {
   return leased(db, (lease) => {
+    verify?.();
     let delivery = find(db, name);
     if (!delivery) return refuse("DELIVERY_MISSING");
+    const denied = gitRefusal(db, delivery.mission);
+    if (denied) return denied;
     if (imported(db, name)) return refuse("IMPORTED_DELIVERY");
-    const { fence } = lease;
-    if (delivery.status === "CHECKING") {
-      if (running(delivery)) return refuse("CHECK_STILL_RUNNING");
-      const again = advance(delivery, "PREPARED", { fence });
-      delivery = record(db, name, again, lease, "DELIVERY_CHECKS_INTERRUPTED");
-    }
-    if (delivery.status !== "PREPARED")
+    if (delivery.status === "CHECKING" && running(delivery))
+      return refuse("CHECK_STILL_RUNNING");
+    if (delivery.status !== "CHECKING" && delivery.status !== "PREPARED")
       return refuse("DELIVERY_NOT_PREPARED", { detail: delivery.status });
+    const { fence } = lease;
+    const { mission } = delivery;
+    const grant = () =>
+      enforce({ root: db.root, records: db.records }, "mission.run", mission, {
+        mission,
+      });
+    const verdict = grant();
+    if (verdict.project !== projectOf(db)) return refuse("POLICY_CHANGED");
+    if (gitRefusal(db, mission)) return refuse("POLICY_DENIED");
     const spent = grantRefusal(db, name);
     if (spent) return refuse(spent);
     if (
@@ -109,12 +156,23 @@ function claim(db: Journal, home: Homes, name: string) {
     )
       return refuse("ARTIFACT_MISSING");
     const reason = changed(db, home, delivery);
+    const current = grant();
+    if (gitRefusal(db, mission)) return refuse("POLICY_DENIED");
+    if (
+      current.project !== verdict.project ||
+      current.policyHash !== verdict.policyHash ||
+      current.policyHash !== delivery.policyHash ||
+      reason === "POLICY_CHANGED"
+    )
+      return refuse("POLICY_CHANGED");
+    if (delivery.status === "CHECKING") {
+      const again = advance(delivery, "PREPARED", { fence });
+      delivery = record(db, name, again, lease, "DELIVERY_CHECKS_INTERRUPTED");
+    }
     if (reason) {
       record(db, name, advance(delivery, "STALE", { fence }), lease);
       return { status: "STALE" as const, reason };
     }
-    const { mission } = delivery;
-    const verdict = enforce(db, "mission.run", mission, { mission });
     const runner = { pid: process.pid, start: started(process.pid) ?? "" };
     const next = advance(delivery, "CHECKING", { runner, fence });
     return record(db, name, next, lease, undefined, [audit(db, verdict)]);
@@ -135,18 +193,16 @@ async function patiently<T>(work: () => T | Promise<T>): Promise<T> {
 
 function conclude(
   db: Journal,
+  home: Homes,
   name: string,
   claimed: Delivery,
   expected: string[],
   result: CheckRun | null,
 ) {
   return leased(db, (lease) => {
-    const delivery = find(db, name);
-    if (
-      delivery?.status !== "CHECKING" ||
-      JSON.stringify(delivery.runner) !== JSON.stringify(claimed.runner)
-    )
-      return refuse("DELIVERY_CHANGED");
+    const denied = checkAuthority(db, home, name, claimed);
+    if (denied) return denied;
+    const delivery = find(db, name)!;
     const { fence } = lease;
     if (!result || result.status === "INTERRUPTED") {
       const again = advance(delivery, "PREPARED", { fence });
@@ -180,44 +236,73 @@ export async function checkDelivery(
   home: Homes,
   { id: name, execute }: { id: string; execute: boolean },
   signal?: AbortSignal,
+  verify?: () => void,
 ) {
-  const settings = ownerSettings(db, home);
+  const delivery = find(db, name);
+  if (!delivery) return refuse("DELIVERY_MISSING");
+  const denied = gitRefusal(db, delivery.mission);
+  if (denied) return denied;
+  const settings = ownerSettings(db, home, delivery.mission);
   if ("status" in settings) return settings;
   const plan = settings.delivery!;
   const expected = plan.checks.map((c) => c.id);
   if (!execute) {
-    const delivery = find(db, name);
-    if (!delivery) return refuse("DELIVERY_MISSING");
     const { commit, status } = delivery;
     const { checks, dependencies } = plan;
     const view = { id: name, commit, delivery: status, checks, dependencies };
-    return { status: "PREVIEW" as const, ...view };
+    return (
+      gitRefusal(db, delivery.mission) ?? { status: "PREVIEW" as const, ...view }
+    );
   }
-  const claimed = claim(db, home, name);
+  const claimed = claim(db, home, name, verify);
   if (!("steps" in claimed)) return claimed;
+  const sequence = db.seq;
+  const pending = (reason: string) => ({
+    status: "CHECKING" as const,
+    id: name,
+    sequence,
+    reason,
+  });
+  let lost: Refusal | null = null;
+  const validate = () => (lost ??= checkAuthority(db, home, name, claimed));
+  // Callbacks may have observed a denial even if access has since returned.
+  const lostReason = () => lost?.reason;
+  const refusal = validate();
+  if (refusal) return pending(refusal.reason);
   const directory = deliveryDirectory(home, db.root, name);
-  let result: CheckRun | Refusal | null = null;
-  let done: ReturnType<typeof conclude> | undefined;
-  try {
-    // The opt-in can change after the claim. Its digest is part of the code.
-    result =
-      settings.digest === claimed.optInDigest
-        ? await runChecks({
-            ...{ project: db.root, directory, commit: claimed.commit },
-            settings: plan,
-            maxOutputBytes: settings.maxOutputBytes,
-            sensitive: (text) => restricted(text) !== null,
-            ...(signal && { signal }),
-          })
-        : refuse("OPT_IN_CHANGED");
-    if (result.status !== "BLOCKED")
-      atomic(reviewFile(directory), reviewText(result));
-  } finally {
-    const ended = result && result.status !== "BLOCKED" ? result : null;
-    done = await patiently(() => conclude(db, name, claimed, expected, ended));
+  if (settings.digest !== claimed.optInDigest) return pending("OPT_IN_CHANGED");
+  const result = await runChecks({
+    ...{ project: db.root, directory, commit: claimed.commit },
+    settings: plan,
+    authorized: () => !validate(),
+    maxOutputBytes: settings.maxOutputBytes,
+    sensitive: (text) => restricted(text) !== null,
+    ...(signal && { signal }),
+  });
+  const interrupted = lostReason();
+  if (interrupted) return pending(interrupted);
+  if (result.status === "BLOCKED" && result.reason === "POLICY_DENIED")
+    return pending(result.reason);
+  if (result.status !== "BLOCKED") {
+    try {
+      atomic(reviewFile(directory), reviewText(result), () => {
+        const denied = validate();
+        if (denied) throw new Error(denied.reason);
+      });
+    } catch (error) {
+      const denied = lostReason();
+      if (denied) return pending(denied);
+      throw error;
+    }
   }
+  const ended = result.status === "BLOCKED" ? null : result;
+  const done = await patiently(() =>
+    conclude(db, home, name, claimed, expected, ended),
+  );
+  if (done.status === "BLOCKED") return pending(done.reason);
+  if (gitRefusal(db, claimed.mission))
+    return { status: done.status, id: name, sequence: db.seq };
   if (result.status === "BLOCKED") return result;
-  if (done.status === "BLOCKED") return done;
   const { checks, notices, limits } = result;
   return {
     status: done.status === "PREPARED" ? "INTERRUPTED" : done.status,
@@ -240,13 +325,15 @@ export function previewDelivery(db: Journal, home: Homes, name: string) {
   const delivery = find(db, name);
   if (!delivery) return refuse("DELIVERY_MISSING");
   const { mission, status, base, tree, commit } = delivery;
+  const denied = gitRefusal(db, mission);
+  if (denied) return denied;
   enforce(db, "mission.inspect", mission, { mission });
   if (status !== "READY")
     return refuse("DELIVERY_NOT_READY", { detail: status });
   if (imported(db, name)) return refuse("IMPORTED_DELIVERY");
   const spent = grantRefusal(db, name);
   if (spent) return refuse(spent);
-  const settings = ownerSettings(db, home);
+  const settings = ownerSettings(db, home, mission);
   if ("status" in settings) return settings;
   const directory = deliveryDirectory(home, db.root, name);
   if (
@@ -255,8 +342,12 @@ export function previewDelivery(db: Journal, home: Homes, name: string) {
   )
     return refuse("ARTIFACT_MISSING");
   try {
-    const candidate = CandidateRepository.open(candidateRepository(directory));
+    const candidate = CandidateRepository.open(
+      candidateRepository(directory),
+      () => !gitRefusal(db, mission),
+    );
     const objects = candidate.inspect(base, commit);
+    if (gitRefusal(db, mission)) return refuse("POLICY_DENIED");
     if (objects === "CHANGED") return refuse("CANDIDATE_CHANGED");
     if (objects !== "INTACT")
       return refuse("PROJECT_OBJECT_MISSING", {
@@ -273,7 +364,7 @@ export function previewDelivery(db: Journal, home: Homes, name: string) {
     const guarded = paths.filter((p) => isProtectedFile(p, settings.protect));
     if (guarded.length) return refuse("PROTECTED_PATH", { paths: guarded });
     if (candidate.load(commit) !== tree) return refuse("CANDIDATE_CHANGED");
-    return {
+    const view = {
       ...{ status: "PREVIEW" as const, id: name, mission, base, commit },
       message: candidate.message(commit).toString("utf8"),
       author: candidate.author(commit),
@@ -298,7 +389,9 @@ export function previewDelivery(db: Journal, home: Homes, name: string) {
       verification: delivery.verification,
       independentAcceptance: delivery.independentAcceptance,
     };
+    return gitRefusal(db, mission) ?? view;
   } catch (error) {
+    if (error instanceof GitDenied) return refuse("POLICY_DENIED");
     if (!(error instanceof GitFailure)) throw error;
     return refuse("GIT_FAILED", { detail: error.message });
   }
@@ -360,6 +453,10 @@ export function discardDelivery(
   const refusal = () => {
     const delivery = find(db, name);
     if (!delivery) return refuse("DELIVERY_MISSING");
+    // The preview only reads stored state. Closing a reservation can need
+    // Git to determine whether the commit already landed.
+    const denied = execute && gitRefusal(db, delivery.mission);
+    if (denied) return denied;
     if (imported(db, name)) return refuse("IMPORTED_DELIVERY");
     if (delivery.status === "COMMITTING") return refuse("RECONCILE_FIRST");
     if (!discardable.has(delivery.status))

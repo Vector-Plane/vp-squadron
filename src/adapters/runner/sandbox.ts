@@ -217,6 +217,7 @@ interface Request {
   // Without it, the sandbox has no network at all.
   egress?: Egress;
   signal?: AbortSignal;
+  beforeSpawn?: () => void;
   limits?: Limits;
   wallMs: number;
   maxOutputBytes: number;
@@ -228,6 +229,11 @@ type Interruption =
   "DEADLINE" | "OUTPUT_LIMIT" | "CANCELLED" | "LOW_DISK" | "NETWORK_DOWN";
 export interface Outcome {
   ended: "EXITED" | "NOT_STARTED" | Interruption;
+  startRefusal?:
+    | "ADMISSION_UNCONFIRMED"
+    | "CANCELLED"
+    | "NETWORK_DOWN"
+    | "LOW_DISK";
   exit: number | null;
   signal: string | null;
   stdout: string;
@@ -334,22 +340,32 @@ export async function contained(
 ): Promise<Outcome> {
   const from = performance.now();
   const limits = r.limits ?? runLimits;
-  if (
-    r.signal?.aborted ||
-    r.egress?.closed.aborted ||
-    (r.workspace && lowDisk(r.workspace.path, limits.minFreeDiskBytes))
-  )
-    return notStarted;
+  // A supervised refusal must neither invite automatic retry nor trigger
+  // worktree cleanup without the mission's confirmed authority.
+  const refused = (reason: NonNullable<Outcome["startRefusal"]>): Outcome =>
+    r.beforeSpawn ? { ...notStarted, startRefusal: reason } : notStarted;
+  if (r.signal?.aborted) return refused("CANCELLED");
+  if (r.egress?.closed.aborted) return refused("NETWORK_DOWN");
+  if (r.workspace && lowDisk(r.workspace.path, limits.minFreeDiskBytes))
+    return refused("LOW_DISK");
   // No fallback: if the scope cannot be created now, nothing runs.
   const [file, ...args] = [
     ...(host.limits ? scoped(limits, r.wallMs, r.workspace?.path) : []),
     bwrap,
     ...sandboxArgs(r, limits),
   ];
+  const env = hostEnvironment();
+  try {
+    r.beforeSpawn?.();
+  } catch {
+    return refused("ADMISSION_UNCONFIRMED");
+  }
+  if (r.signal?.aborted) return refused("CANCELLED");
+  if (r.egress?.closed.aborted) return refused("NETWORK_DOWN");
   const child = spawn(file!, args, {
     // Its own process group. The PID namespace also covers detached children.
     detached: true,
-    env: hostEnvironment(),
+    env,
     cwd: "/",
     stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
   });
