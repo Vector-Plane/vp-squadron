@@ -92,6 +92,10 @@ With `--for`, from 1 to 3600 seconds, the observer samples about every five seco
 
 A follow run compares recorded history with everything it has already read at each sample where the journal changed. A change undone between two samples is not visible. `JOURNAL_REWRITTEN` means that history changed or moved back. `JOURNAL_REPLACED` means that another file took its place. Either result stays until the watch ends, even if the original content returns. A single sample has no earlier observation to compare with and checks only the event chain. Comparison cost grows with the journal. On the measured host, a 60 MB journal took about two to three seconds of processing per changed sample.
 
+The observer keeps at most one supervisor request outstanding. A reply must arrive within five seconds and remain current when the observer checks the journal. A late reply cannot restore a healthy state. The next check requires a fresh reply. Check the supervisor and local storage if the observer repeatedly reports `NO_REPLY`. A slow journal read can also exhaust this interval.
+
+The observer checks the endpoint and journal identities, the observation time, instance identifier, phase and queue depth. It rejects incomplete replies and frames over 16 KiB including the newline. These checks assume a trusted local account. An older supervisor that omits required fields can leave the reading inconclusive.
+
 If the supervisor refuses a request, the observer still reports a mission outside the queue that holds a current lease. For a queued mission it reports `UNKNOWN`, because a lease can outlive the process that held it.
 
 `PROGRESSING` shows a current lease and an unexpired deadline. It does not prove that the result will be correct. A mission that stops can take up to 30 seconds to appear as `STALLED`, because its lease must expire first. The observer reads a journal of up to 64 MiB on a local Linux filesystem.

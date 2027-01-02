@@ -95,6 +95,7 @@ export function supervisors(): Set<string> {
 
 const interval = 5000;
 const replyLimit = 5000;
+const replyBytes = 16 * 1024;
 // A task closes its attempt right after its deadline. Allow that commit.
 const grace = 5000;
 const longestLease = 30500;
@@ -429,12 +430,9 @@ class Store {
     let failure: StoreFailure = "STORE_UNAVAILABLE";
     if (this.diverged) return { status: this.diverged };
     try {
-      const place = (id: string) => id.split("/").slice(0, 2);
       const directory = identity(".squadron", true, true);
       const file = identity(store, false, true);
-      const custody = sha(
-        JSON.stringify([...place(directory), ...place(file)]),
-      );
+      const custody = custodyOf(directory, file);
       if (this.anchor && custody !== this.anchor.custody) {
         this.diverged = "JOURNAL_REPLACED";
         throw Error();
@@ -709,10 +707,17 @@ export function orphanedQueues(
   });
 }
 
+function custodyOf(directory: string, file: string) {
+  const place = (id: string) => id.split("/").slice(0, 2);
+  return sha(JSON.stringify([...place(directory), ...place(file)]));
+}
+
 type Reply = {
   status: "RESPONDING" | "UNRESPONSIVE" | "ABSENT" | "REFUSED" | "UNREACHABLE";
   phase: string | null;
   depth: number;
+  current?: (custody: string) => boolean;
+  expired?: () => boolean;
 };
 const silent = (status: Reply["status"]): Reply => ({
   status,
@@ -736,14 +741,15 @@ class Supervisor {
   constructor(private readonly root: string) {}
 
   async observe(signal: AbortSignal): Promise<Reply> {
-    if (!this.request || this.request.done) {
-      const request = (this.request = { done: false } as NonNullable<
-        typeof this.request
-      >);
-      request.reply = this.ask(request).finally(() => {
-        request.done = true;
-      });
-    }
+    // Samples are serial. The only pending request is one that timed out.
+    // Do not attach another waiter or accept its eventual reply as recovery.
+    if (this.request && !this.request.done) return silent("UNRESPONSIVE");
+    const request = (this.request = { done: false } as NonNullable<
+      typeof this.request
+    >);
+    request.reply = this.ask(request).finally(() => {
+      request.done = true;
+    });
     const timer = new AbortController();
     try {
       return await Promise.race([
@@ -770,59 +776,132 @@ class Supervisor {
   }
   private async ask(request: { socket?: Socket }): Promise<Reply> {
     let path: string;
+    let current: (custody: string) => boolean;
+    let sameEndpoint: () => boolean;
     try {
       const locator = join(stateDirectory(), "endpoint-" + sha(this.root));
       const key = privateText(locator, "locator");
       if (key === null) return this.missing();
       if (!/^[a-f0-9-]{36}$/.test(key)) return silent("UNREACHABLE");
+      const marker = identity(locator, false, true);
       path = ".squadron/m-" + key + ".sock";
-      const info = lstatSync(path);
+      const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      const sameLocator = () =>
+        privateText(locator, "locator") === key &&
+        identity(locator, false, true) === marker;
+      // A clean stop removes its socket but may leave the locator.
+      if (!info) return sameLocator() ? this.missing() : silent("UNREACHABLE");
       if (
         !info.isSocket() ||
-        info.uid !== process.getuid?.() ||
-        info.mode & 0o077
+        info.uid !== BigInt(process.getuid!()) ||
+        info.mode & 0o077n
       )
         return silent("UNREACHABLE");
-    } catch (error) {
-      return errorCode(error) === "ENOENT"
-        ? this.missing()
-        : silent("UNREACHABLE");
+      const journalIdentity = () =>
+        custodyOf(
+          identity(".squadron", true, true),
+          identity(store, false, true),
+        );
+      const initial = journalIdentity();
+      sameEndpoint = () => {
+        try {
+          const socket = lstatSync(path, { bigint: true });
+          return (
+            journalIdentity() === initial &&
+            sameLocator() &&
+            socket.dev === info.dev &&
+            socket.ino === info.ino &&
+            socket.ctimeNs === info.ctimeNs
+          );
+        } catch {
+          return false;
+        }
+      };
+      current = (custody) => custody === initial && sameEndpoint();
+    } catch {
+      return silent("UNREACHABLE");
     }
     return new Promise((resolve) => {
-      let data = "";
+      const frame = Buffer.alloc(replyBytes);
+      let used = 0;
+      const sentAt = Date.now();
+      const started = performance.now();
+      const expired = () => {
+        const age = Date.now() - sentAt;
+        return (
+          age < 0 || age > replyLimit || performance.now() - started > replyLimit
+        );
+      };
       const socket = createConnection(path, () => socket.write("doctor\n"));
       request.socket = socket;
-      socket.setEncoding("utf8");
       socket.on("error", (error) => {
         const code = errorCode(error);
         resolve(
-          code === "ECONNREFUSED" || code === "ENOENT"
+          // A killed process can leave an unchanged, unbound socket.
+          code === "ECONNREFUSED" && sameEndpoint()
             ? this.missing()
             : silent(code === "EAGAIN" ? "UNRESPONSIVE" : "UNREACHABLE"),
         );
       });
-      socket.on("data", (part: string) => {
-        data += part;
-        if (data.length > 8192) socket.destroy();
+      socket.on("data", (part: Buffer) => {
+        if (used < 0) return;
+        if (part.length > frame.length - used) {
+          used = -1;
+          socket.destroy();
+          return;
+        }
+        used += part.copy(frame, used);
       });
-      socket.on("close", () => resolve(parseReply(data)));
+      socket.on("close", () => {
+        if (expired()) return resolve(silent("UNRESPONSIVE"));
+        if (used < 1 || frame[used - 1] !== 10)
+          return resolve(silent("REFUSED"));
+        const line = frame.toString("utf8", 0, used);
+        if (!Buffer.from(line).equals(frame.subarray(0, used)))
+          return resolve(silent("REFUSED"));
+        resolve(parseReply(line, sentAt, current, expired));
+      });
     });
   }
 }
 
-function parseReply(data: string): Reply {
+function parseReply(
+  data: string,
+  sentAt: number,
+  current: (custody: string) => boolean,
+  expired: () => boolean,
+): Reply {
   // Keep only recognized fields. Never reflect the private payload.
   try {
+    if (data.indexOf("\n") !== data.length - 1) return silent("REFUSED");
     const value = JSON.parse(data);
+    const now = Date.now();
+    const observed = Date.parse(value.observedAt);
     if (
       value.status === "OBSERVED" &&
+      typeof value.instance === "string" &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+        value.instance,
+      ) &&
+      instant(observed) &&
+      iso(observed) === value.observedAt &&
+      sentAt <= observed &&
+      observed <= now &&
       phases.has(value.phase) &&
-      whole(value.queueDepth)
+      whole(value.queueDepth) &&
+      value.queueDepth <= 16 &&
+      (value.phase !== "IDLE" || value.queueDepth === 0) &&
+      (!["RUNNING", "RECOVERING"].includes(value.phase) ||
+        value.queueDepth < 16) &&
+      (!["WAITING", "WAITING_WRITER", "REVIEW_REQUIRED"].includes(value.phase) ||
+        value.queueDepth > 0)
     )
       return {
         status: "RESPONDING",
         phase: value.phase,
         depth: value.queueDepth,
+        current,
+        expired,
       };
   } catch {
     /* an empty or malformed reply is a refusal */
@@ -1327,7 +1406,7 @@ const custodyFinding = (status: "QUARANTINED" | "UNREADABLE"): Finding => ({
 async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   // Every source is read after this instant, so age never understates it.
   const observed = Date.now();
-  const reply = await supervisor.observe(end);
+  const response = await supervisor.observe(end);
   const journal = store.read();
   const checked = journal.status === "CHECKED" ? journal : null;
   const root = realpathSync(".");
@@ -1335,16 +1414,8 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
   const queue: Queue = file
     ? readQueue(file)
     : { status: "UNKNOWN", jobs: [], held: false };
-  const now = Date.now();
   // An imported mission belongs to the source, so its lease says nothing here.
   const custody = importCustody(".")?.status;
-  const findings =
-    checked && !custody
-      ? [
-          ...assessDeliveries(checked, now),
-          ...assessMissions(checked, reply, queue, now),
-        ]
-      : [];
   const orphaned =
     file && !custody
       ? orphanedQueues(
@@ -1355,9 +1426,6 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
               .state,
         )
       : [];
-  for (const { missions } of orphaned)
-    for (const mission of missions)
-      findings.push({ reason: "QUEUE_ORPHANED", mission });
   const schedules =
     checked && !custody
       ? [...checked.records]
@@ -1365,6 +1433,26 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
           .map(([, { spec }]) => spec)
       : null;
   const held = schedules?.filter((s) => s.state === "HELD") ?? [];
+  const storageFull =
+    checked && !custody && [".squadron", stateDirectory()].some(full);
+  // Validate the peer after local storage reads, at the decision boundary.
+  const reply =
+    response.current && (!checked || !response.current(checked.custody))
+      ? silent("UNREACHABLE")
+      : response.expired?.()
+        ? silent("UNRESPONSIVE")
+        : response;
+  const now = Date.now();
+  const findings =
+    checked && !custody
+      ? [
+          ...assessDeliveries(checked, now),
+          ...assessMissions(checked, reply, queue, now),
+        ]
+      : [];
+  for (const { missions } of orphaned)
+    for (const mission of missions)
+      findings.push({ reason: "QUEUE_ORPHANED", mission });
   // A hold requested by the operator is only counted.
   for (const { name, reason } of held)
     if (reason !== "OPERATOR")
@@ -1374,8 +1462,7 @@ async function sample(store: Store, supervisor: Supervisor, end: AbortSignal) {
       if (awaitsSupervisor(schedule, checked.custody, now))
         findings.push({ reason: "SCHEDULE_UNSERVED", mission: schedule.name });
   // First, because it can explain the others.
-  if (checked && !custody && [".squadron", stateDirectory()].some(full))
-    findings.unshift({ reason: "STORAGE_FULL" });
+  if (storageFull) findings.unshift({ reason: "STORAGE_FULL" });
   const finding =
     custody && !diverged(journal.status)
       ? custodyFinding(custody)
