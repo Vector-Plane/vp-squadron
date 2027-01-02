@@ -12,7 +12,8 @@ import {
   pauseCommand,
   settleCommands,
 } from "./commands.js";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { privateText } from "../recovery/inspect.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { observeStatus } from "../control-api/state.js";
@@ -195,19 +196,14 @@ export class MissionQueue {
       );
       this.control = enforce(db, "center.start", "maestro").policyHash;
       enforce(db, "host.read", "maestro");
-      if (existsSync(this.file)) {
-        const st = lstatSync(this.file);
-        check(
-          st.isFile() &&
-            st.nlink === 1 &&
-            st.uid === process.getuid?.() &&
-            !(st.mode & 0o077) &&
-            st.size <= 32768,
-          "Unsafe queue",
-        );
-        const stored = JSON.parse(readFileSync(this.file, "utf8"));
+      const contents = privateText(this.file, "queue");
+      if (contents !== null) {
+        const stored = JSON.parse(contents);
+        // Saving with this writer would discard parked requests. An automatic
+        // offer also needs a consent check this supervisor cannot perform.
         check(
           (stored.version === 1 || stored.version === 2) &&
+            !Object.hasOwn(stored, "setAside") &&
             typeof stored.stalled === "boolean" &&
             Array.isArray(stored.jobs) &&
             stored.jobs.length <= capacity,
@@ -217,6 +213,7 @@ export class MissionQueue {
         for (const j of stored.jobs) {
           check(
             typeof j.mission === "string" &&
+              !Object.hasOwn(j, "automatic") &&
               id(j.mission).length <= 32 &&
               !ids.has(j.mission) &&
               (j.action === "submit" || j.action === "resume") &&

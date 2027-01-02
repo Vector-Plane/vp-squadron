@@ -8,7 +8,6 @@ import {
   readSync,
   lstatSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   statfsSync,
 } from "node:fs";
@@ -596,8 +595,6 @@ type Queue = {
   held: boolean;
 };
 
-const queueLimit = 32768;
-
 const queueFile = (
   root: string,
   journal: Pick<Journal, "custody" | "genesis">,
@@ -609,32 +606,71 @@ const queueFile = (
       ".json",
   );
 
-function readQueue(file: string): Queue {
+// Mirror the persisted shapes without loading the supervisor or admitting
+// work. Only the supervisor can decide whether consent is still current.
+const queueDigest = (value: unknown) =>
+  typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const queueSession = (value: unknown) =>
+  value === null ||
+  (typeof value === "string" && /^[0-9a-f-]{36}$/.test(value));
+const queueLifetime = 16 * 60 * 60 * 1000;
+
+function validQueueJob(job: Spec, version: number) {
+  const { window, binding, expires, claimed, recovered } = job;
+  const requiresWindow = version >= 2;
+  if (
+    typeof job.mission !== "string" ||
+    !missionId.test(job.mission) ||
+    !["resume", "submit"].includes(job.action) ||
+    !queueDigest(binding) ||
+    !instant(expires) ||
+    expires > Date.now() + queueLifetime ||
+    !queueSession(job.session) ||
+    !queueSession(claimed) ||
+    typeof recovered !== "boolean" ||
+    Object.hasOwn(job, "window") !== requiresWindow ||
+    Object.hasOwn(job, "automatic") ||
+    (job.schedule !== undefined &&
+      (typeof job.schedule !== "string" || !window))
+  )
+    return false;
+  if (requiresWindow && window !== null) {
+    const { due, latest, missed, occurrence } = window;
+    if (
+      job.action !== "submit" ||
+      !instant(due) ||
+      !instant(latest) ||
+      !(expires - queueLifetime < due && due < latest && latest <= expires) ||
+      typeof missed !== "boolean" ||
+      (missed && claimed) ||
+      occurrence !==
+        sha(JSON.stringify(["native-submit/v1", binding, due, latest]))
+    )
+      return false;
+  }
+  return true;
+}
+
+export function readQueue(file: string): Queue {
   try {
-    if (!lstatSync(file, { throwIfNoEntry: false }))
+    const text = privateText(file, "queue");
+    if (text === null)
       return { status: "NONE_RECORDED", jobs: [], held: false };
-    identity(file, false, true);
-    const text = readFileSync(file, "utf8");
     const value = JSON.parse(text);
     if (
-      text.length > queueLimit ||
       ![1, 2].includes(value.version) ||
+      Object.hasOwn(value, "setAside") ||
       typeof value.stalled !== "boolean" ||
       !Array.isArray(value.jobs) ||
-      value.jobs.length > 16
+      value.jobs.length > 16 ||
+      new Set(value.jobs.map((j: Spec) => j.mission)).size !==
+        value.jobs.length ||
+      value.jobs.filter((j: Spec) => j.claimed !== null).length > 1
     )
       throw Error();
     const jobs = value.jobs.map((job: Spec) => {
+      if (!validQueueJob(job, value.version)) throw Error();
       const window = job.window ?? null;
-      if (
-        !missionId.test(job.mission) ||
-        (job.claimed !== null && typeof job.claimed !== "string") ||
-        (window &&
-          (!instant(window.due) ||
-            !instant(window.latest) ||
-            typeof window.missed !== "boolean"))
-      )
-        throw Error();
       return {
         mission: job.mission,
         claimed: job.claimed,
@@ -679,10 +715,9 @@ export function orphanedQueues(
       return [];
     try {
       const path = join(directory, name);
-      identity(path, false, true);
-      // The supervisor reads these too. A large file would stop its replies.
-      if (lstatSync(path).size > queueLimit) return [];
-      const value = JSON.parse(readFileSync(path, "utf8"));
+      const text = privateText(path, "queue");
+      if (text === null) return [];
+      const value = JSON.parse(text);
       if (value.root !== undefined && value.root !== sha(root)) return [];
       const missions: string[] = value.jobs
         .map((job: Spec) => job.mission)

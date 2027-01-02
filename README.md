@@ -274,7 +274,7 @@ You can use any of these tools independently. No native integration is required.
 | Packaging | Lifecycle | Qualification |
 | --- | --- | --- |
 | ✅ Linux archive inspection | ✅ Installation planning | 🟡 Release readiness |
-| ✅ Candidate packaging | ✅ Update and rollback | ✅ Software bill of materials |
+| ✅ Candidate packaging | 🟡 Update and rollback | ✅ Software bill of materials |
 | 🟡 Update preflight | 🟡 Release channels | 🟡 Signed release records |
 | | 🟡 Release withdrawal | |
 | ⬜ Signed installers | ✅ Uninstall planning | ⬜ Platform certification |
@@ -563,6 +563,8 @@ node release/verify.ts --candidate local-ui --sha256 "$reviewed_digest"
 Matching bytes establish integrity against the supplied digest. Publisher identity, provenance, license review, native compatibility, revocation checks and qualified acceptance are separate gates. See [Linux observations](docs/release-engineering/evidence.md) and the [distribution report](docs/distribution.md).
 
 ### Upgrade and rollback
+
+Name each project in the preview. If a queue is unreadable, keep the original file and use a compatible build to reconcile retained requests and automatic resumes before switching versions. Removing fields to force an older reader to accept the queue can lose work or change when a mission runs.
 
 The [private installer](docs/install-update-uninstall/README.md) accepts the reviewed npm `.tgz` archive. Its verification command expects the digest of **that archive**. Preview installation, update, rollback or removal before confirming any operation. Stop active work, back up project state and keep a compatible previous build. Switching the launcher cannot undo a data migration or an external effect.
 

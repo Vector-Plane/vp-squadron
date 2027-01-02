@@ -9,7 +9,7 @@ import { isGuided } from "../domain/chat.js";
 import { commandPhase, openCommand } from "../domain/continuity.js";
 import { loadBundle, yaml } from "../domain/record.js";
 import { check, digest, pkg, safe } from "../policies/files.js";
-import { orphanedQueues, supervisors } from "../recovery/watch.js";
+import { orphanedQueues, readQueue, supervisors } from "../recovery/watch.js";
 import { journalCustody } from "../storage/custody.js";
 import { Journal } from "../storage/journal.js";
 import { importCustody } from "../storage/quarantine.js";
@@ -40,7 +40,8 @@ const advice = {
     "Start the supervisor so it can finish the claimed mission, then drain it.",
   QUEUE_STALLED:
     "The supervisor held this queue for review. Compare its missions with the journal, start the supervisor and run squadron maestro stop --offline --execute. This cancels every entry in the queue, so submit again what is still wanted.",
-  QUEUE_UNREADABLE: "Preserve the private queue file and review it.",
+  QUEUE_UNREADABLE:
+    "Preserve the private queue file. Verify the target supports its format and reconcile any parked or automatic requests before upgrading.",
 } as const;
 type Reason = keyof typeof advice;
 export interface Blocker {
@@ -65,26 +66,14 @@ function queueFile(root: string, state: string, db: Journal) {
   return safe(state, "queue-" + key + ".json");
 }
 function heldQueue(file: string) {
-  if (!existsSync(file)) return { stalled: false, missions: [] };
-  const { version, jobs, stalled } = JSON.parse(
-    readBounded(file, 32768).toString(),
-  );
-  check(
-    [1, 2].includes(version) &&
-      typeof stalled === "boolean" &&
-      Array.isArray(jobs) &&
-      jobs.every(
-        (j) =>
-          typeof j?.mission === "string" &&
-          (j.claimed === null || typeof j.claimed === "string"),
-      ),
-    "Unknown queue",
-  );
+  // The target has not established support for parked requests or v3 offers.
+  const { status, jobs, held: stalled } = readQueue(file);
+  check(status !== "UNREADABLE", "Unknown queue");
   return {
     stalled,
     missions: jobs
       .filter((j) => stalled || j.claimed !== null)
-      .map((j) => String(j.mission)),
+      .map((j) => j.mission),
   };
 }
 
