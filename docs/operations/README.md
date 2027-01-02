@@ -419,7 +419,7 @@ An open receipt that arrived with an imported copy never closes on its own, even
 
 Settle the queue before you return to an earlier build. Let running work finish or stop the supervisor, then check that `unresolvedCommands` is zero for each mission. Earlier builds treat an open receipt as blocked and cannot close it.
 
-If a service reports that it could not use `.squadron/center.lock` or `.squadron/workbench.lock`, confirm that no service is running for the project, then delete that file and start again. Never delete it while a service is running, because a second service could then start. Stop any service from an earlier build before starting this one. An earlier build holds no lock, so only the age of its key against the last boot shows whether it can still be running.
+Stop legacy services before upgrading. Some earlier builds hold no lock. The Workbench requires a private directory and an empty, owner-only `.squadron/workbench.lock` with a single link. If startup reports contention, inspect the owning service and its socket. Preserve unexpected locks, keys and SQLite journal, WAL or SHM files for operator review. Never delete or replace a lock to bypass a refusal. Resume only after verifying exclusive ownership and resolving the cause.
 
 Commands that write to the journal remember the projection files that they wrote or verified in `.squadron/projection-seals.json`. After an abrupt end, the last files can be missing from it. Later checks hash an unchanged file instead of parsing it again. Changed files always get the full comparison. The seal file has the same owner-only custody as the journal and is not authenticated. Delete it to force a complete comparison. The next `runbook reconcile` rebuilds it.
 

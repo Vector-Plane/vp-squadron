@@ -1,14 +1,7 @@
 import { randomBytes } from "node:crypto";
-import {
-  closeSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
-import { DatabaseSync } from "node:sqlite";
+import { ServiceLock } from "../storage/service-lock.js";
 import { check, digest, safe } from "../policies/files.js";
 
 export const random = () => randomBytes(32).toString("hex");
@@ -26,28 +19,12 @@ const sealed = (key: string) => seal(key.slice(0, 56)) === key;
 export class ServiceKey {
   readonly value = seal(random().slice(0, 56));
   private readonly path: string;
-  private readonly lock: DatabaseSync;
+  private readonly lock: ServiceLock;
   private file?: { dev: number; ino: number };
   constructor(root: string, name: string) {
+    check(name.endsWith(".key"), "Invalid pairing file name");
     this.path = safe(root, name);
-    const file = name.replace(/\.key$/, ".lock");
-    const lock = safe(root, file);
-    closeSync(openSync(lock, "a", 0o600));
-    this.lock = new DatabaseSync(lock, { timeout: 0 });
-    try {
-      this.lock.exec("BEGIN EXCLUSIVE");
-    } catch (error) {
-      this.lock.close();
-      const busy =
-        (Number((error as { errcode?: unknown }).errcode) & 0xff) === 5;
-      throw new Error(
-        busy
-          ? "This service is already running for the project."
-          : "Could not use " +
-              file +
-              ". Confirm that no service is running for this project, then delete that file and start again.",
-      );
-    }
+    this.lock = new ServiceLock(root, name.slice(0, -4) + ".lock");
   }
   publish() {
     try {
@@ -97,6 +74,6 @@ export class ServiceKey {
     } catch {
       /* Preserve changed or missing paths. */
     }
-    if (this.lock.isOpen) this.lock.close();
+    this.lock.close();
   }
 }

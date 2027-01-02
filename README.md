@@ -63,7 +63,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Recurring schedules | 🟡 Independent watchdog | 🟡 Stall detection |
 | ✅ Unserved schedule alert | ✅ Full disk notice | |
 | | ✅ Supervisor command receipts | ✅ Explicit takeover after a crash |
-| 🟡 Orphaned queue notice | ✅ Supervisor requests during external writes | ✅ Orphan pairing key recovery |
+| 🟡 Orphaned queue notice | ✅ Supervisor requests during external writes | 🟡 Orphan pairing key recovery |
 | ✅ Seen mark for mission failures | ✅ Empty slot alert | |
 | | 🟡 Supervisor ownership lock | |
 
@@ -134,7 +134,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Inventory | Operations | Access |
 | --- | --- | --- |
-| ✅ Runtime inventory refresh | 🟡 Mission overview | ✅ Local session pairing |
+| ✅ Runtime inventory refresh | 🟡 Mission overview | 🟡 Local session pairing |
 | ✅ Harness inventory refresh | 🟡 Queue wait diagnostics | ✅ Session logout |
 | 🟡 Runtime health and page fingerprint | 🟡 Activity timeline | 🟡 Access policies |
 | 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
