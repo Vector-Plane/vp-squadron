@@ -137,7 +137,7 @@ The activation shows the tasks, the interval and the limits, and then needs [a c
 - Only `inventory`, `digest` and `wait` tasks are accepted. Agent tasks and handoffs are refused.
 - Times are UTC, so the local hour moves by one when daylight saving changes. A clock that goes back repeats nothing. After a clock that jumped ahead is corrected, the schedule waits until time catches up.
 
-One occurrence at most can wait. A missed one never runs late, and `schedule list` counts the skipped ones by reason. A skipped occurrence does not stop the next one.
+One occurrence at most can wait. A missed one never runs late, and `schedule list` counts the skipped ones by reason. A skipped occurrence does not stop the next one. If a supervisor recovers a plan and skips the current occurrence because the source changed or the mission already ran, the same decision counts earlier missed windows as `NOT_SERVED`.
 
 | Reason | Meaning |
 | --- | --- |

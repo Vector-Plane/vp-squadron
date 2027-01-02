@@ -248,8 +248,11 @@ export class Occurrences {
           : this.moved(db, name)
             ? "SOURCE_CHANGED"
             : null;
-      if (reason)
-        return record(skip(s, due, { [reason]: 1 }), "SCHEDULE_SKIPPED");
+      if (reason) {
+        const reasons: Record<string, number> = { [reason]: 1 };
+        if (missed) reasons.NOT_SERVED = missed;
+        return record(skip(s, due, reasons), "SCHEDULE_SKIPPED");
+      }
     }
     const counted = missed
       ? skip(s, due - s.everyMinutes * 60_000, { NOT_SERVED: missed })
