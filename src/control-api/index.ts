@@ -27,7 +27,7 @@ import { ServiceKey, random } from "./pairing.js";
 import { mayExportHistory } from "../backup/inventory.js";
 import { bundle } from "../runbook/index.js";
 import { refreshPlan } from "../hosts/index.js";
-import { workbenchAsset, ensureWorkbench } from "./assets.js";
+import { loadWorkbench } from "./assets.js";
 import { gitSummary, workbenchView } from "./workbench.js";
 import {
   forTelevision,
@@ -315,6 +315,7 @@ export async function startCenter(
   // Every later write proves that it still reaches the journal at this path.
   const monitor = new ServiceMonitor(opened.root);
   opened.close();
+  const { workbenchAsset, page } = loadWorkbench();
   const db = new Journal(opened.root, false, false, monitor.verifyOwner);
   const host = "127.0.0.1:" + port,
     origin = "http://" + host;
@@ -324,7 +325,6 @@ export async function startCenter(
     permissions.uid === process.getuid() && !(permissions.mode & 0o022),
     "Private control directory must be owned by the operator and not writable by others",
   );
-  ensureWorkbench();
   const keyName = ".squadron/workbench.key";
   const manager = new LiveManager(
     db,
@@ -382,7 +382,7 @@ export async function startCenter(
           }
         }
         if (req.method === "GET" && url === "/api/health")
-          return json(res, 200, { status: monitor.recent(db).status });
+          return json(res, 200, { status: monitor.recent(db).status, page });
         if (
           req.headers["sec-fetch-site"] &&
           req.headers["sec-fetch-site"] !== "same-origin"

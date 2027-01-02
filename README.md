@@ -136,7 +136,7 @@ You can use any of these tools independently. No native integration is required.
 | --- | --- | --- |
 | ✅ Runtime inventory refresh | 🟡 Mission overview | ✅ Local session pairing |
 | ✅ Harness inventory refresh | 🟡 Queue wait diagnostics | ✅ Session logout |
-| 🟡 Runtime health | 🟡 Activity timeline | 🟡 Access policies |
+| 🟡 Runtime health and page fingerprint | 🟡 Activity timeline | 🟡 Access policies |
 | 🟡 Session inventory | ✅ Mission continuity panel | ✅ Local command receipt replay |
 | ✅ Five-entry menu | ✅ Degraded and stopped states | |
 | | 🟡 Mission summary in the Workbench | 🟡 TV sessions |
