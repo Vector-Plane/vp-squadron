@@ -175,7 +175,7 @@ squadron maestro status --offline --json
 squadron maestro doctor --offline --json
 ```
 
-A missing reply does not prove the service stopped. Confirm ownership before draining your supervisor. Preserve the lock, locator, sockets, queue and journal. Never remove or rename them to clear contention, choose an alternate address to bypass the guard or signal an unidentified process.
+Before showing a reply, `maestro status` and `maestro doctor` recheck the private socket and journal identity. If either changed during the request, inspect the current owner before acting. A missing reply does not prove the service stopped. Confirm ownership before draining your supervisor. Preserve the lock, locator, sockets, queue and journal. Never remove or rename them to clear contention, choose an alternate address to bypass the guard or signal an unidentified process.
 
 ## Large journals
 

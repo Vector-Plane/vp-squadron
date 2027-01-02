@@ -59,7 +59,7 @@ You can use any of these tools independently. No native integration is required.
 | Scheduling | Supervision | Recovery |
 | --- | --- | --- |
 | ✅ One-time UTC scheduling | ✅ Supervisor drain | ✅ Missed-start diagnostics |
-| 🟡 Task scheduling | 🟡 Foreground supervisor | 🟡 Local writer retries |
+| 🟡 Task scheduling | 🟡 Foreground supervisor status | 🟡 Local writer retries |
 | 🟡 Recurring schedules and skip reasons | 🟡 Independent watchdog | 🟡 Stall detection |
 | ✅ Unserved schedule alert | ✅ Full disk notice | |
 | | ✅ Supervisor command receipts | ✅ Explicit takeover after a crash |

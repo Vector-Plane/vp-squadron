@@ -122,6 +122,7 @@ function client(
 ) {
   const { path, info: peer } = endpoint(locator);
   const probing = command === "doctor";
+  const observing = probing || command === "status";
   const sentAt = Date.now();
   return new Promise<unknown>((resolve) => {
     const socket = createConnection(path, () => socket.write(command + "\n"));
@@ -130,7 +131,7 @@ function client(
     frame(socket, 8192, probing ? 5000 : 60000, (line) => {
       try {
         const value: unknown = JSON.parse(line);
-        if (probing) {
+        if (observing) {
           const current = endpoint(locator);
           check(
             current.path === path &&
@@ -140,7 +141,7 @@ function client(
               journalCustody(root) === custody,
             "Changed owner",
           );
-          resolve(diagnose(value, sentAt));
+          resolve(probing ? diagnose(value, sentAt) : value);
         } else resolve(value);
       } catch {
         resolve(denied);
