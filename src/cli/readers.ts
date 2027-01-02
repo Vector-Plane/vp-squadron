@@ -139,9 +139,13 @@ export async function readCommand(root: string, invocation: Invocation) {
         );
       }
       if (command === "kernel status") {
-        const { policyHash } = enforce(reader, "mission.inspect", "journal");
+        const { policyHash, project } = enforce(
+          reader,
+          "mission.inspect",
+          "journal",
+        );
         const { sequence, head, records } = reader.index().spec;
-        return recorded(reader, () => ({
+        const observed = {
           status: "OBSERVED",
           schema: "squadron/v3",
           scope: "local",
@@ -155,7 +159,14 @@ export async function readCommand(root: string, invocation: Invocation) {
             (r) => r.kind === "Checkpoint",
           ).length,
           externalEffects: "UNKNOWN",
-        }));
+        };
+        // MATCH describes the cut we compared. Following a new tail here
+        // would advance the reader without checking its projected files.
+        const current = enforce(reader, "mission.inspect", "journal");
+        if (current.project !== project || current.policyHash !== policyHash)
+          return { status: "BLOCKED", reason: "POLICY_CHANGED" };
+        reader.current();
+        return observed;
       }
       const gateway = await import("../adapters/ask.js");
       return asking

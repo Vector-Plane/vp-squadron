@@ -224,8 +224,11 @@ export async function deliveryCommand(
           : preview(db, home, name, !!v.json);
       case "delivery reconcile":
         return settleDelivery(db, home, request);
-      case "delivery discard":
-        return discardDelivery(db, home, request);
+      case "delivery discard": {
+        const result = discardDelivery(db, home, request);
+        // The preview ID is a record filter, not a mission scope.
+        return execute ? result : withoutCommits(db, result);
+      }
       default:
         // The filter selects records. It cannot narrow the policy scope.
         return withoutCommits(db, deliveryStatus(db, v.id));

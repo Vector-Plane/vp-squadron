@@ -51,7 +51,7 @@ You can use any of these tools independently. No native integration is required.
 | ✅ Project authority | 🟡 Local mission journal | ✅ Architecture fitness checks |
 | ✅ Command authorization | ✅ Runbook reconciliation | ✅ Module dependency checks |
 | ✅ Read-only MCP server | 🟡 Journal consistency checks | ✅ Architecture decision records |
-| | 🟡 Paged journal reads | |
+| 🟡 Kernel status freshness | 🟡 Paged journal reads | |
 
 ### Autonomous Execution Fabric
 
@@ -196,7 +196,7 @@ You can use any of these tools independently. No native integration is required.
 | ⬜ Grant epochs | ✅ Native process sandboxing | ⬜ Architecture Guardian |
 | | | ✅ Shared credential formats |
 | | | 🟡 Worktree credential alerts |
-| 🟡 Git revision visibility | | 🟡 Private folder hidden from Git |
+| 🟡 Git revision visibility | 🟡 Delivery discard preview | 🟡 Private folder hidden from Git |
 
 </details>
 
