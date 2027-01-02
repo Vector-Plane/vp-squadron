@@ -66,12 +66,14 @@ function Scene({
   rows,
   selected,
   onPick,
+  theme,
   pt,
   unavailable,
 }: {
   rows: Seat[];
   selected: number;
   onPick: (identity: string) => void;
+  theme: string;
   pt: boolean;
   unavailable: () => void;
 }) {
@@ -80,6 +82,7 @@ function Scene({
   const signature = JSON.stringify(
     rows.map((r) => [r.mission, r.id, r.state, r.moving, r.action]),
   );
+  const position = useRef({ signature, angle: 0.56, zoom: 1 });
   const fail = useRef(unavailable);
   const choice = useRef(selected);
   useEffect(() => {
@@ -87,6 +90,9 @@ function Scene({
     camera.current?.highlight(selected);
   }, [selected]);
   useEffect(() => {
+    // A new palette needs a new renderer, but only new rows reset the view.
+    if (position.current.signature !== signature)
+      position.current = { signature, angle: 0.56, zoom: 1 };
     let closed = false,
       dispose = () => {};
     async function render() {
@@ -329,9 +335,8 @@ function Scene({
         block(n, x + 0.64, 0.636, z - 0.31, 0.11, 0.012, 0.11, "inset");
         block(n, x, 0.08, z + 1.03, 1.2, 0.04, 0.06, signal);
       }
-      let angle = 0.56,
-        zoom = 1,
-        lastWidth = 0,
+      let { angle, zoom } = position.current;
+      let lastWidth = 0,
         lastHeight = 0;
       function paint() {
         if (closed || !el) return;
@@ -427,6 +432,7 @@ function Scene({
       el.append(canvas);
       ro.observe(el);
       dispose = () => {
+        position.current = { signature, angle, zoom };
         cancelAnimationFrame(frame);
         document.removeEventListener("visibilitychange", playback);
         reduced.removeEventListener("change", playback);
@@ -451,7 +457,7 @@ function Scene({
       closed = true;
       dispose();
     };
-  }, [signature, onPick]);
+  }, [signature, onPick, theme]);
   const controls = [
     [
       "rotateLeft",
@@ -614,7 +620,8 @@ export default function Room({
   state,
   query,
   stale,
-}: PageProps & { stale: boolean }) {
+  theme,
+}: PageProps & { stale: boolean; theme: string }) {
   const observed = useObservedTime(state, stale);
   const [spatial, show] = useState(
       () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -752,6 +759,7 @@ export default function Room({
         <div className={styles.workspace} data-spatial={sceneActive}>
           {sceneActive && (
             <Scene
+              theme={theme}
               rows={rows}
               selected={selected}
               onPick={pick}

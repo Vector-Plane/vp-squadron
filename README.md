@@ -155,7 +155,7 @@ You can use any of these tools independently. No native integration is required.
 
 | Desktop | Mobile | Accessibility |
 | --- | --- | --- |
-| ⬜ Desktop companion | 🟡 Mobile web dashboard | 🟡 Theme controls |
+| ⬜ Desktop companion | 🟡 Mobile web dashboard | 🟡 Theme and language across tabs |
 | ⬜ Tray controls | 🟡 Offline guide | 🟡 Reduced motion |
 | ⬜ Desktop notifications | ⬜ Mobile push | 🟡 Keyboard navigation |
 

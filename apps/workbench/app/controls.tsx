@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { usePreference } from "./tabs/preference";
 const paths: Record<string, string> = {
   overview: "M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z",
   pipeline: "M4 4v16M12 4v10M20 4v13",
@@ -83,29 +84,33 @@ export function Credit({ pt }: { pt: boolean }) {
   );
 }
 export function usePreferences() {
-  const [pt, set] = useState(false),
-    [theme, choose] = useState("system");
+  const [language, speak] = usePreference("language"),
+    [theme, choose] = usePreference("theme");
+  const pt = language === "pt-BR";
+  const [palette, showPalette] = useState("system");
   useEffect(() => {
-    document.documentElement.lang = pt ? "pt-BR" : "en";
-  }, [pt]);
+    document.documentElement.lang = language;
+  }, [language]);
   useEffect(() => {
     const q = matchMedia("(prefers-color-scheme: light)");
-    const apply = () =>
-      (document.documentElement.dataset.theme =
-        theme === "system" ? (q.matches ? "light" : "dark") : theme);
+    const apply = () => {
+      const next = theme === "system" ? (q.matches ? "light" : "dark") : theme;
+      document.documentElement.dataset.theme = next;
+      showPalette(next);
+    };
     apply();
     q.addEventListener("change", apply);
     return () => q.removeEventListener("change", apply);
   }, [theme]);
-  const language = pt ? "Mudar para inglês" : "Switch to Portuguese";
+  const change = pt ? "Mudar para inglês" : "Switch to Portuguese";
   const label = pt ? "Tema" : "Theme";
   const controls = (
     <div className="row prefs">
       <button
-        title={language}
-        aria-label={language}
+        title={change}
+        aria-label={change}
         id="language"
-        onClick={() => set(!pt)}
+        onClick={() => speak(pt ? "en" : "pt-BR")}
       >
         <Icon id="globe" />
       </button>
@@ -127,5 +132,5 @@ export function usePreferences() {
       </label>
     </div>
   );
-  return { pt, theme, controls };
+  return { pt, theme: palette, controls };
 }

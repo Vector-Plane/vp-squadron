@@ -4,7 +4,7 @@ Owner direction recorded on 27 December 2026. See [source ledger](references.md)
 
 ## Context and decision
 
-A developer checking progress beside a terminal needs to identify the current task, see its status and examine the evidence without losing the work surface. The narrower toolbar keeps utilities together and makes room for the active view. English and Brazilian Portuguese are available from the globe. The theme selector shows the active system, light, dark or contrast icon. Both retain accessible names. Preferences remain in memory. The approved symbol belongs in the VectorPlane trademark footer. Reusing the existing kit avoids an unrelated UI library or hosted font dependency.
+A developer checking progress beside a terminal needs to identify the current task, see its status and examine the evidence without losing the work surface. The narrower toolbar keeps utilities together and makes room for the active view. English and Brazilian Portuguese are available from the globe. The theme selector shows the active system, light, dark or contrast icon. Both retain accessible names. The Workbench, Downloads, Exchange and Gallery read the theme and language for this origin on startup. Only an explicit selection writes either setting. Other tabs reread the setting when browser storage changes. If storage is unavailable, the choice stays in the current tab. The approved symbol belongs in the VectorPlane trademark footer. Reusing the existing kit avoids an unrelated UI library or hosted font dependency.
 
 ## Behavior and boundaries
 

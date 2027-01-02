@@ -262,7 +262,7 @@ export default function Shell({
       />
     ),
     agile: () => <Planning {...props} sequence={s.sequence} agile />,
-    "squad-room": () => <Room {...props} key={theme} stale={stale} />,
+    "squad-room": () => <Room {...props} theme={theme} stale={stale} />,
     exchange: () => <Exchange {...props} />,
     sharing: () => <Sharing {...props} />,
     activity: () => (
