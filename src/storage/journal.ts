@@ -44,6 +44,7 @@ export type { Change } from "../domain/journal.js";
 const unsafe = "Unsafe link or special file";
 // Saving rewrites every seal, so a long mission does it once per this many files.
 const maxUnsealed = 256;
+const projectionLimit = 16_000_000;
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 const eventId = (n: number) => "event-" + n;
@@ -80,14 +81,50 @@ export function files(
 // it. Any other difference is no sign of that and gets no advice to repair.
 const leftBehind =
   " is behind the journal, probably because a process stopped during a write, so run squadron runbook reconcile";
-// The bytes yaml() gives for an index. Record paths never need quotes, so the
-// list, which grows with the journal, skips the general serializer.
-function indexBytes(r: Entry) {
-  const { records, ...spec } = r.spec;
-  const open = yaml({ ...r, spec: { ...spec, records: [] } });
+function indexRecord(last: Entry, sequence: number, records: string[]) {
+  const r = entry(
+    "Index",
+    "index",
+    { sequence, head: last.spec.digest, records },
+    sequence,
+  );
+  r.metadata.createdAt = last.metadata.createdAt;
+  return r;
+}
+// The same canonical header and list prefix drive publication and admission.
+const indexItem = "\n    - ";
+function indexHeader(r: Entry) {
+  const open = yaml({ ...r, spec: { ...r.spec, records: [] } });
   check(open.endsWith(" []\n"), "Unexpected index format");
-  const lines = records.map((path: string) => "\n    - " + path);
-  return Buffer.from(open.slice(0, -" []\n".length) + lines.join("") + "\n");
+  return open.slice(0, -" []\n".length);
+}
+function indexBytes(r: Entry) {
+  const lines = r.spec.records.map((path: string) => indexItem + path);
+  return Buffer.from(indexHeader(r) + lines.join("") + "\n");
+}
+function requireIndexSpace(last: Entry, sequence: number, listBytes: number) {
+  const header = indexHeader(indexRecord(last, sequence, []));
+  check(
+    Buffer.byteLength(header) + listBytes + 1 <= projectionLimit,
+    "Runbook index exceeds 16 MB. Preserve the journal and review project scope",
+  );
+}
+// A verified snapshot must fit before the restore creates custody. Allow space
+// for the subsequent receipt as well. Nothing is appended by this calculation.
+export function checkRestoreIndex(events: Entry[], receiptPaths: string[]) {
+  const last = events.at(-1);
+  check(last, "Missing snapshot history");
+  const distinct = new Set<string>();
+  let listBytes = 0;
+  for (const event of events) {
+    const path = event.spec.path;
+    if (distinct.has(path)) continue;
+    distinct.add(path);
+    listBytes += indexItem.length + path.length;
+  }
+  requireIndexSpace(last, events.length, listBytes);
+  for (const path of receiptPaths) listBytes += indexItem.length + path.length;
+  requireIndexSpace(last, events.length + receiptPaths.length, listBytes);
 }
 const stale = "Stale sequence. Reopen and reconcile";
 // One pass over projected files. It checks each folder once and every file
@@ -120,7 +157,7 @@ class Pages {
     try {
       const stat = fstatSync(fd);
       check(stat.isFile() && stat.nlink === 1, unsafe);
-      check(stat.size <= 16000000, "Oversized YAML");
+      check(stat.size <= projectionLimit, "Oversized YAML");
       this.checked.add(name);
       return readFileSync(fd);
     } finally {
@@ -152,8 +189,11 @@ export function replay(events: Entry[]) {
 // For a history that comes from files. The digest of an event covers only its
 // spec, so its metadata is compared with what a commit writes. Nothing proves
 // the time of an event.
-export function replayImported(events: Entry[]) {
-  const records = replay(events);
+export function replayImported(
+  events: Entry[],
+  purpose: "inspect" | "restore" = "inspect",
+) {
+  const records = advance(events, new Map(), [], purpose === "restore");
   for (const { metadata, spec } of events) {
     const expected = Object.entries(metadataOf(eventId(spec.sequence)));
     const found = new Map<string, unknown>(Object.entries(metadata));
@@ -172,12 +212,17 @@ function advance(
   events: Entry[],
   current: Map<string, Entry>,
   prefix: Entry[],
+  publishing = false,
 ) {
   const map = new Map(current),
     ids = new Map<string, string>(),
     checkpoints = new Map<string, string>(),
     agentRuns = new Map<string, Entry>();
+  // key() admits ASCII paths. Count distinct lines during the existing walk,
+  // without sorting or serializing the full index while holding the writer.
+  let listBytes = 0;
   for (const [path, r] of current) {
+    if (publishing) listBytes += indexItem.length + path.length;
     if (path.startsWith(runs)) agentRuns.set(path, r);
     ids.set(r.metadata.id, path);
     if (r.kind === "Checkpoint") checkpoints.set(r.spec.mission, r.metadata.id);
@@ -196,6 +241,7 @@ function advance(
     const r = conforms(record);
     key(path);
     const prior = map.get(path);
+    if (publishing && !prior) listBytes += indexItem.length + path.length;
     const s = r.spec;
     const reserved = path.match(
       /^missions\/[^/]+\/(mission|dag|loop|tasks|sessions|checkpoints)(?:\/[^/]+)?\.yaml$/,
@@ -293,6 +339,8 @@ function advance(
     if (path.startsWith(runs)) agentRuns.set(path, r);
     previous = hash;
   }
+  if (publishing && events.length)
+    requireIndexSpace(events.at(-1)!, seq, listBytes);
   return map;
 }
 // Existing portfolio and distribution stores are inspected without opening
@@ -796,7 +844,7 @@ export class Journal implements MissionJournal {
           digest: previous,
         });
         check(
-          Buffer.byteLength(yaml(event)) <= 16000000,
+          Buffer.byteLength(yaml(event)) <= projectionLimit,
           "Projection exceeds 16 MB. Narrow the scope",
         );
         fresh.push(event);
@@ -815,7 +863,7 @@ export class Journal implements MissionJournal {
             head: previous,
           }),
         );
-      const result = advance(fresh, this.records, this.events);
+      const result = advance(fresh, this.records, this.events, true);
       this.verifyOwner?.();
       if (lease) this.heartbeat(lease);
       return result;
@@ -828,19 +876,11 @@ export class Journal implements MissionJournal {
     if (this.written.size >= maxUnsealed) this.sealWritten();
   }
   index(events = this.events) {
-    const e = events.at(-1)!;
-    const r = entry(
-      "Index",
-      "index",
-      {
-        sequence: events.length,
-        head: e.spec.digest,
-        records: [...new Set<string>(events.map((x) => x.spec.path))].sort(),
-      },
+    return indexRecord(
+      events.at(-1)!,
       events.length,
+      [...new Set<string>(events.map((x) => x.spec.path))].sort(),
     );
-    r.metadata.createdAt = e.metadata.createdAt;
-    return r;
   }
   project(repair = false, batch?: Entry[]) {
     check(!repair || !this.readOnly, "Read-only journal cannot repair files");
@@ -942,9 +982,9 @@ export class Journal implements MissionJournal {
       !this.seq && events.length,
       "Import needs empty database and nonempty history",
     );
-    replay(events);
+    advance(events, new Map(), [], true);
     check(
-      events.every((e) => Buffer.byteLength(yaml(e)) <= 16000000),
+      events.every((e) => Buffer.byteLength(yaml(e)) <= projectionLimit),
       "Oversized event",
     );
     this.transaction(() => {

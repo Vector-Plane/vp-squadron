@@ -29,7 +29,7 @@ import { installExtension } from "../intelligence/registry.js";
 import { check, digest, safe } from "../policies/files.js";
 import { pin } from "../runbook/index.js";
 import { caughtUp } from "../storage/caught-up.js";
-import { checksum, Journal } from "../storage/journal.js";
+import { checkRestoreIndex, checksum, Journal } from "../storage/journal.js";
 import { beginImport } from "../storage/quarantine.js";
 import {
   bundle,
@@ -117,6 +117,8 @@ function sealedSource(file: string) {
 
 export const backupFile = (file: string) => sealedSource(file) ?? file;
 
+const verificationPath = (id: string) =>
+  "data/restore-verification/" + id + ".yaml";
 // The recorded policy must allow everything that a restore does.
 export function restorable(spec: Data, id: string) {
   const p = validatePolicy(spec.policies.governance);
@@ -126,6 +128,12 @@ export function restorable(spec: Data, id: string) {
       d.decision === "ALLOW" && spec.policyHash === d.policyHash,
       "Restore blocked by policy or profile drift",
     );
+    // The live decision is made after restore. Its UUID has the same width.
+    if (action === "backup.restore")
+      checkRestoreIndex(spec.events, [
+        "governance/decisions/" + d.id + ".yaml",
+        verificationPath(d.id),
+      ]);
   }
 }
 
@@ -285,7 +293,7 @@ export function restore(root: string, o: Data, file: string, execute: boolean) {
     db.commit([
       audit(db, d),
       db.change(
-        "data/restore-verification/" + d.id + ".yaml",
+        verificationPath(d.id),
         "Operation",
         "restore-" + d.id,
         {
